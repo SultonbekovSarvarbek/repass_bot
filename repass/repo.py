@@ -821,10 +821,12 @@ class Repo:
             params["club"] = club
         total = await self._scalar(f"SELECT COUNT(*) FROM listings WHERE {where}", params)
         rows = await self._all(
-            # paid placements («✓ Checked») above the free ones; then the cheapest first.
-            # The sold ones after everything on sale.
-            f"SELECT * FROM listings WHERE {where} ORDER BY status=:sold, fee_paid_at IS NULL,"
-            " price ASC, published_at DESC, id DESC"
+            # Paid placements («✓ Checked») first, then the ones sold lately (buyers see deals happen here:
+            # at the very end nobody reached them), then the free ones. On sale: the cheapest first;
+            # sold: the latest sale first.
+            f"SELECT * FROM listings WHERE {where}"
+            " ORDER BY CASE WHEN status=:sold THEN 1 WHEN fee_paid_at IS NULL THEN 2 ELSE 0 END,"
+            " CASE WHEN status=:sold THEN sale_reported_at END DESC, price ASC, published_at DESC, id DESC"
             " LIMIT :lim OFFSET :off",
             {**params, "lim": limit, "off": offset},
         )

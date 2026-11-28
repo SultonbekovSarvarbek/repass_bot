@@ -226,7 +226,10 @@ async def test_catalog_hides_expired_unpaid_sold_withdrawn(repo):
     await repo.create_listing(1, "ru", draft(), fee=30_000)  # unpaid
     later = today_local() + timedelta(days=400)  # past every end_date
     rows, total = await repo.catalog(None, 10, 0)
-    assert total == 3 and rows[-1]["id"] == ids[1]  # the sold one is shown last, for a month
+    assert total == 3 and rows[0]["id"] == ids[1]  # the sold one is shown for a month, above the free ones
+    await repo.pay_fee_manually(ids[3], 99, 30_000)  # «✓ Checked»: above the sold one
+    rows, _ = await repo.catalog(None, 10, 0)
+    assert [r["id"] for r in rows] == [ids[3], ids[1], ids[2]]
     assert (await repo.catalog(None, 10, 0, today=later))[1] == 1  # expired ones go; the sold one stays its month
     assert not repo.is_available(await repo.get_listing(ids[2]), today=later)
 
