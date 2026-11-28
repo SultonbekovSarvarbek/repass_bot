@@ -100,12 +100,17 @@ async def test_full_payment(env):
     assert created["state"] == 1 and created["transaction"]
     again = await rpc.ok("CreateTransaction", id="tx-1", time=t, amount=TIYIN, account=account(lid))
     assert again == created  # Payme may repeat a call: the same answer
-    # a second payment of the same listing while the first one is open («В процессе»)
-    assert await rpc.err("CheckPerformTransaction", amount=TIYIN, account=account(lid)) == payme.E_BUSY
-    assert await rpc.err("CreateTransaction", id="tx-2", time=t, amount=TIYIN, account=account(lid)) == payme.E_BUSY
+    # an attempt left open does not block the next one: the seller may simply try again…
+    assert (await rpc.ok("CheckPerformTransaction", amount=TIYIN, account=account(lid)))["allow"] is True
+    second = await rpc.ok("CreateTransaction", id="tx-2", time=t, amount=TIYIN, account=account(lid))
+    assert second["state"] == 1 and second["transaction"] != created["transaction"]
 
     done = await rpc.ok("PerformTransaction", id="tx-1")
     assert done["state"] == 2 and done["perform_time"] > 0
+    # …but only the first one performed pays the listing: the other is refused and cancelled
+    assert await rpc.err("PerformTransaction", id="tx-2") == payme.E_CANT_PERFORM
+    assert (await rpc.ok("CheckTransaction", id="tx-2"))["state"] == -1
+    assert await h.repo._scalar("SELECT COUNT(*) FROM fee_payments") == 1
     listing = await h.repo.get_listing(lid)
     assert listing["status"] == LS.PENDING and listing["fee_paid_at"]
     assert "Оплата 30\xa0000 сум получена" in h.texts_to(SELLER)
@@ -120,8 +125,9 @@ async def test_full_payment(env):
     assert await rpc.err("PerformTransaction", id="nope") == payme.E_NO_TX
 
     statement = await rpc.ok("GetStatement", **{"from": t - 1000, "to": t + 1000})
-    tx, = statement["transactions"]
+    tx, other = sorted(statement["transactions"], key=lambda x: x["id"])
     assert (tx["id"], tx["amount"], tx["account"], tx["state"]) == ("tx-1", TIYIN, account(lid), 2)
+    assert (other["id"], other["state"]) == ("tx-2", -1)
     assert (await rpc.ok("GetStatement", **{"from": t + 1, "to": t + 1000}))["transactions"] == []
 
     # paid («Заблокирован»): Payme may not take it again

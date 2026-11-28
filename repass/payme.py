@@ -34,14 +34,14 @@ KEY_SETTING = "payme_key"  # a key Payme set with ChangePassword overrides the o
 
 # Transaction states and cancel reasons (as Payme numbers them)
 CREATED, PERFORMED, CANCELLED, CANCELLED_AFTER_PERFORM = 1, 2, -1, -2
-REASON_TIMEOUT = 4
+REASON_FAILED, REASON_TIMEOUT = 3, 4
 
 # Error codes
 E_PARSE, E_RPC, E_METHOD, E_POST, E_AUTH, E_SYSTEM = -32700, -32600, -32601, -32300, -32504, -32400
 E_AMOUNT, E_NO_TX, E_CANT_CANCEL, E_CANT_PERFORM = -31001, -31003, -31007, -31008
 # Account errors (-31050…-31099, «data» names the account field): the sandbox expects them for an order
-# that does not exist, is already paid or withdrawn («Заблокирован»), or is held by another payment («В процессе»).
-E_NO_ORDER, E_NOT_PAYABLE, E_BUSY = -31050, -31051, -31052
+# that does not exist, or is already paid or withdrawn («Заблокирован»).
+E_NO_ORDER, E_NOT_PAYABLE = -31050, -31051
 
 MESSAGES = {
     E_PARSE: ("Ошибка разбора JSON", "JSON таҳлилида хато", "Parse error"),
@@ -57,7 +57,6 @@ MESSAGES = {
     E_NO_ORDER: ("Объявление не найдено", "Эълон топилмади", "Listing not found"),
     E_NOT_PAYABLE: ("Объявление уже оплачено или снято", "Эълон аллақачон тўланган ёки олинган",
                     "Listing is already paid or withdrawn"),
-    E_BUSY: ("Объявление уже оплачивается", "Эълон ҳозир тўланмоқда", "Listing is being paid"),
 }
 
 
@@ -126,6 +125,9 @@ class Payme:
                     log.exception("payme: notification failed")
             return {"id": request_id, "result": result}
         except PaymeError as e:
+            if e.code != E_AUTH:  # why a payment did not go through, for the log (never the key)
+                log.info("payme: %s refused: %s %s", body.get("method") if isinstance(body, dict) else "?",
+                         e.code, MESSAGES.get(e.code, ("",))[0])
             return {"id": request_id, "error": e.body()}
         except Exception:  # noqa: BLE001
             log.exception("payme: request failed")
@@ -183,15 +185,14 @@ class Payme:
             raise PaymeError(E_NOT_PAYABLE, field)  # already paid or withdrawn («Заблокирован»)
         return listing
 
-    async def _not_busy(self, listing: dict[str, Any], payme_id: str | None = None) -> None:
-        """Another payment of this listing is open («В процессе» in the sandbox): it cannot be paid twice.
-        An open one past the 12 hours is cancelled on the way (caller holds tx())."""
+    async def _sweep(self, listing: dict[str, Any]) -> None:
+        """Open payments of this listing past the 12 hours are cancelled on the way (caller holds tx()).
+        The fresh ones stay and do not block a new attempt: a seller who left the checkout page (no SMS
+        code, the wrong card, the button pressed twice) pays at the next try. Whichever is performed
+        first pays the listing; ``perform`` refuses the others, so it is never paid twice."""
         for other in await self.repo.payme_active(listing["id"]):
-            if other["payme_id"] == payme_id:
-                continue
-            if not self._expired(other):
-                raise PaymeError(E_BUSY, self.cfg.payme_account)
-            await self._timeout(other)
+            if self._expired(other):
+                await self._timeout(other)
 
     def _detail(self, listing: dict[str, Any]) -> dict[str, Any] | None:
         """The fiscal receipt: one item, the listing fee. Without an IKPU there is no receipt to send."""
@@ -221,7 +222,7 @@ class Payme:
     async def check_perform(self, params: dict[str, Any]):
         async with self.repo.tx():
             listing = await self._payable(params)
-            await self._not_busy(listing)
+            await self._sweep(listing)
         result: dict[str, Any] = {"allow": True}
         detail = self._detail(listing)
         if detail:
@@ -234,7 +235,7 @@ class Payme:
             tx = await self.repo.payme_get(payme_id)
             if tx is None:
                 listing = await self._payable(params)
-                await self._not_busy(listing)
+                await self._sweep(listing)
                 if now_ms() - payme_time > TIMEOUT_MS:
                     raise PaymeError(E_CANT_PERFORM)
                 tx = await self.repo.payme_insert(payme_id, listing["id"], listing["fee_amount"] * SUBUNITS,
@@ -258,6 +259,10 @@ class Payme:
             if tx["state"] == CREATED and self._expired(tx):
                 await self._timeout(tx)
                 tx = None  # the cancel is kept: the error goes out after the commit
+            elif tx["state"] == CREATED and not Repo.fee_due(await self.repo.get_listing(tx["listing_id"])):
+                # another attempt has paid it meanwhile: Payme gets the error and returns this money
+                await self.repo.payme_update(payme_id, state=CANCELLED, cancel_time=now_ms(), reason=REASON_FAILED)
+                tx = None
             elif tx["state"] == CREATED:
                 listing = await self.repo.get_listing(tx["listing_id"])
                 amount = tx["amount"] // SUBUNITS
