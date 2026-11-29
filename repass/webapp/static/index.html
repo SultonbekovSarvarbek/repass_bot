@@ -414,6 +414,32 @@ function payInvoice(url) {
     try { tg.openInvoice(url, resolve); } catch (e) { tg.openTelegramLink(url); resolve("pending"); }
   });
 }
+// Paid on Payme's page, outside the Mini App: nothing tells the app, so it asks the server — every few
+// seconds for a while, and at once when the seller comes back. Paid: «My» is reloaded and says so.
+let payWatch = null;
+function watchPayment(id) {
+  if (payWatch) clearInterval(payWatch.timer);
+  const watch = payWatch = { id, left: 60, busy: false, timer: 0 };
+  const stop = () => { clearInterval(watch.timer); if (payWatch === watch) payWatch = null; };
+  watch.check = async () => {
+    if (watch.busy || payWatch !== watch) return;
+    watch.busy = true;
+    try {
+      const l = (await api("GET", "listings/" + id)).listing;
+      if (payWatch !== watch) return;
+      if (!l.fee_due) {
+        stop(); haptic("success"); S.my = null; S.cat.loaded = false;
+        const v = current();  // on this listing's screens: back to the list, where it now waits for moderation
+        if ((v.name === "pay" || v.name === "mine") && (v.id === id)) { S.tab = "my"; S.stack = []; }
+        if (v.name !== "sell" && v.name !== "edit") render();  // never redraw a form being filled in
+        toast(T("app.my.paid"));
+      }
+    } catch (e) { /* offline or the listing is gone: the next tick tries again */ } finally { watch.busy = false; }
+    if (--watch.left <= 0) stop();
+  };
+  watch.timer = setInterval(watch.check, 4000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && payWatch) payWatch.check(); });
 function openTg(username) {
   const url = "https://t.me/" + username;
   try { tg.openTelegramLink(url); } catch (e) { window.open(url, "_blank"); }
@@ -1051,7 +1077,7 @@ function payView(view) {
     const url = view.url || (await api("POST", "listings/" + view.id + "/invoice")).invoice_url;
     view.url = null;  // a fresh link next time: an invoice link may be used once
     const status = await payInvoice(url);
-    if (status === "pending") { toast(T("app.pay.external")); return; }
+    if (status === "pending") { watchPayment(view.id); toast(T("app.pay.external")); return; }
     if (status !== "paid") { haptic("warning"); return; }
     haptic("success"); toMy(T("app.my.paid"));
   }) }, paymeLogo(), T("app.payv.btn", { fee: money(view.fee) }));
@@ -1129,7 +1155,7 @@ function mineView(view) {
     : h("button", { class: "btn", type: "button", onclick: (e) => busy(e.currentTarget, async () => {
     const res = await api("POST", "listings/" + l.id + "/invoice");
     const status = await payInvoice(res.invoice_url);
-    if (status === "pending") { toast(T("app.pay.external")); return; }
+    if (status === "pending") { watchPayment(l.id); toast(T("app.pay.external")); return; }
     if (status !== "paid") return;
     haptic("success"); toast(T("app.my.paid"));
     S.my = null; S.tab = "my"; S.stack = []; render();  // the bot moves it to moderation as the payment lands

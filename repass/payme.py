@@ -259,7 +259,7 @@ class Payme:
             if tx["state"] == CREATED and self._expired(tx):
                 await self._timeout(tx)
                 tx = None  # the cancel is kept: the error goes out after the commit
-            elif tx["state"] == CREATED and not Repo.fee_due(await self.repo.get_listing(tx["listing_id"])):
+            elif tx["state"] == CREATED and not Repo.fee_due(await self.repo.get_listing(tx["listing_id"]) or {}):
                 # another attempt has paid it meanwhile: Payme gets the error and returns this money
                 await self.repo.payme_update(payme_id, state=CANCELLED, cancel_time=now_ms(), reason=REASON_FAILED)
                 tx = None
