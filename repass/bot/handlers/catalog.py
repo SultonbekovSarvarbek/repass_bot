@@ -125,7 +125,8 @@ async def on_city_menu(call: CallbackQuery, callback_data: CityMenuCb, ctx: Ctx)
 
 
 def card_markup(ctx: Ctx, tg_row: list | None, page: int, flt: str, offer_row: list | None = None) -> InlineKeyboardMarkup:
-    return kb(tg_row, offer_row, [btn(ctx.t("catalog.to_list"), CatCb(page=page, city=flt))])
+    # «Offer my price» first, then «Write in Telegram»
+    return kb(offer_row, tg_row, [btn(ctx.t("catalog.to_list"), CatCb(page=page, city=flt))])
 
 
 async def offer_row(ctx: Ctx, listing: dict) -> list | None:

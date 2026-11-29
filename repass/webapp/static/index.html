@@ -866,8 +866,8 @@ function listingView(view, rev) {
       l.description ? h("div", { class: "card text" }, l.description) : null,
       // sold: the listing stays a few days to show deals happen here, but nobody calls the seller any more
       l.sold ? h("div", { class: "callout" }, T("app.sold_note")) : h("h2", null, T("app.seller.title")),
-      l.sold ? null : sellerCard(l.seller, l.id),
-      l.sold ? null : offerBox(view),
+      // the seller's name and contacts, then the buttons: «Offer my price» first, then Telegram and «Call»
+      l.sold ? null : ((card) => [card[0], offerBox(view), card[1]])(sellerCard(l.seller, l.id)),
       l.sold ? null : h("p", { class: "note" }, "🛡 " + T("app.seller.safety"))),
   ];
 }
