@@ -371,6 +371,8 @@ async def test_app_command_only_when_configured(h):
     calls = await h.send(SELLER, "/app")
     button = calls[-1].reply_markup.inline_keyboard[0][0]
     assert button.web_app.url == "https://app.example.com/"
+    notify = calls[-1].reply_markup.inline_keyboard[1][0]  # under it: the app straight on the alerts screen
+    assert "Включить уведомления" in notify.text and notify.web_app.url == "https://app.example.com/?alerts=1"
 
 
 async def test_chat_keeps_only_the_open_app_button(h):
@@ -385,7 +387,8 @@ async def test_chat_keeps_only_the_open_app_button(h):
     assert any(type(m).__name__ == "ReplyKeyboardRemove" for m in markups)
     assert not [m for m in markups if hasattr(m, "keyboard")]
     buttons = [b for m in markups if hasattr(m, "inline_keyboard") for row in m.inline_keyboard for b in row]
-    assert len(buttons) == 4 and all(b.web_app and b.web_app.url == "https://app.example.com/" for b in buttons)
+    # each time: «Open the app», and «Turn on notifications» (the app on its alerts screen)
+    assert [b.web_app.url for b in buttons] == ["https://app.example.com/", "https://app.example.com/?alerts=1"] * 4
     assert "Выберите действие в меню" not in h.texts_to(SELLER)
 
 
@@ -698,3 +701,27 @@ async def test_free_listing_paid_later_gets_the_badge_and_rises(h, api):
 def buttons_of_last(h, uid):
     from tests.harness import buttons_of
     return buttons_of(h.to(uid)[-1])
+
+
+# ------------------------------------------------------------------ alerts
+async def test_alerts_api(h, api):
+    assert (await api.call("GET", "/api/alerts", BUYER))[1] == {"items": [], "max": 5}
+    status, data = await api.call("POST", "/api/alerts", BUYER, {"club": "1fit", "city": "tashkent", "max_price": "3 000 000"})
+    assert status == 200 and data["items"] == [{"id": 1, "club": "1fit", "city": "tashkent", "max_price": 3_000_000}]
+    _, data = await api.call("POST", "/api/alerts", BUYER, {"club": "1fit", "city": "tashkent", "max_price": None})
+    assert data["items"] == [{"id": 1, "club": "1fit", "city": "tashkent", "max_price": None}]  # the same one: only the price
+    status, data = await api.call("POST", "/api/alerts", BUYER, {"club": "gold"})
+    assert status == 400 and data["field"] == "club"
+    status, data = await api.call("POST", "/api/alerts", BUYER, {"city": "moscow"})
+    assert status == 400 and data["field"] == "city"
+    status, data = await api.call("POST", "/api/alerts", BUYER, {"city": "", "max_price": "5"})
+    assert status == 400 and data["field"] == "max_price"
+
+    await api.call("POST", "/api/alerts", SELLER, {"city": ""})  # the seller's own listing is not news to them
+    await api.call("POST", "/api/alerts", STRANGER, {"club": "ozone", "city": "tashkent"})  # another club
+    lid = await publish(h, api)
+    assert await h.repo.claim_alerts(lid) == [BUYER]
+
+    await api.call("DELETE", "/api/alerts/1", STRANGER)  # someone else's alert stays
+    assert len((await api.call("GET", "/api/alerts", BUYER))[1]["items"]) == 1
+    assert (await api.call("DELETE", "/api/alerts/1", BUYER))[1]["items"] == []

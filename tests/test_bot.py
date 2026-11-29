@@ -3,6 +3,9 @@ from datetime import timedelta
 
 import pytest
 
+from repass.bot.alerts import announce_lowered
+from repass.bot.context import Ctx
+from repass.i18n import I18n
 from repass.repo import LS, today_local
 
 from .harness import Harness, alerts, buttons_of, texts
@@ -533,3 +536,69 @@ async def test_admin_sees_how_many_people_come(h, tmp_path):
     text = texts(await h.click(ADMIN, "ad:stats:0:0:"))
     assert "Сегодня: <b>3</b> — бот 2, Mini App 2" in text and "За 7 дней: 4" in text
     assert "Админы не считаются" in text
+
+
+# ------------------------------------------------------------------ alerts
+async def test_alert_buyer_hears_about_a_matching_listing(h):
+    cheap = 4  # wants Tashkent too, but only up to 1 000 000
+    for uid, lang in ((SELLER, "uz"), (BUYER, "ru"), (STRANGER, "ru"), (cheap, "ru"), (ADMIN, "ru")):
+        await choose_lang(h, uid, lang)
+
+    # the buyer: menu -> add -> Tashkent -> up to 3 000 000
+    menu = await h.send(BUYER, "🔔 Уведомления")
+    assert "Выберите клуб, город и цену" in texts(menu)
+    assert "какого клуба" in texts(await h.click(BUYER, h.button(BUYER, "Добавить уведомление")))
+    assert "В каком городе" in texts(await h.click(BUYER, h.button(BUYER, "1Fit")))
+    assert h.button(BUYER, "Ташкент") == "al:city:1fit.tashkent"
+    assert "<b>1Fit · Ташкент</b>" in texts(await h.click(BUYER, "al:city:1fit.tashkent"))
+    saved = await h.click(BUYER, "al:price:1fit.tashkent-3000000")
+    assert "Сохранено: 1Fit · Ташкент · до 3\xa0000\xa0000 сум" in texts(saved)
+
+    # another city, the price typed by hand
+    await h.click(STRANGER, "al:city:any.samarkand")
+    assert "Укажите цену цифрами" in texts(await h.send(STRANGER, "5"))
+    assert "Самарканд · до 5\xa0000\xa0000 сум" in texts(await h.send(STRANGER, "5 000 000"))
+    # a menu button pressed on the price step opens its section, it is not read as a price
+    await h.click(STRANGER, "al:city:any.any")
+    assert "Укажите цену" not in texts(await h.send(STRANGER, "📂 Мои объявления"))
+
+    await h.click(cheap, "al:price:any.tashkent-1000000")
+    await h.click(SELLER, "al:price:any.any-0")  # any club, city and price: still never their own listing
+    other_club = 5  # Tashkent at any price, but only Ozone: a 1Fit membership is not for them
+    await choose_lang(h, other_club, "ru")
+    await h.click(other_club, "al:price:ozone.tashkent-0")
+
+    await create_listing(h)  # Tashkent, 2 000 000
+    calls = await h.click(ADMIN, "ad:appr:1:0:")
+    hits = [c for c in calls if "Новый абонемент по вашему запросу" in texts([c]) or "янги абонемент" in texts([c])]
+    assert [c.chat_id for c in hits] == [BUYER]
+    assert "Объявление №1" in texts(hits) and "2\xa0000\xa0000 сум" in texts(hits)
+    assert h.button(BUYER, "Открыть объявление") == "card:1:0:"
+    assert await h.repo.claim_alerts(1) == []  # published again after an edit: nobody hears twice
+
+    # the price comes down to 900 000: the one who wanted it under 1 000 000 hears now, the others not again
+    await h.repo.db.execute("UPDATE listings SET price=900000 WHERE id=1")
+    h.repo.lowered.append(1)
+    before = len(h.session.calls)
+    assert await announce_lowered(h.dp["notifier"], Ctx(h.repo, I18n(), h.cfg, {"id": 0, "lang": "ru"})) == 1
+    lowered = h.session.calls[before:]
+    assert [c.chat_id for c in lowered] == [cheap] and "Цена снизилась" in texts(lowered)
+    assert "900\xa0000 сум" in texts(lowered) and h.repo.take_lowered() == []
+
+    # the same club and city again only change the price; deleting takes it off the list
+    await h.click(BUYER, "al:price:1fit.tashkent-5000000")
+    alerts_now = await h.repo.user_alerts(BUYER)
+    assert [(a["club"], a["city"], a["max_price"]) for a in alerts_now] == [("1fit", "tashkent", 5_000_000)]
+    assert "Выберите клуб, город и цену" in texts(await h.click(BUYER, f"al:del:{alerts_now[0]['id']}"))
+
+
+async def test_alert_from_catalog_and_limit(h):
+    await choose_lang(h, BUYER, "ru")
+    await h.send(BUYER, "🏋️ Все абонементы")
+    assert h.button(BUYER, "Сообщать о новых") == "al:new:"  # an empty catalog offers to tell when one appears
+    for city in ("tashkent", "samarkand", "bukhara", "andijan", "namangan"):
+        await h.click(BUYER, f"al:price:any.{city}-0")
+    full = await h.click(BUYER, "al:price:any.fergana-0")
+    assert "не больше 5 уведомлений" in texts(full) and len(await h.repo.user_alerts(BUYER)) == 5
+    assert not [b for c in full for b in buttons_of(c) if "Добавить уведомление" in b.text]
+    assert alerts(await h.click(BUYER, "al:price:any.moscow-0")) == ["Эта кнопка устарела. Откройте раздел заново."]

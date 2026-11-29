@@ -2,7 +2,8 @@
 
 A buyer does not compare a listing with «7 890 000», but with what 1Fit would charge him for the same time.
 That value is drawn as a line through 1Fit's tariffs — 0 days cost nothing, 180 days cost the 6-month price,
-365 days the year, 730 days two years — and read at the days that are left; then a discount is knocked off.
+365 days the year, 730 days two years — and read at the days that are left; then a discount is knocked off:
+20% up to 6 months, growing evenly to 30% at 12 months and more (a long membership is harder to sell).
 
 The line never goes down and never jumps, so one day more never costs less (prorating «the cheapest tariff
 that covers the days» priced 91 days 1.5 million below 90, and 250 days below 180). 1Fit's 3-month tariff is
@@ -24,7 +25,10 @@ from .validators import PRICE_MIN
 DEFAULT_FIT_PRICES: dict[int, int] = {90: 4_890_000, 180: 5_890_000, 365: 7_890_000, 730: 12_190_000}
 
 MIN_BASE_DAYS = 180  # shorter 1Fit tariffs (3 months) are not what a buyer compares with: far dearer per day
-DISCOUNT_PERCENT = 20  # how much cheaper than 1Fit we advise to sell
+DISCOUNT_PERCENT = 20  # how much cheaper than 1Fit we advise to sell, up to DISCOUNT_FROM_DAYS left
+LONG_DISCOUNT_PERCENT = 30  # ... and from DISCOUNT_FULL_DAYS left; in between it grows evenly, so the price never jumps
+DISCOUNT_FROM_DAYS = 180
+DISCOUNT_FULL_DAYS = 365
 MAX_PERCENT = 85       # a seller may not ask more than this share of the 1Fit value: it would not sell
 MIN_PERCENT = 40       # below this the seller is warned (a typo or a giveaway)
 SUSPICIOUS_PERCENT = 25  # below this it is almost surely the price of one month, not of the whole term
@@ -96,13 +100,20 @@ def fit_value_of(days: int, prices: dict[int, int]) -> tuple[float, int]:
     return p1 + (p1 - p0) * (days - d1) / (d1 - d0), base
 
 
+def discount_for(days: int) -> float:
+    """The advised discount for this many days left: 20% up to 6 months, 30% from 12 months, a straight line between
+    (7 months ≈ 22%, 9 months ≈ 25%). The advised price still grows with every day left."""
+    share = (days - DISCOUNT_FROM_DAYS) / (DISCOUNT_FULL_DAYS - DISCOUNT_FROM_DAYS)
+    return DISCOUNT_PERCENT + (LONG_DISCOUNT_PERCENT - DISCOUNT_PERCENT) * min(1.0, max(0.0, share))
+
+
 def advise(end_iso: str, today: date, fit_prices: dict[int, int] | None = None,
-           discount: int = DISCOUNT_PERCENT, max_percent: int = MAX_PERCENT,
+           discount: float | None = None, max_percent: int = MAX_PERCENT,
            plan_days: int | None = None) -> Advice | None:
     """Advice for a membership that ends on ``end_iso``; ``None`` if it has already ended.
     The value of the days left comes from 1Fit's tariffs (``fit_value_of``). ``plan_days`` (the tariff the seller
     bought) does not change it: 147 days left of a 12-month membership are worth 147 days, whatever was bought.
-    It is kept for the callers."""
+    It is kept for the callers. ``discount``: a fixed percent instead of the one for the days left."""
     days_left = (date.fromisoformat(end_iso) - today).days
     if days_left <= 0:
         return None
@@ -110,6 +121,8 @@ def advise(end_iso: str, today: date, fit_prices: dict[int, int] | None = None,
     fit_value, base_days = fit_value_of(days_left, prices)
     base_price = prices[base_days]
 
+    if discount is None:
+        discount = discount_for(days_left)
     recommended = max(PRICE_MIN, _round_down(fit_value * (100 - discount) / 100))
     max_price = _round_down(fit_value * max_percent / 100) if max_percent else 0
     if max_price < recommended:  # a few days left: the cap rounds down below the smallest price

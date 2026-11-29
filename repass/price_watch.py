@@ -19,6 +19,7 @@ from typing import Any, Awaitable, Callable
 
 import aiohttp
 
+from .bot.alerts import announce_lowered
 from .bot.callbacks import FitPriceCb
 from .bot.context import Ctx
 from .bot.notify import Notifier
@@ -178,6 +179,7 @@ class PriceWatcher:
 
         if small(diff):  # an ordinary change of 1Fit's prices: sellers get it right away
             await self.repo.set_fit_prices(actual)
+            await announce_lowered(self.notifier, self.ctx())  # automatic prices followed 1Fit's down
             await self.repo.log_price_check("applied", actual, full)
             await self.repo.set_setting(PENDING_KEY, None)
             await self.repo.set_setting(NOTIFIED_KEY, None)
@@ -255,6 +257,7 @@ class PriceWatcher:
         if not pending or pending.get("token") != tok:
             return False
         await self.repo.set_fit_prices({int(k): v for k, v in pending["prices"].items()}, admin_id)
+        await announce_lowered(self.notifier, self.ctx())
         await self.repo.set_setting(PENDING_KEY, None)
         return True
 

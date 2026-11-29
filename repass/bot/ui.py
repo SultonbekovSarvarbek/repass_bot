@@ -55,8 +55,17 @@ def kb(*rows: list[InlineKeyboardButton] | None) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[r for r in rows if r])
 
 
+def app_btn(ctx: Ctx, text: str, query: str = "") -> InlineKeyboardButton:
+    """A button that opens the Mini App; ``query`` («listing=12», «alerts=1») opens it on that screen."""
+    url = ctx.cfg.webapp_url
+    if query:
+        url += ("&" if "?" in url else "?") + query
+    return InlineKeyboardButton(text=text, web_app=WebAppInfo(url=url))
+
+
 def open_app_kb(ctx: Ctx) -> InlineKeyboardMarkup:
-    return kb([InlineKeyboardButton(text=ctx.t("app.open_btn"), web_app=WebAppInfo(url=ctx.cfg.webapp_url))])
+    """«Open the app», and under it «Turn on notifications»: the app straight on the alerts screen."""
+    return kb([app_btn(ctx, ctx.t("app.open_btn"))], [app_btn(ctx, ctx.t("alert.enable_btn"), "alerts=1")])
 
 
 def main_menu(ctx: Ctx) -> ReplyKeyboardMarkup | ReplyKeyboardRemove:
@@ -69,7 +78,7 @@ def main_menu(ctx: Ctx) -> ReplyKeyboardMarkup | ReplyKeyboardRemove:
             [b("menu.catalog")],
             [b("menu.sell"), b("menu.my")],
             [b("menu.support"), b("menu.how")],
-            [b("menu.lang")],
+            [b("menu.alerts"), b("menu.lang")],
         ],
         resize_keyboard=True,
         is_persistent=True,

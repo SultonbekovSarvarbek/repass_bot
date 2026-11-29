@@ -640,14 +640,64 @@ function catalogView(view, rev) {
     h("button", { class: "chip", type: "button", "aria-pressed": String(!c.city), onclick: () => pick("") }, T("app.catalog.all")),
     c.cities.map((x) => h("button", { class: "chip", type: "button", "aria-pressed": String(c.city === x.code), onclick: () => pick(x.code) },
       city(x.code), h("span", { class: "n num" }, x.count)))) : null;
+  // «Tell me when one appears»: opens with the club and the city of the filter.
+  const alertBtn = (ghost) => h("button", { class: ghost ? "btn ghost" : "btn", type: "button",
+    onclick: () => go({ name: "alerts", club: c.club, city: c.city }) }, "🔔 " + T("app.alerts.btn"));
   if (!c.items.length) {
-    return [head, clubChips, chips, h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), operatorBtn())];
+    return [head, clubChips, chips, h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), alertBtn(), operatorBtn())];
   }
   const more = c.items.length < c.total
     ? h("button", { class: "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => { await fetchCatalog(false); render(); }) }, T("app.catalog.more"))
     : null;
   const rows = c.items.map((l) => listingRow(l, () => go({ name: "listing", id: l.id })));
-  return [head, clubChips, chips, h("div", { class: "stack" }, rows, more)];
+  return [head, clubChips, chips, h("div", { class: "stack" }, rows, more, alertBtn(true))];
+}
+
+/* ---------------------------------------------------------------- alerts */
+// The buyer's club, city and top price: the bot writes in the chat the moment such a listing is published
+// or its price comes down to theirs.
+function alertsView(view, rev) {
+  const head = [h("h1", null, "🔔 " + T("app.alerts.title")), h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.alerts.intro"))];
+  if (!view.data) {
+    load(rev, api("GET", "alerts"), (data) => { view.data = data; render(); });
+    return [...head, skeletonRows(1)];
+  }
+  const items = view.data.items;
+  const clubName = (code) => ((B.vars.clubs || []).find((x) => x.code === code) || { name: code }).name;
+  const label = (a) => (a.club ? clubName(a.club) + " · " : "") + (a.city ? city(a.city) : T("app.alerts.any_city")) + " · "
+    + (a.max_price ? T("app.alerts.up_to", { price: money(a.max_price) }) : T("app.alerts.any_price"));
+  const citySel = h("select", null, h("option", { value: "" }, T("app.alerts.any_city")),
+    B.cities.concat(view.city && !B.cities.includes(view.city) ? [view.city] : []).map((c) => h("option", { value: c }, city(c))));
+  citySel.value = view.city || "";
+  citySel.addEventListener("change", () => { view.city = citySel.value; });
+  const clubSel = h("select", null, h("option", { value: "" }, T("app.alerts.any_club")),
+    (B.vars.clubs || []).map((x) => h("option", { value: x.code }, x.name)));
+  clubSel.value = view.club || "";
+  clubSel.addEventListener("change", () => { view.club = clubSel.value; });
+  const price = h("input", { type: "text", inputMode: "numeric", placeholder: T("app.alerts.price_ph"), value: view.price ? money(view.price) : "" });
+  price.addEventListener("input", () => {
+    view.price = Number(price.value.replace(/\D/g, "")) || 0;
+    price.value = view.price ? money(view.price) : "";
+  });
+  const fields = { club: field(T("app.alerts.club"), clubSel), city: field(T("app.f.city"), citySel), max_price: field(T("app.alerts.price"), price, { hint: T("app.alerts.price_hint") }) };
+  const save = (e) => busy(e.currentTarget, async () => {
+    try {
+      view.data = await api("POST", "alerts", { club: view.club || "", city: view.city || "", max_price: view.price || null });
+    } catch (err) {
+      if (err.field) { showFieldError(fields, err); return; }
+      throw err;
+    }
+    view.price = 0; haptic("success"); render(); toast(T("app.alerts.saved"));
+  });
+  const remove = (a, e) => busy(e.currentTarget, async () => { view.data = await api("DELETE", "alerts/" + a.id); render(); });
+  return [...head,
+    items.length ? h("div", { class: "card", style: "margin-bottom:16px" }, items.map((a) => h("div", { class: "row" },
+      h("div", { class: "grow" }, label(a)),
+      h("button", { class: "btn small danger", type: "button", onclick: (e) => remove(a, e) }, T("app.alerts.delete"))))) : null,
+    items.length < view.data.max ? h("div", { class: "stack" },
+      h("div", { class: "card" }, fields.club, fields.city, fields.max_price),
+      h("button", { class: "btn", type: "button", onclick: save }, T("app.alerts.save"))) : h("p", { class: "note" }, T("app.alerts.full")),
+  ];
 }
 
 function publicRows(l) {
@@ -1225,7 +1275,7 @@ function moreView() {
   ];
 }
 
-const VIEWS = { catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, pay: payView, more: moreView };
+const VIEWS = { catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, pay: payView, more: moreView, alerts: alertsView };
 
 /* ---------------------------------------------------------------- start */
 function gate(lines, retry) {
@@ -1247,6 +1297,11 @@ async function start() {
   }
   document.documentElement.lang = B.lang;
   try { localStorage.setItem("lang", B.lang); } catch (e) { /* storage may be blocked */ }
+  // Opened from the bot's «a new membership for you» message: straight to that listing.
+  // ... or from the «Turn on notifications» button under «Open the app»: to the alerts screen.
+  const query = new URLSearchParams(location.search), linked = Number(query.get("listing"));
+  if (linked > 0) S.stack = [{ name: "listing", id: linked }];
+  else if (query.get("alerts")) S.stack = [{ name: "alerts" }];
   render();
 }
 // Brand colours for the page and for Telegram's own chrome around it; follows the user's light/dark theme.

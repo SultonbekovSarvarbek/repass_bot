@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ...clubs import CLUBS, club_name
 from ...money import fmt_money
-from ..callbacks import CardCb, CatCb, CityMenuCb
+from ..callbacks import AlertCb, CardCb, CatCb, CityMenuCb
 from ..context import Ctx
 from ..middlewares import Btn
 from ..ui import btn, esc, kb, listing_public, pager, pages_count, seller_contacts
@@ -43,11 +43,15 @@ async def render_catalog(ctx: Ctx, page: int, flt: str) -> tuple[str, InlineKeyb
     city_name = esc(ctx.i18n.city(ctx.lang, city)) if city else ""
     filters = ([ctx.t("catalog.filter_club", club=esc(club_name(club)))] if club else []) + \
               ([ctx.t("catalog.filter_on", city=city_name)] if city else [])
+    # «tell me about new ones», with the club and the city of the filter («club.city», as alerts.py reads it)
+    alert_row = [btn(ctx.t("alert.catalog_btn"),
+                     AlertCb(action="new", value=f"{club or 'any'}.{city or 'any'}" if flt else ""))]
     if total == 0:
         text = ctx.t("catalog.title") + "\n\n"
         text += "\n".join(filters) + "\n" if club else ""
         text += ctx.t("catalog.empty_city", city=city_name) if city else ctx.t("catalog.empty")
         markup = kb(
+            alert_row,  # nothing here yet: «tell me when one appears»
             [btn(ctx.t("catalog.reset_btn"), CatCb(page=0, city=""))] if flt else None,
             [btn(ctx.t("support.btn"), url=ctx.cfg.support_url)],
         )
@@ -68,7 +72,7 @@ async def render_catalog(ctx: Ctx, page: int, flt: str) -> tuple[str, InlineKeyb
     filter_row = [btn(ctx.t("catalog.club_btn"), CityMenuCb(city=CLUB_MENU + flt)),
                   btn(ctx.t("catalog.filter_btn"), CityMenuCb(city=flt))]
     reset = [btn(ctx.t("catalog.reset_btn"), CatCb(page=0, city=""))] if flt else None
-    markup = kb(*item_rows, pager(ctx, page, pages, lambda p: CatCb(page=p, city=flt)), filter_row, reset)
+    markup = kb(*item_rows, pager(ctx, page, pages, lambda p: CatCb(page=p, city=flt)), filter_row, alert_row, reset)
     return "\n".join(lines), markup
 
 

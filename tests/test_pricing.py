@@ -39,18 +39,26 @@ async def h(tmp_path):
 
 
 # ------------------------------------------------------------------ the formula
-@pytest.mark.parametrize("days, base, recommended, max_price", [
-    (600, 730, 8_520_000, 9_050_000),   # 24-month membership, most of it left: between a year and two
-    (300, 365, 5_740_000, 6_100_000),   # between 6 months (5 890 000) and a year (7 890 000)
-    (170, 180, 4_450_000, 4_720_000),   # 5 months 20 days: 170 days at the 6-month price per day
-    (135, 180, 3_530_000, 3_750_000),   # 4 months 15 days
-    (60, 180, 1_570_000, 1_660_000),    # under 3 months: still the 6-month price per day, not the dear 3 months
+@pytest.mark.parametrize("days, base, recommended, max_price, saving", [
+    (600, 730, 7_460_000, 9_050_000, 30),   # 24-month membership, most of it left: a year and more is 30% off
+    (300, 365, 5_280_000, 6_100_000, 27),   # between 6 months (20% off) and a year (30% off)
+    (170, 180, 4_450_000, 4_720_000, 20),   # 5 months 20 days: 170 days at the 6-month price per day
+    (135, 180, 3_530_000, 3_750_000, 20),   # 4 months 15 days
+    (60, 180, 1_570_000, 1_660_000, 20),    # under 3 months: still the 6-month price per day, not the dear 3 months
 ])
-def test_advice_follows_the_1fit_tariffs(days, base, recommended, max_price):
+def test_advice_follows_the_1fit_tariffs(days, base, recommended, max_price, saving):
     a = advise(end_in(days), TODAY)
     assert (a.base_days, a.recommended, a.max_price) == (base, recommended, max_price)
-    assert a.saving(a.recommended) == 20  # the advised price is about 20% cheaper than 1Fit per month
+    assert a.saving(a.recommended) == saving  # how much cheaper than 1Fit per month the advised price is
     assert not a.too_high(max_price) and a.too_high(max_price + 1)
+
+
+def test_the_discount_grows_from_6_to_12_months_left():
+    from repass.pricing import discount_for
+    assert [discount_for(d) for d in (30, 180, 365, 730)] == [20, 20, 30, 30]
+    assert 21 < discount_for(213) < 23 and 24 < discount_for(274) < 26  # 7 months ≈ 22%, 9 months ≈ 25%
+    assert advise(end_in(365), TODAY).recommended == 5_520_000  # 7 890 000 at 1Fit, 30% off
+    assert advise(end_in(365), TODAY, discount=20).recommended == 6_310_000  # a fixed percent can still be asked for
 
 
 def test_month_cost_is_what_1fit_charges_per_month():
@@ -450,6 +458,32 @@ async def test_reprice_lowers_the_automatic_price_as_days_pass(h):
     assert listing["price"] == expected < first
 
 
+async def test_reprice_remembers_published_listings_that_got_cheaper(h):
+    await h.repo.touch_user(SELLER, "s", "S")
+    published, _ = await _auto_listing(h.repo)
+    await h.repo.approve(published, 900)
+    await _auto_listing(h.repo)  # still in moderation: buyers do not see it yet
+    assert await h.repo.reprice(today_local()) == 0 and h.repo.take_lowered() == []
+    assert await h.repo.reprice(today_local() + timedelta(days=30)) == 2
+    assert h.repo.take_lowered() == [published] and h.repo.take_lowered() == []  # handed out once
+
+
+async def test_reprice_keeps_the_old_discount_for_listings_made_before_it_grew(h):
+    """300 days left: a new listing is advised 27% under 1Fit, one listed before that rule stays at 20%."""
+    await h.repo.touch_user(SELLER, "s", "S")
+    end = (today_local() + timedelta(days=300)).isoformat()
+    old_price = advise(end, today_local(), h.repo.fit_prices, discount=20).recommended
+    old, _ = await _auto_listing(h.repo, end_date=end, price=old_price)
+    await h.repo.db.execute("UPDATE listings SET long_discount=0 WHERE id=?", (old,))  # as the migration leaves it
+    new, _ = await _auto_listing(h.repo, end_date=end)
+    assert await h.repo.reprice(today_local()) == 0
+    assert (await h.repo.get_listing(old))["price"] == old_price > (await h.repo.get_listing(new))["price"]
+    later = today_local() + timedelta(days=30)
+    await h.repo.reprice(later)
+    assert (await h.repo.get_listing(old))["price"] == advise(end, later, h.repo.fit_prices, discount=20).recommended
+    assert (await h.repo.get_listing(new))["price"] == advise(end, later, h.repo.fit_prices).recommended
+
+
 async def test_reprice_leaves_typed_prices_and_sold_alone(h):
     await h.repo.touch_user(SELLER, "s", "S")
     typed, _ = await _auto_listing(h.repo, price_auto=False)
@@ -487,7 +521,7 @@ async def test_how_it_works_explains_the_automatic_price(tmp_path):
             how = texts(await h.send(SELLER, "ℹ️ Как это работает"))
             assert ("Как считается цена" in how) is auto
             if auto:
-                assert "текущие цены 1Fit" in how and "на 20% дешевле" in how and "комисси" not in how.lower()
+                assert "текущие цены 1Fit" in how and "на 20% дешевле" in how and "до 30% при 12 месяцах" in how and "комисси" not in how.lower()
                 assert how.index("Как считается цена") < how.index("не партнёр 1Fit")  # right after the steps
         finally:
             await h.stop()

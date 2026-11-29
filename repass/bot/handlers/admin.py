@@ -15,6 +15,7 @@ from ...clubs import is_fit
 from ...repo import LS, Repo, RepoError
 from ...usage import card_end
 from ...validators import clean_text
+from ..alerts import announce_listing
 from ..callbacks import AdmCb, FitPriceCb
 from ..context import Ctx
 from ..middlewares import IsAdmin
@@ -293,6 +294,7 @@ async def _listing_action(call: CallbackQuery, ctx: Ctx, state: FSMContext, noti
         await call.answer(ctx.t("admin.approved_ok", id=lid))
         await _show(call, *await render_card(ctx, listing))
         await notifier.user(ctx, listing["seller_id"], lambda u: (u.t("notify.approved", id=lid), None))
+        await announce_listing(notifier, ctx, listing)  # buyers who asked to hear about one like it
     elif a == "rej":
         if listing["status"] != LS.PENDING:
             raise RepoError("bad_status")

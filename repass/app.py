@@ -22,6 +22,8 @@ from .i18n import I18n
 from .price_watch import PriceWatcher, next_run
 from .repo import TZ, Repo
 from .storage import SQLiteStorage
+from .bot.alerts import announce_lowered
+from .bot.context import Ctx
 from .bot.handlers import build_router
 from .bot.middlewares import ContextMiddleware
 from .bot.notify import Notifier
@@ -50,6 +52,8 @@ async def setup_bot_profile(bot: Bot, i18n: I18n, cfg: Config) -> None:
                 BotCommand(command="start", description=i18n.t(lang, "menu.hint").replace(" 👇", "")),
                 BotCommand(command="support", description=i18n.t(lang, "menu.support")[2:].strip()),
             ]
+            if not cfg.webapp_enabled:  # with the Mini App on, alerts are set up there
+                commands.insert(1, BotCommand(command="alerts", description=i18n.t(lang, "alert.cmd")))
             if cfg.webapp_enabled:
                 commands.insert(1, BotCommand(command="app", description=i18n.t(lang, "app.cmd")))
             await bot.set_my_commands(commands, scope=BotCommandScopeDefault(), language_code=lang_code)
@@ -72,13 +76,15 @@ async def setup_bot_profile(bot: Bot, i18n: I18n, cfg: Config) -> None:
 REPRICE_AT = [(0, 10)]  # every day just after midnight in Tashkent
 
 
-async def reprice_daily(repo: Repo) -> None:
+async def reprice_daily(repo: Repo, i18n: I18n, cfg: Config, notifier: Notifier) -> None:
     """Automatic prices follow the days left: a membership listed today is worth less in a month."""
     from datetime import datetime
     while True:
         try:
             changed = await repo.reprice()
-            log.info("repriced %d listings", changed)
+            # a listing that got cheaper now fits someone's alert: they hear about it
+            told = await announce_lowered(notifier, Ctx(repo, i18n, cfg, {"id": 0, "lang": "ru"}))
+            log.info("repriced %d listings, %d price alerts sent", changed, told)
         except Exception:  # noqa: BLE001 — a failed run must not stop tomorrow's
             log.exception("reprice failed")
         at = next_run(datetime.now(TZ), REPRICE_AT)
@@ -111,7 +117,7 @@ async def run() -> None:
         web_runner = await start_webapp(repo, i18n, cfg, bot, dp["notifier"], dp["price_watcher"])
     if cfg.webapp_url and not cfg.webapp_enabled:
         log.warning("WEBAPP_URL must start with https:// — the Mini App is off")
-    reprice_task = asyncio.create_task(reprice_daily(repo))  # runs once now, then every night
+    reprice_task = asyncio.create_task(reprice_daily(repo, i18n, cfg, dp["notifier"]))  # runs once now, then every night
     watch_task = None
     if cfg.fit_watch:
         watch_task = asyncio.create_task(dp["price_watcher"].run())

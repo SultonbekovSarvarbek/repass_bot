@@ -44,3 +44,8 @@ class AdmCb(CallbackData, prefix="ad"):
 class FitPriceCb(CallbackData, prefix="fp"):
     action: str  # show | check | apply | ignore
     tok: str = ""
+
+
+class AlertCb(CallbackData, prefix="al"):
+    action: str  # menu | new | club | city | price | del
+    value: str = ""
