@@ -91,6 +91,7 @@ async def on_offer(call: CallbackQuery, callback_data: OfferCb, state: FSMContex
             if await repo.open_offer(oid, ctx.user_id):
                 raise RepoError("exists")
             await call.answer()
+            await repo.log_contact(oid, ctx.user_id, "offer")  # pressed the button: counted even if no price follows
             await state.set_state(OfferForm.price)
             await state.set_data({"listing_id": oid})
             await call.message.answer(ctx.t("offer.ask_price", id=oid, price=fmt_money(listing["price"])), reply_markup=cancel)

@@ -159,7 +159,7 @@ CREATE TABLE IF NOT EXISTS contact_events (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     listing_id  INTEGER NOT NULL,
     user_id     INTEGER NOT NULL,
-    action      TEXT NOT NULL,                     -- view | call | telegram | copy
+    action      TEXT NOT NULL,                     -- view | call | telegram | copy | offer (pressed «Offer my price»)
     created_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_contact_listing ON contact_events(listing_id, user_id);
@@ -787,7 +787,7 @@ class Repo:
         return await self.get_listing(listing_id)
 
     # ---------------------------------------------------------- buyers reaching sellers
-    CONTACT_ACTIONS = ("view", "call", "telegram", "copy")
+    CONTACT_ACTIONS = ("view", "call", "telegram", "copy", "offer")  # offer: pressed «Offer my price»
     CONTACT_REPEAT_SECONDS = 600  # the same tap again within 10 minutes is not a new contact
 
     async def log_contact(self, listing_id: int, user_id: int, action: str) -> bool:
@@ -812,6 +812,7 @@ class Repo:
             """SELECT e.user_id, u.username, u.tg_name, u.contact_name, u.contact_phone,
                       SUM(e.action='view') AS views, SUM(e.action='call') AS calls,
                       SUM(e.action='telegram') AS telegram, SUM(e.action='copy') AS copies,
+                      SUM(e.action='offer') AS offer_taps,
                       MIN(e.created_at) AS first_at, MAX(e.created_at) AS last_at
                FROM contact_events e LEFT JOIN users u ON u.id = e.user_id
                WHERE e.listing_id=? GROUP BY e.user_id ORDER BY last_at DESC LIMIT ?""", (listing_id, limit))
@@ -820,7 +821,7 @@ class Repo:
         """buyers: everyone who opened the contacts; reached: those who tapped the phone, Telegram or «Call»."""
         row = await self._one(
             """SELECT COUNT(DISTINCT user_id) AS buyers,
-                      COUNT(DISTINCT CASE WHEN action != 'view' THEN user_id END) AS reached
+                      COUNT(DISTINCT CASE WHEN action NOT IN ('view', 'offer') THEN user_id END) AS reached
                FROM contact_events WHERE listing_id=?""", (listing_id,))
         return {"buyers": row["buyers"] or 0, "reached": row["reached"] or 0}
 
@@ -891,6 +892,56 @@ class Repo:
 
     async def listing_offers_count(self, listing_id: int) -> int:
         return await self._scalar("SELECT COUNT(*) FROM offers WHERE listing_id=? AND status=?", (listing_id, OS.OPEN))
+
+    async def listing_offers(self, listing_id: int, limit: int = 50) -> list[dict[str, Any]]:
+        """Every price offered for this listing, the latest first, with who offered it (for the admins)."""
+        return await self._all(
+            """SELECT o.*, o.buyer_id AS user_id, u.username, u.tg_name, u.contact_name, u.contact_phone
+               FROM offers o LEFT JOIN users u ON u.id = o.buyer_id
+               WHERE o.listing_id=? ORDER BY o.id DESC LIMIT ?""", (listing_id, limit))
+
+    async def listing_offer_counts(self, listing_id: int) -> dict[str, int]:
+        """offers: prices offered for this listing; agreed: how many ended in an agreed price; taps: how many
+        people pressed «Offer my price»."""
+        row = await self._one("SELECT COUNT(*) AS offers, COALESCE(SUM(status='agreed'), 0) AS agreed FROM offers"
+                              " WHERE listing_id=?", (listing_id,))
+        taps = await self._scalar("SELECT COUNT(DISTINCT user_id) FROM contact_events WHERE listing_id=? AND action='offer'",
+                                  (listing_id,))
+        return {"offers": row["offers"], "agreed": row["agreed"], "taps": taps or 0}
+
+    async def offer_stats(self, exclude: frozenset[int] = frozenset(), today: date | None = None) -> dict[str, int]:
+        """Price offers for the admins' statistics: how many were made (today, 7 and 30 days, in all), how
+        they ended, and the presses of «Offer my price» — with how many people pressed and sent no price.
+        ``exclude``: the admins, who try the button themselves."""
+        today = today or today_local()
+        day = lambda n: (today - timedelta(days=n)).isoformat()  # noqa: E731
+        local = "date(created_at, '+5 hours')"  # created_at is UTC, the days are Tashkent's
+        ex = tuple(exclude)
+        skip = lambda col: f" AND {col} NOT IN ({','.join('?' * len(ex))})" if ex else ""  # noqa: E731
+
+        async def made(since: str | None = None) -> int:
+            where = f"{local}>=?" if since else "1=1"
+            return await self._scalar(f"SELECT COUNT(*) FROM offers WHERE {where}{skip('buyer_id')}",
+                                      ((since,) if since else ()) + ex)
+
+        async def taps(since: str | None = None, people: bool = False) -> int:
+            where = "action='offer'" + (f" AND {local}>=?" if since else "")
+            what = "COUNT(DISTINCT user_id)" if people else "COUNT(*)"
+            return await self._scalar(f"SELECT {what} FROM contact_events WHERE {where}{skip('user_id')}",
+                                      ((since,) if since else ()) + ex)
+
+        ended = await self._one(
+            f"""SELECT COALESCE(SUM(status='agreed'),0) AS agreed, COALESCE(SUM(status='declined'),0) AS declined,
+                       COALESCE(SUM(status='closed'),0) AS closed, COALESCE(SUM(status='open'),0) AS open
+                FROM offers WHERE 1=1{skip('buyer_id')}""", ex)
+        no_price = await self._scalar(
+            f"""SELECT COUNT(*) FROM (SELECT DISTINCT e.listing_id, e.user_id FROM contact_events e
+                    WHERE e.action='offer'{skip('e.user_id')} AND NOT EXISTS
+                        (SELECT 1 FROM offers o WHERE o.listing_id=e.listing_id AND o.buyer_id=e.user_id))""", ex)
+        return {"o_today": await made(day(0)), "o_7": await made(day(6)), "o_30": await made(day(29)), "o_all": await made(),
+                **dict(ended),
+                "t_today": await taps(day(0)), "t_7": await taps(day(6)), "t_30": await taps(day(29)),
+                "t_people": await taps(people=True), "t_no_price": no_price}
 
     async def _on_sale(self, listing_id: int) -> dict[str, Any]:
         listing = await self.get_listing(listing_id)

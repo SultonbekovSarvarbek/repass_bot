@@ -223,3 +223,41 @@ async def test_offers_in_the_mini_app(h, api):
     _, third = await api.call("POST", f"/api/listings/{lid}/offer", OTHER, {"price": 1_000_000})
     _, no = await api.call("POST", f"/api/offers/{third['offer']['id']}/decline", SELLER)
     assert no["offer"]["status"] == "declined" and "Предложение цены отклонено" in h.to(OTHER)[-1].text
+
+
+# ------------------------------------------------------------------ statistics for the admins
+async def test_admin_sees_who_offered_and_who_only_pressed(h, api):
+    from repass.bot.handlers.admin import render_card, render_contacts, render_offers, render_stats
+    lid = await listing(h)
+    # BUYER presses the button in the chat and sends a price; OTHER presses it in the Mini App and sends nothing
+    await h.click(BUYER, f"of:bid:{lid}")
+    await h.click(BUYER, f"of:bid:{lid}")  # again within 10 minutes: the same press
+    await h.send(BUYER, "1 500 000")
+    assert (await api.call("POST", f"/api/listings/{lid}/contact", OTHER, {"action": "offer"}))[0] == 200
+    await h.click(SELLER, f"of:bid:{lid}")  # the seller's own press is refused and not counted
+    await h.repo.counter_offer(1, SELLER, 1_800_000)
+    await h.repo.accept_offer(1, BUYER)
+    await h.repo.make_offer(lid, BUYER, 1_600_000)  # a second offer, still open
+
+    assert await h.repo.listing_offer_counts(lid) == {"offers": 2, "agreed": 1, "taps": 2}
+    assert await h.repo.contact_counts(lid) == {"buyers": 2, "reached": 0}  # a press is not «reached the seller»
+    stats = await h.repo.offer_stats(exclude=frozenset({ADMIN}))
+    assert (stats["o_today"], stats["o_7"], stats["o_30"], stats["o_all"]) == (2, 2, 2, 2)
+    assert (stats["agreed"], stats["declined"], stats["closed"], stats["open"]) == (1, 0, 0, 1)
+    assert (stats["t_today"], stats["t_people"], stats["t_no_price"]) == (2, 2, 1)
+    assert (await h.repo.offer_stats(exclude=frozenset({BUYER})))["o_all"] == 0  # the admins' own tries are left out
+
+    ctx = Ctx(h.repo, I18n(), h.cfg, {"id": ADMIN, "lang": "ru"})
+    card, markup = await render_card(ctx, await h.repo.get_listing(lid))
+    assert "Предложений цены: 2, договорились: 1. Нажали «Предложить свою цену»: 2 чел." in card
+    assert any("Предложения цены (2)" in b.text for row in markup.inline_keyboard for b in row)
+    text, _ = await render_offers(ctx, await h.repo.get_listing(lid))
+    assert f'<a href="tg://user?id={BUYER}">Name{BUYER}</a> @user{BUYER} — <b>1\xa0800\xa0000</b> · 🤝 Договорились' in text
+    assert "<b>1\xa0600\xa0000</b> · 💬 Торг" in text and f"user{OTHER}" not in text
+    who, _ = await render_contacts(ctx, await h.repo.get_listing(lid))
+    assert f"@user{OTHER} — 💬" in who and "нажал «Предложить свою цену»" in who
+    board, _ = await render_stats(ctx)
+    assert "Сегодня: 2 · 7 дней: 2 · 30 дней: 2 · всего: 2" in board and "Договорились: 1" in board
+    assert "Нажали, но цену не отправили: 1" in board
+    # through the buttons too
+    assert "предложения цены (2)" in texts(await h.click(ADMIN, f"ad:offs:{lid}:0:"))

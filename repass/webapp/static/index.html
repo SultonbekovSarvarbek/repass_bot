@@ -514,7 +514,7 @@ function priceInput(placeholder) {
   return input;
 }
 // A button that opens a price field with «Send» under it; ``send(digits)`` posts the price.
-function priceForm(openLabel, sendLabel, placeholder, hint, send) {
+function priceForm(openLabel, sendLabel, placeholder, hint, send, onOpen) {
   const input = priceInput(placeholder);
   const wrap = field(T("app.offer.bid_label"), input, hint ? { hint } : null);
   const card = h("div", { class: "card", hidden: true }, wrap);
@@ -524,6 +524,7 @@ function priceForm(openLabel, sendLabel, placeholder, hint, send) {
   }) }, sendLabel);
   const open = h("button", { class: "btn ghost", type: "button", onclick: () => {
     open.hidden = true; card.hidden = false; submit.hidden = false; input.focus();
+    if (onOpen) onOpen();
   } }, openLabel);
   return [open, card, submit];
 }
@@ -549,7 +550,7 @@ function offerBox(view) {
     const data = await api("POST", "listings/" + l.id + "/offer", { price: digits });
     haptic("success"); setOffer(data.offer, data.waiting);
     view.data.offer = data.offer; render(); toast(T("app.offer.sent"));
-  });
+  }, () => trackContact(l.id, "offer"));  // pressed the button: counted even if no price is sent
 }
 function offerView(view, rev) {
   if (!view.offer) {

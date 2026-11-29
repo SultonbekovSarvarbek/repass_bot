@@ -512,10 +512,10 @@ class WebApp:
         return await self._offer_json(ctx, offer)
 
     async def contact(self, request: web.Request) -> web.Response:
-        """A buyer tapped the seller's phone, Telegram or «Call»: the admin can later ask them about the deal."""
+        """A buyer tapped the seller's phone, Telegram, «Call» or «Offer my price»: the admin sees who and how often."""
         ctx = request[CTX]
         action = (await self._json(request)).get("action")
-        if action not in ("call", "telegram", "copy"):
+        if action not in ("call", "telegram", "copy", "offer"):
             raise ApiError(400, "bad_request", "Bad request")
         listing_id = int(request.match_info["id"])
         if not self.repo.is_available(await self.repo.get_listing(listing_id)):

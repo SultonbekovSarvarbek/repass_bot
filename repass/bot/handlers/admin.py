@@ -40,7 +40,7 @@ def A(action: str, id: int = 0, page: int = 0, extra: str = "") -> AdmCb:  # noq
 
 
 # ------------------------------------------------------------------ rendering
-CONTACT_ICONS = (("calls", "📞"), ("telegram", "✈️"), ("copies", "📋"))
+CONTACT_ICONS = (("calls", "📞"), ("telegram", "✈️"), ("copies", "📋"), ("offer_taps", "💬"))
 
 
 def buyer_link(row: dict) -> str:
@@ -63,6 +63,21 @@ async def render_contacts(ctx: Ctx, listing: dict, back: str = "") -> tuple[str,
     lines.append(ctx.t("admin.contacts.legend"))
     lid = listing["id"]
     return "\n".join(lines), kb([btn(ctx.t("admin.back"), A("open", id=lid, extra=back))])
+
+
+async def render_offers(ctx: Ctx, listing: dict, back: str = "") -> tuple[str, InlineKeyboardMarkup]:
+    """Every price offered for this listing: who, how much, how it ended."""
+    rows = await ctx.repo.listing_offers(listing["id"])
+    counts = await ctx.repo.listing_offer_counts(listing["id"])
+    lines = [ctx.t("admin.offers.title", id=listing["id"], price=fmt_money(listing["price"]), **counts)]
+    for r in rows:
+        status = ctx.t(f"offer.status.{r['status']}")
+        line = f"• {buyer_link(r)} — <b>{fmt_money(r['price'])}</b> · {status} · {fmt_dt(r['updated_at'])}"
+        if r["contact_phone"]:
+            line += f" · {esc(r['contact_phone'])}"
+        lines.append(line)
+    lines.append(ctx.t("admin.offers.legend"))
+    return "\n".join(lines), kb([btn(ctx.t("admin.back"), A("open", id=listing["id"], extra=back))])
 
 
 async def render_home(ctx: Ctx) -> tuple[str, InlineKeyboardMarkup]:
@@ -170,6 +185,9 @@ async def render_card(ctx: Ctx, listing: dict, back: str = "") -> tuple[str, Inl
         extra.append(ctx.t("admin.card.deleted", date=fmt_dt(listing["deleted_at"])))
     counts = await ctx.repo.contact_counts(listing["id"])
     extra.append(ctx.t("admin.card.contacts", **counts) if counts["buyers"] else ctx.t("admin.card.no_contacts"))
+    offers = await ctx.repo.listing_offer_counts(listing["id"])
+    if offers["offers"] or offers["taps"]:
+        extra.append(ctx.t("admin.card.offers", **offers))
     text += "\n\n" + "\n".join(extra)
 
     lid, st = listing["id"], listing["status"]
@@ -185,6 +203,8 @@ async def render_card(ctx: Ctx, listing: dict, back: str = "") -> tuple[str, Inl
         rows.append([btn(ctx.t("admin.screenshot_btn"), A("shot", id=lid))])
     if counts["buyers"]:
         rows.append([btn(ctx.t("admin.contacts_btn", n=counts["buyers"]), A("cont", id=lid, extra=back))])
+    if offers["offers"]:
+        rows.append([btn(ctx.t("admin.offers_btn", n=offers["offers"]), A("offs", id=lid, extra=back))])
     if st in LS.ADMIN_REMOVABLE:
         rows.append([btn(ctx.t("admin.remove"), A("rm", id=lid))])
     if listing["deleted_at"]:
@@ -199,7 +219,8 @@ async def render_stats(ctx: Ctx) -> tuple[str, InlineKeyboardMarkup]:
     days = "\n".join(ctx.t("admin.stats.day", day=fmt_date(d["day"])[:5], came=d["came"], new=d["new"]) for d in v["days"])
     visits = ctx.t("admin.stats.visits", **{k: x for k, x in v.items() if k not in ("days", "since")}, days=days,
                    since=fmt_date(v["since"]) if v["since"] else "—")
-    return ctx.t("admin.stats", **{**s, "fees": fmt_money(s["fees"])}) + "\n\n" + visits, kb(
+    offers = ctx.t("admin.stats.offers", **await ctx.repo.offer_stats(exclude=ctx.cfg.admin_ids))
+    return ctx.t("admin.stats", **{**s, "fees": fmt_money(s["fees"])}) + "\n\n" + offers + "\n\n" + visits, kb(
         [btn(ctx.t("admin.stats.refresh"), A("stats"))],
         [btn(ctx.t("admin.btn.home"), A("home"))],
     )
@@ -280,6 +301,9 @@ async def _listing_action(call: CallbackQuery, ctx: Ctx, state: FSMContext, noti
     elif a == "cont":
         await call.answer()
         await _show(call, *await render_contacts(ctx, listing, extra))
+    elif a == "offs":
+        await call.answer()
+        await _show(call, *await render_offers(ctx, listing, extra))
     elif a == "shot":
         await call.answer()
         ids = Repo.screenshot_ids(listing)
