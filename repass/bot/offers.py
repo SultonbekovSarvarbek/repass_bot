@@ -1,0 +1,106 @@
+"""«Offer my price»: what each side sees, and the message every answer sends.
+
+A buyer names a price for a listing; the seller agrees, says no or names another price; the buyer answers
+that the same way. Whoever answers — in the chat or in the Mini App — the other side gets a message from the
+bot with the buttons to answer right there. Once a price is agreed the two finish the deal themselves, by
+the seller's contacts from the listing: Repass only passes the answers on.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from aiogram.types import InlineKeyboardMarkup
+
+from ..clubs import club_name
+from ..money import fmt_money
+from ..repo import BUYER, OS, SELLER
+from .callbacks import OfferCb
+from .context import Ctx
+from .notify import Notifier
+from .ui import app_btn, btn, contacts_block, esc, kb, left_text, tg_url
+
+ERRORS = ("not_available", "own", "exists", "bad_price", "bad_status", "not_your_turn", "not_found")
+
+
+def error_text(ctx: Ctx, code: str) -> str:
+    return ctx.t(f"offer.err.{code if code in ERRORS else 'bad_status'}")
+
+
+def state_key(offer: dict[str, Any], side: str) -> str:
+    """Which «what happens now» line this side reads (``offer.state.*``); the Mini App shows the same ones."""
+    if offer["status"] == OS.OPEN:
+        return f"{'answer' if offer['turn'] == side else 'wait'}_{side}"
+    if offer["status"] == OS.AGREED:
+        return f"agreed_{side}"
+    return offer["status"]  # declined | closed
+
+
+def listing_line(ctx: Ctx, listing: dict[str, Any]) -> str:
+    """«Объявление №12 · 1Fit · Ташкент · осталось 5 мес.»"""
+    if listing["kind"] == "promo":
+        return ctx.t("offer.listing_promo", id=listing["id"], tariff=esc(listing["tariff"]))
+    return ctx.t("offer.listing", id=listing["id"], club=esc(club_name(listing["club"])),
+                 city=esc(ctx.i18n.city(ctx.lang, listing["city"])), left=left_text(ctx, listing["end_date"]))
+
+
+def render(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], side: str,
+           seller: dict[str, Any] | None = None, buyer: dict[str, Any] | None = None,
+           ) -> tuple[str, InlineKeyboardMarkup | None]:
+    """The offer as one side reads it, with the buttons that side has now. ``seller``, ``buyer``: their
+    user rows — once a price is agreed the buyer gets the contacts from the listing, and the seller a
+    link to the buyer's Telegram (never before: while they bargain the buyer is only a price)."""
+    oid, key = offer["id"], state_key(offer, side)
+    price = fmt_money(offer["price"])
+    lines = [ctx.t("offer.title", id=oid), listing_line(ctx, listing), "",
+             ctx.t("offer.asking", price=fmt_money(listing["price"])),
+             ctx.t("offer.agreed_price" if offer["status"] == OS.AGREED else "offer.offered", price=price),
+             "", ctx.t(f"offer.state.{key}", price=price)]
+    rows = []
+    if key.startswith("answer"):
+        rows = [[btn(ctx.t("offer.btn.accept", price=price), OfferCb(a="acc", id=oid))],
+                [btn(ctx.t("offer.btn.counter"), OfferCb(a="cnt", id=oid))],
+                [btn(ctx.t("offer.btn.decline"), OfferCb(a="dec", id=oid))]]
+    elif key.startswith("wait") and side == BUYER:
+        rows = [[btn(ctx.t("offer.btn.withdraw"), OfferCb(a="dec", id=oid))]]
+    elif key == "agreed_buyer":  # the same contacts every buyer sees on the listing
+        username = (seller or {}).get("username")
+        lines += ["", contacts_block(ctx, listing["seller_name"], listing["seller_phone"], username, listing["seller_id"])]
+        if tg_url(username):
+            rows = [[btn(ctx.t("card.tg_btn"), url=tg_url(username))]]
+    elif key == "agreed_seller":
+        username = (buyer or {}).get("username")
+        name = esc((buyer or {}).get("tg_name") or ctx.t("offer.buyer_noname"))
+        # a mention works without a username, unless the buyer's privacy settings hide it
+        link = f'<a href="tg://user?id={int(offer["buyer_id"])}">{name}</a>' + (f" @{esc(username)}" if username else "")
+        lines += ["", ctx.t("offer.buyer", tg=link)]
+        if tg_url(username):
+            rows = [[btn(ctx.t("offer.btn.write_buyer"), url=tg_url(username))]]
+    if ctx.cfg.webapp_enabled and offer["status"] == OS.OPEN:
+        rows.append([app_btn(ctx, ctx.t("offer.btn.app"), f"offer={oid}")])
+    return "\n".join(lines), kb(*rows) if rows else None
+
+
+async def announce(notifier: Notifier, ctx: Ctx, offer: dict[str, Any], event: str, actor_id: int | None = None) -> None:
+    """Tell the other side (both, when nobody acted: the time ran out), each in their language, with the
+    buttons to answer. ``actor_id``: who did it — they see the result where they pressed the button."""
+    repo = ctx.repo
+    listing = await repo.get_listing(offer["listing_id"])
+    seller, buyer = await repo.get_user(offer["seller_id"]), await repo.get_user(offer["buyer_id"])
+    actor = repo.side_of(offer, actor_id) if actor_id else None
+    for side in (BUYER, SELLER):
+        if side == actor:
+            continue
+        head = f"offer.n.{event}_{side}" if event in ("countered", "agreed") else f"offer.n.{event}"
+
+        def build(c: Ctx, side: str = side, head: str = head):
+            text, markup = render(c, offer, listing, side, seller, buyer)
+            return c.t(head, id=offer["id"]) + "\n\n" + text, markup
+        await notifier.user(ctx, offer[f"{side}_id"], build)
+
+
+async def announce_swept(notifier: Notifier, ctx: Ctx) -> int:
+    """Offers nobody answered in time, or on listings no longer on sale, are closed; both sides hear."""
+    closed = await ctx.repo.sweep_offers()
+    for offer in closed:
+        await announce(notifier, ctx, offer, "closed")
+    return len(closed)

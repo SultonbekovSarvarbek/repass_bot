@@ -26,6 +26,7 @@ from ..clubs import CLUBS, FIT, is_fit
 from ..bot.callbacks import AdmCb
 from ..bot.context import Ctx
 from ..bot.notify import Notifier
+from ..bot import offers as offer_msgs
 from ..bot.payments import announce_awaiting, announce_paid, announce_refunded, fee_invoice_link
 from ..bot.ui import btn, kb, price_advice
 from ..config import Config
@@ -35,7 +36,7 @@ from ..price_watch import PriceWatcher
 from ..money import fmt_money, round_k
 from ..ocr import MAX_SCREENSHOTS
 from ..i18n import CITIES, LANGS, LEGACY_CITIES, I18n
-from ..repo import LK, LS, Repo, RepoError, today_local
+from ..repo import LK, LS, OS, Repo, RepoError, today_local
 from ..pricing import DISCOUNT_PERCENT, LONG_DISCOUNT_PERCENT, advise
 from ..usage import card_end, remaining, usage
 from ..validators import (
@@ -80,7 +81,7 @@ SCREENSHOT_MAX_BYTES = 10 * 1024 * 1024
 MY_LIMIT = 100
 CATALOG_PAGE_MAX = 50
 # Texts the page needs, by key prefix. Everything else stays on the server.
-CLIENT_TEXT_PREFIXES = ("app.", "city.", "status.")
+CLIENT_TEXT_PREFIXES = ("app.", "city.", "status.", "offer.state.", "offer.status.")
 
 # Per-request context. Newer aiohttp wants typed keys; older versions only know strings.
 CTX = web.RequestKey("ctx", Ctx) if hasattr(web, "RequestKey") else "ctx"
@@ -130,6 +131,27 @@ def public_view(listing: dict[str, Any], fit_prices: dict[int, int] | None = Non
     view["usage"] = usage(listing["start_date"], view["card_end_date"], today_local(), listing["tariff_days"])
     view["left"] = remaining(listing["end_date"], today_local())
     view["month_cost"] = month_cost(listing, fit_prices)
+    return view
+
+
+def offer_view(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], seller: dict[str, Any] | None,
+               buyer: dict[str, Any] | None = None) -> dict[str, Any]:
+    """A price offer as one of its sides sees it: the listing, the prices, what happens now, what they may do.
+    Once a price is agreed: the seller's contacts (the ones on the listing) for the buyer, and the buyer's
+    Telegram name for the seller. Before that, nothing about the buyer."""
+    side = Repo.side_of(offer, ctx.user_id)
+    key = offer_msgs.state_key(offer, side)
+    view = {
+        "id": offer["id"], "side": side, "status": offer["status"], "state": key, "price": offer["price"],
+        "asking": listing["price"], "listing": public_view(listing, ctx.repo.fit_prices),
+        "waiting": Repo.waits_for(offer, side),
+        "can": {"answer": key.startswith("answer"),                       # agree, another price, or no
+                "withdraw": key == "wait_buyer"},                         # the buyer takes the offer back
+    }
+    if key == "agreed_buyer":
+        view["seller"] = seller_view(listing, seller)
+    elif key == "agreed_seller":
+        view["buyer"] = {"name": (buyer or {}).get("tg_name") or "", "username": (buyer or {}).get("username")}
     return view
 
 
@@ -195,6 +217,10 @@ class WebApp:
         r.add_post(r"/api/listings/{id:\d+}/sold", self.sold)
         r.add_post(r"/api/listings/{id:\d+}/delete", self.delete)
         r.add_post(r"/api/listings/{id:\d+}/contact", self.contact)
+        r.add_post(r"/api/listings/{id:\d+}/offer", self.make_offer)
+        r.add_get("/api/offers", self.offers)
+        r.add_get(r"/api/offers/{id:\d+}", self.offer)
+        r.add_post(r"/api/offers/{id:\d+}/{action:accept|counter|decline}", self.offer_action)
         r.add_get("/api/alerts", self.alerts)
         r.add_post("/api/alerts", self.save_alert)
         r.add_delete(r"/api/alerts/{id:\d+}", self.delete_alert)
@@ -302,7 +328,7 @@ class WebApp:
         return web.json_response(answer)
 
     # ------------------------------------------------------------------ profile
-    def _bootstrap(self, ctx: Ctx) -> dict[str, Any]:
+    async def _bootstrap(self, ctx: Ctx) -> dict[str, Any]:
         today = today_local()
         texts = {k: v for k, v in self.i18n.texts[ctx.lang].items() if k.startswith(CLIENT_TEXT_PREFIXES)}
         return {
@@ -315,6 +341,7 @@ class WebApp:
                      "discount": DISCOUNT_PERCENT, "long_discount": LONG_DISCOUNT_PERCENT, "shot_required": self.cfg.screenshot_required,
                      "ocr": self.ocr_on, "clubs": [{"code": k, "name": v} for k, v in CLUBS.items()],
                      "pay_manual": self.cfg.fee_manual and self.cfg.fee_enabled},
+            "offers_waiting": await self.repo.offers_waiting(ctx.user_id),  # the dot on the «My» tab
             "support_url": self.cfg.support_url,
             "cities": list(CITIES),
             "user": {"name": ctx.user.get("contact_name") or ctx.user.get("tg_name") or "",
@@ -330,7 +357,7 @@ class WebApp:
 
     async def bootstrap(self, request: web.Request) -> web.Response:
         self.prices.refresh_soon()  # the seller may be about to list: today's 1Fit prices get ready
-        return web.json_response(self._bootstrap(request[CTX]))
+        return web.json_response(await self._bootstrap(request[CTX]))
 
     async def set_lang(self, request: web.Request) -> web.Response:
         ctx = request[CTX]
@@ -339,7 +366,7 @@ class WebApp:
             raise ApiError(400, "bad_lang", "Unknown language")
         await self.repo.set_lang(ctx.user_id, lang)
         ctx.user["lang"] = lang
-        return web.json_response(self._bootstrap(ctx))
+        return web.json_response(await self._bootstrap(ctx))
 
     # ------------------------------------------------------------------ catalog
     async def catalog(self, request: web.Request) -> web.Response:
@@ -415,9 +442,74 @@ class WebApp:
         if not self.repo.is_available(listing):
             raise ApiError(404, "not_available", ctx.t("common.not_available"))
         view = public_view(listing, self.repo.fit_prices)
-        view["seller"] = seller_view(listing, await self.repo.get_user(listing["seller_id"]))
+        seller = await self.repo.get_user(listing["seller_id"])
+        view["seller"] = seller_view(listing, seller)
         await self.repo.log_contact(listing_id, ctx.user_id, "view")  # the card shows the contacts
-        return web.json_response({"listing": view, "own": False})
+        mine = await self.repo.open_offer(listing_id, ctx.user_id)  # the buyer's own price for it, still open
+        return web.json_response({"listing": view, "own": False,
+                                  "offer": offer_view(ctx, mine, listing, seller) if mine else None})
+
+    # ------------------------------------------------------------------ price offers
+    def _offer_error(self, ctx: Ctx, e: RepoError) -> ApiError:
+        status = 404 if e.code == "not_found" else 400 if e.code == "bad_price" else 409
+        return ApiError(status, e.code, offer_msgs.error_text(ctx, e.code), "price" if e.code == "bad_price" else None)
+
+    async def _offer_json(self, ctx: Ctx, offer: dict[str, Any]) -> web.Response:
+        listing = await self.repo.get_listing(offer["listing_id"])
+        seller, buyer = await self.repo.get_user(offer["seller_id"]), await self.repo.get_user(offer["buyer_id"])
+        return web.json_response({"offer": offer_view(ctx, offer, listing, seller, buyer),
+                                  "waiting": await self.repo.offers_waiting(ctx.user_id)})
+
+    def _price(self, ctx: Ctx, body: dict[str, Any]) -> int:
+        value = body.get("price")
+        value = str(value) if isinstance(value, int) and not isinstance(value, bool) else value
+        return self._field(ctx, "price", parse_price, value)
+
+    async def offers(self, request: web.Request) -> web.Response:
+        """The user's price offers, as a buyer and as a seller; ``waiting``: how many wait for their answer."""
+        ctx = request[CTX]
+        items = []
+        for offer in await self.repo.user_offers(ctx.user_id):
+            items.append(offer_view(ctx, offer, await self.repo.get_listing(offer["listing_id"]),
+                                    await self.repo.get_user(offer["seller_id"]), await self.repo.get_user(offer["buyer_id"])))
+        return web.json_response({"items": items, "waiting": sum(i["waiting"] for i in items)})
+
+    async def offer(self, request: web.Request) -> web.Response:
+        ctx = request[CTX]
+        try:
+            offer, _ = await self.repo.party_offer(int(request.match_info["id"]), ctx.user_id)
+        except RepoError as e:
+            raise self._offer_error(ctx, e) from None
+        return await self._offer_json(ctx, offer)
+
+    async def make_offer(self, request: web.Request) -> web.Response:
+        """«Offer my price»: the seller gets a message in the chat with the buttons to answer, and sees
+        the offer in the Mini App."""
+        ctx = request[CTX]
+        price = self._price(ctx, await self._json(request))
+        try:
+            offer = await self.repo.make_offer(int(request.match_info["id"]), ctx.user_id, price)
+        except RepoError as e:
+            raise self._offer_error(ctx, e) from None
+        await offer_msgs.announce(self.notifier, ctx, offer, "offered", ctx.user_id)
+        return await self._offer_json(ctx, offer)
+
+    async def offer_action(self, request: web.Request) -> web.Response:
+        """A side answers from the Mini App; the other side hears in the chat, the same as from the bot."""
+        ctx = request[CTX]
+        offer_id, action = int(request.match_info["id"]), request.match_info["action"]
+        try:
+            if action == "accept":
+                offer, event = await self.repo.accept_offer(offer_id, ctx.user_id), "agreed"
+            elif action == "counter":
+                offer = await self.repo.counter_offer(offer_id, ctx.user_id, self._price(ctx, await self._json(request)))
+                event = "agreed" if offer["status"] == OS.AGREED else "countered"
+            else:
+                offer, event = await self.repo.decline_offer(offer_id, ctx.user_id), "declined"
+        except RepoError as e:
+            raise self._offer_error(ctx, e) from None
+        await offer_msgs.announce(self.notifier, ctx, offer, event, ctx.user_id)
+        return await self._offer_json(ctx, offer)
 
     async def contact(self, request: web.Request) -> web.Response:
         """A buyer tapped the seller's phone, Telegram or «Call»: the admin can later ask them about the deal."""

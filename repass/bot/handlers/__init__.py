@@ -1,6 +1,6 @@
 from aiogram import Router
 
-from . import admin, alerts, catalog, common, my, pay, prices, sell
+from . import admin, alerts, catalog, common, my, offers, pay, prices, sell
 
 
 def build_router() -> Router:
@@ -9,6 +9,7 @@ def build_router() -> Router:
     # pay goes early: a payment arrives as a message whatever step the seller is on.
     children = (common.menu_router, pay.router, admin.router, prices.router, catalog.router, alerts.router, sell.router,
                 my.router,
+                offers.router,  # after the menus of the others: a menu button pressed while a price is awaited still works
                 common.fallback_router)
     for child in children:
         # Routers are module-level; detach them so a dispatcher can be rebuilt in the same process

@@ -77,6 +77,7 @@ def main_menu(ctx: Ctx) -> ReplyKeyboardMarkup | ReplyKeyboardRemove:
         keyboard=[
             [b("menu.catalog")],
             [b("menu.sell"), b("menu.my")],
+            [b("menu.offers")],
             [b("menu.support"), b("menu.how")],
             [b("menu.alerts"), b("menu.lang")],
         ],

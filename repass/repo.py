@@ -47,6 +47,16 @@ class LS:  # listing statuses
     ADMIN_REMOVABLE = (PENDING, APPROVED, REJECTED)
 
 
+class OS:  # offer statuses: a buyer's price for a listing and the seller's answer
+    OPEN = "open"          # bargaining: ``turn`` says who answers
+    AGREED = "agreed"      # one side took the other's price: they finish the deal themselves, by the seller's contacts
+    DECLINED = "declined"  # one side said no
+    CLOSED = "closed"      # nobody answered in time, or the listing is no longer on sale
+
+
+SELLER, BUYER = "seller", "buyer"  # the two sides of an offer
+
+
 class LK:  # what a listing sells
     MEMBERSHIP = "membership"  # a 1Fit membership, re-registered to the buyer
     PROMO = "promo"            # a 1Fit promo code, handed to the buyer by the operator
@@ -204,6 +214,26 @@ CREATE TABLE IF NOT EXISTS deals (
     commission_paid_at   TEXT,
     commission_marked_by INTEGER
 );
+
+-- «Offer my price»: a buyer names a price for a listing, the seller agrees, says no or names another one,
+-- and so on by turns. Repass only passes the answers on: the deal itself is between the two of them.
+CREATE TABLE IF NOT EXISTS offers (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    listing_id   INTEGER NOT NULL REFERENCES listings(id),
+    buyer_id     INTEGER NOT NULL,
+    seller_id    INTEGER NOT NULL,
+    price        INTEGER NOT NULL CHECK (price > 0),  -- on the table now; once agreed, the price they agreed on
+    turn         TEXT NOT NULL,                       -- seller | buyer: who answers while it is open
+    status       TEXT NOT NULL,
+    closed_by    INTEGER,                             -- who declined it; NULL: the time ran out or the listing went
+    close_reason TEXT,
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+);
+-- one open offer per buyer per listing
+CREATE UNIQUE INDEX IF NOT EXISTS uq_open_offer ON offers(listing_id, buyer_id) WHERE status = 'open';
+CREATE INDEX IF NOT EXISTS ix_offers_buyer ON offers(buyer_id);
+CREATE INDEX IF NOT EXISTS ix_offers_seller ON offers(seller_id);
 
 CREATE TABLE IF NOT EXISTS events (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -817,6 +847,132 @@ class Repo:
     async def payme_statement(self, start: int, end: int) -> list[dict[str, Any]]:
         return await self._all(
             "SELECT * FROM payme_transactions WHERE payme_time BETWEEN ? AND ? ORDER BY payme_time", (start, end))
+
+    # ------------------------------------------------------------------ offers
+    OFFER_ANSWER_HOURS = 72  # an offer nobody answered for this long is closed
+
+    async def get_offer(self, offer_id: int) -> dict[str, Any] | None:
+        return await self._one("SELECT * FROM offers WHERE id=?", (offer_id,))
+
+    @staticmethod
+    def side_of(offer: dict[str, Any], user_id: int) -> str | None:
+        return SELLER if user_id == offer["seller_id"] else BUYER if user_id == offer["buyer_id"] else None
+
+    async def party_offer(self, offer_id: int, user_id: int) -> tuple[dict[str, Any], str]:
+        """The offer and the user's side in it; other people's offers do not exist."""
+        offer = await self.get_offer(offer_id)
+        side = self.side_of(offer, user_id) if offer else None
+        if not side:
+            raise RepoError("not_found")
+        return offer, side
+
+    @staticmethod
+    def waits_for(offer: dict[str, Any], side: str) -> bool:
+        """This side has a price to answer."""
+        return offer["status"] == OS.OPEN and offer["turn"] == side
+
+    async def open_offer(self, listing_id: int, buyer_id: int) -> dict[str, Any] | None:
+        """The buyer's offer on this listing that is still being bargained (at most one)."""
+        return await self._one("SELECT * FROM offers WHERE listing_id=? AND buyer_id=? AND status=?",
+                               (listing_id, buyer_id, OS.OPEN))
+
+    async def user_offers(self, user_id: int, limit: int = 50) -> list[dict[str, Any]]:
+        """The user's offers as a buyer and as a seller: the open ones first, then the latest."""
+        return await self._all(
+            """SELECT * FROM offers WHERE buyer_id=:u OR seller_id=:u
+               ORDER BY CASE WHEN status='open' THEN 0 ELSE 1 END, updated_at DESC, id DESC LIMIT :lim""",
+            {"u": user_id, "lim": limit})
+
+    async def offers_waiting(self, user_id: int) -> int:
+        """How many offers wait for this user's answer (the badge in the Mini App)."""
+        return await self._scalar(
+            """SELECT COUNT(*) FROM offers WHERE status='open'
+               AND ((turn='seller' AND seller_id=:u) OR (turn='buyer' AND buyer_id=:u))""", {"u": user_id})
+
+    async def listing_offers_count(self, listing_id: int) -> int:
+        return await self._scalar("SELECT COUNT(*) FROM offers WHERE listing_id=? AND status=?", (listing_id, OS.OPEN))
+
+    async def _on_sale(self, listing_id: int) -> dict[str, Any]:
+        listing = await self.get_listing(listing_id)
+        if not self.is_available(listing):
+            raise RepoError("not_available")
+        return listing
+
+    async def _set_offer(self, offer: dict[str, Any], actor_id: int | None, action: str, **fields: Any) -> dict[str, Any]:
+        sets = ", ".join(f"{k}=?" for k in fields)
+        await self.db.execute(f"UPDATE offers SET {sets}, updated_at=? WHERE id=?", (*fields.values(), now_iso(), offer["id"]))
+        await self._log(offer["listing_id"], actor_id, action, offer=offer["id"], price=fields.get("price", offer["price"]))
+        return await self.get_offer(offer["id"])
+
+    async def make_offer(self, listing_id: int, buyer_id: int, price: int) -> dict[str, Any]:
+        """A buyer names a price below the asking one; the seller answers next."""
+        async with self.tx():
+            listing = await self._on_sale(listing_id)
+            if listing["seller_id"] == buyer_id:
+                raise RepoError("own")
+            if await self.open_offer(listing_id, buyer_id):
+                raise RepoError("exists")
+            if price <= 0 or price >= listing["price"]:  # the asking price needs no offer: the seller's contacts are there
+                raise RepoError("bad_price")
+            ts = now_iso()
+            cur = await self.db.execute(
+                """INSERT INTO offers(listing_id, buyer_id, seller_id, price, turn, status, created_at, updated_at)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (listing_id, buyer_id, listing["seller_id"], price, SELLER, OS.OPEN, ts, ts))
+            await self._log(listing_id, buyer_id, "offer_made", offer=cur.lastrowid, price=price)
+            return await self.get_offer(cur.lastrowid)
+
+    async def _turn(self, offer_id: int, user_id: int) -> tuple[dict[str, Any], str]:
+        """Inside a transaction: the open offer, if it is this user's turn to answer."""
+        offer, side = await self.party_offer(offer_id, user_id)
+        if offer["status"] != OS.OPEN:
+            raise RepoError("bad_status")
+        if offer["turn"] != side:
+            raise RepoError("not_your_turn")
+        return offer, side
+
+    async def accept_offer(self, offer_id: int, user_id: int) -> dict[str, Any]:
+        """The side whose turn it is takes the price on the table. The listing stays on sale: the two
+        finish the deal themselves, and the seller marks it sold."""
+        async with self.tx():
+            offer, _ = await self._turn(offer_id, user_id)
+            await self._on_sale(offer["listing_id"])
+            return await self._set_offer(offer, user_id, "offer_agreed", status=OS.AGREED)
+
+    async def counter_offer(self, offer_id: int, user_id: int, price: int) -> dict[str, Any]:
+        """The side whose turn it is names another price; the other side answers next. The price already
+        on the table again means «agreed»; nobody bargains above the asking price."""
+        async with self.tx():
+            offer, side = await self._turn(offer_id, user_id)
+            listing = await self._on_sale(offer["listing_id"])
+            if price <= 0 or price > listing["price"]:
+                raise RepoError("bad_price")
+            if price == offer["price"]:
+                return await self._set_offer(offer, user_id, "offer_agreed", status=OS.AGREED)
+            return await self._set_offer(offer, user_id, "offer_countered", price=price,
+                                         turn=BUYER if side == SELLER else SELLER)
+
+    async def decline_offer(self, offer_id: int, user_id: int) -> dict[str, Any]:
+        """Either side says no (the buyer may also take their own offer back) while it is open."""
+        async with self.tx():
+            offer, side = await self.party_offer(offer_id, user_id)
+            if offer["status"] != OS.OPEN:
+                raise RepoError("bad_status")
+            return await self._set_offer(offer, user_id, "offer_declined", status=OS.DECLINED, closed_by=user_id,
+                                         close_reason=side)
+
+    async def sweep_offers(self, now: datetime | None = None) -> list[dict[str, Any]]:
+        """Run now and then: open offers nobody answered in time, and those on listings no longer on sale,
+        are closed. Returns them, for the messages to both sides."""
+        limit = ((now or datetime.now(timezone.utc)) - timedelta(hours=self.OFFER_ANSWER_HOURS)).isoformat(timespec="seconds")
+        closed = []
+        async with self.tx():
+            for offer in await self._all("SELECT * FROM offers WHERE status=?", (OS.OPEN,)):
+                gone = not self.is_available(await self.get_listing(offer["listing_id"]))
+                if gone or offer["updated_at"] < limit:
+                    closed.append(await self._set_offer(offer, None, "offer_closed", status=OS.CLOSED,
+                                                        close_reason="gone" if gone else "timeout"))
+        return closed
 
     # ---------------------------------------------------------------- catalog
     SOLD_SHOWN_DAYS = 30  # a sold listing stays in the catalog this long, marked «Sold», without contacts

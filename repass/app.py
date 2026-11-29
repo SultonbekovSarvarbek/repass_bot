@@ -24,6 +24,7 @@ from .repo import TZ, Repo
 from .storage import SQLiteStorage
 from .bot.alerts import announce_lowered
 from .bot.context import Ctx
+from .bot.offers import announce_swept
 from .bot.handlers import build_router
 from .bot.middlewares import ContextMiddleware
 from .bot.notify import Notifier
@@ -52,6 +53,7 @@ async def setup_bot_profile(bot: Bot, i18n: I18n, cfg: Config) -> None:
                 BotCommand(command="start", description=i18n.t(lang, "menu.hint").replace(" 👇", "")),
                 BotCommand(command="support", description=i18n.t(lang, "menu.support")[2:].strip()),
             ]
+            commands.insert(1, BotCommand(command="offers", description=i18n.t(lang, "offer.cmd")))
             if not cfg.webapp_enabled:  # with the Mini App on, alerts are set up there
                 commands.insert(1, BotCommand(command="alerts", description=i18n.t(lang, "alert.cmd")))
             if cfg.webapp_enabled:
@@ -91,6 +93,21 @@ async def reprice_daily(repo: Repo, i18n: I18n, cfg: Config, notifier: Notifier)
         await asyncio.sleep(max(60.0, (at - datetime.now(TZ)).total_seconds()))
 
 
+SWEEP_EVERY = 15 * 60  # seconds
+
+
+async def sweep_offers(repo: Repo, i18n: I18n, cfg: Config, notifier: Notifier) -> None:
+    """Price offers nobody answered in time, or on listings no longer on sale, are closed; both sides hear."""
+    while True:
+        try:
+            closed = await announce_swept(notifier, Ctx(repo, i18n, cfg, {"id": 0, "lang": "ru"}))
+            if closed:
+                log.info("closed %d stale offers", closed)
+        except Exception:  # noqa: BLE001 — a failed run must not stop the next one
+            log.exception("offer sweep failed")
+        await asyncio.sleep(SWEEP_EVERY)
+
+
 async def run() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = load_config()
@@ -118,6 +135,7 @@ async def run() -> None:
     if cfg.webapp_url and not cfg.webapp_enabled:
         log.warning("WEBAPP_URL must start with https:// — the Mini App is off")
     reprice_task = asyncio.create_task(reprice_daily(repo, i18n, cfg, dp["notifier"]))  # runs once now, then every night
+    sweep_task = asyncio.create_task(sweep_offers(repo, i18n, cfg, dp["notifier"]))
     watch_task = None
     if cfg.fit_watch:
         watch_task = asyncio.create_task(dp["price_watcher"].run())
@@ -127,6 +145,7 @@ async def run() -> None:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
         reprice_task.cancel()
+        sweep_task.cancel()
         if watch_task is not None:
             watch_task.cancel()
         if web_runner is not None:

@@ -8,7 +8,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ...money import fmt_money
 from ...repo import LS, Repo, RepoError
-from ..callbacks import AdmCb, MyCb
+from ..callbacks import AdmCb, MyCb, OfferCb
 from ..context import Ctx
 from ..middlewares import Btn
 from ..notify import Notifier
@@ -48,6 +48,9 @@ async def card(ctx: Ctx, listing: dict, page: int) -> tuple[str, InlineKeyboardM
 
     lid, st = listing["id"], listing["status"]
     rows = []
+    offers = await ctx.repo.listing_offers_count(lid)
+    if offers:  # buyers' prices waiting on this listing
+        rows.append([btn(ctx.t("my.offers_btn", n=offers), OfferCb(a="list"))])
     if st == LS.UNPAID and Repo.fee_due(listing) and ctx.cfg.can_take_fee:
         rows.append([btn(ctx.t("my.pay_btn", fee=fmt_money(listing["fee_amount"])), MyCb(action="pay", id=lid, page=page))])
     if st in LS.SELLER_EDITABLE:

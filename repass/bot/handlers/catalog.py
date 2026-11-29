@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ...clubs import CLUBS, club_name
 from ...money import fmt_money
-from ..callbacks import AlertCb, CardCb, CatCb, CityMenuCb
+from ..callbacks import AlertCb, CardCb, CatCb, CityMenuCb, OfferCb
 from ..context import Ctx
 from ..middlewares import Btn
 from ..ui import btn, esc, kb, listing_public, pager, pages_count, seller_contacts
@@ -124,8 +124,18 @@ async def on_city_menu(call: CallbackQuery, callback_data: CityMenuCb, ctx: Ctx)
     await _edit(call, text, kb(*rows))
 
 
-def card_markup(ctx: Ctx, tg_row: list | None, page: int, flt: str) -> InlineKeyboardMarkup:
-    return kb(tg_row, [btn(ctx.t("catalog.to_list"), CatCb(page=page, city=flt))])
+def card_markup(ctx: Ctx, tg_row: list | None, page: int, flt: str, offer_row: list | None = None) -> InlineKeyboardMarkup:
+    return kb(tg_row, offer_row, [btn(ctx.t("catalog.to_list"), CatCb(page=page, city=flt))])
+
+
+async def offer_row(ctx: Ctx, listing: dict) -> list | None:
+    """«Offer my price» for a buyer, or their open offer on this listing; nothing on one's own listing."""
+    if listing["seller_id"] == ctx.user_id:
+        return None
+    mine = await ctx.repo.open_offer(listing["id"], ctx.user_id)
+    if mine:
+        return [btn(ctx.t("offer.btn.mine"), OfferCb(a="open", id=mine["id"]))]
+    return [btn(ctx.t("offer.btn.bid"), OfferCb(a="bid", id=listing["id"]))]
 
 
 @router.callback_query(CardCb.filter())
@@ -145,4 +155,4 @@ async def on_card(call: CallbackQuery, callback_data: CardCb, ctx: Ctx) -> None:
     await ctx.repo.log_contact(listing["id"], ctx.user_id, "view")  # the card shows the seller's contacts
     text = listing_public(ctx, listing, listing["id"]) + "\n\n" + contacts + "\n\n" + ctx.t("catalog.safety")
     await call.answer()
-    await _edit(call, text, card_markup(ctx, tg_row, callback_data.page, callback_data.city))
+    await _edit(call, text, card_markup(ctx, tg_row, callback_data.page, callback_data.city, await offer_row(ctx, listing)))

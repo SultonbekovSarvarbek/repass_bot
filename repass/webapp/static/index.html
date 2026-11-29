@@ -178,6 +178,10 @@ p { margin: 0; }
 .text { padding: 14px 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .callout { padding: 13px 16px; border-radius: 16px; background: var(--tint); font-size: 14.5px; line-height: 1.4; }
 .callout.bad { background: var(--bad-tint); }
+/* price offers: the dot on the «My» tab when one waits for an answer */
+.badge.wait { background: var(--green); color: var(--ink); font-weight: 600; }
+#tabs button { position: relative; }
+#tabs .dot { position: absolute; top: 9px; left: calc(50% + 11px); min-width: 17px; height: 17px; padding: 0 5px; border-radius: 999px; background: var(--danger); color: #fff; font: 700 11px/17px var(--body); text-align: center; }
 .card > .callout { margin: 0 12px 4px; }  /* a warning inside a card keeps the card's edges */
 /* price advice in the sell form and the per-month cost a buyer compares with 1Fit */
 .advice { display: grid; gap: 8px; padding: 14px 16px 16px; }
@@ -196,6 +200,7 @@ p { margin: 0; }
   background: var(--accent); color: var(--on-accent);
 }
 a.btn { text-decoration: none; }
+.btn[hidden] { display: none; }  /* «Send» under a price field that is not open yet */
 .btn:active { opacity: 0.75; }
 .btn[disabled] { opacity: 0.5; pointer-events: none; }
 .btn.ghost { background: none; color: var(--text); box-shadow: inset 0 0 0 1.5px var(--line); }
@@ -319,6 +324,8 @@ const S = {
   rev: 0,           // bumps on every render; stale async results are dropped
   cat: { city: "", club: "", items: [], total: 0, cities: [], clubs: [], loaded: false },
   my: null,         // own listings, loaded lazily
+  offers: null,     // own price offers (as a buyer and as a seller), loaded with «My» and refreshed while open
+  waiting: 0,       // how many of them wait for the user's answer: the dot on the «My» tab
   draft: null,      // unfinished «sell» form survives tab switches
 };
 
@@ -474,6 +481,124 @@ function sellerCard(s, listingId) {
         onclick: () => trackContact(listingId, "call") }, T("app.seller.call")) : null),
   ];
 }
+/* ---------------------------------------------------------------- price offers */
+// «Offer my price»: a buyer names a price, the seller agrees, says no or names another one, and so on by
+// turns. The bot sends every answer to the other side's chat too, with the buttons to answer there.
+function setOffer(o, waiting) {
+  if (S.offers) S.offers = S.offers.some((x) => x.id === o.id) ? S.offers.map((x) => (x.id === o.id ? o : x)) : [o].concat(S.offers);
+  if (waiting != null) S.waiting = waiting;
+}
+const typing = () => { const el = document.activeElement; return !!el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName); };
+// New offers and answers arrive while the app is open: ask the server now and then, redraw the screens that show them.
+let offersBusy = false;
+async function refreshOffers() {
+  if (offersBusy || document.hidden || !B) return;
+  offersBusy = true;
+  try {
+    const data = await api("GET", "offers");
+    const before = JSON.stringify([S.offers, S.waiting]);
+    S.offers = data.items; S.waiting = data.waiting;
+    if (JSON.stringify([S.offers, S.waiting]) === before) return;
+    const v = current();
+    if (v.name === "offer") { const o = S.offers.find((x) => x.id === v.id); if (o) v.offer = o; }
+    if ((v.name === "my" || v.name === "offer") && !typing()) render(); else drawTabs();
+  } catch (e) { /* offline: the next tick tries again */ } finally { offersBusy = false; }
+}
+setInterval(refreshOffers, 20000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshOffers(); });
+// «2 500 000» typed with any separators -> digits
+function priceInput(placeholder) {
+  const input = h("input", { type: "text", inputMode: "numeric", placeholder: placeholder || "" });
+  input.addEventListener("input", () => { const d = input.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 9); input.value = d ? money(d) : ""; });
+  input.digits = () => input.value.replace(/\D/g, "");
+  return input;
+}
+// A button that opens a price field with «Send» under it; ``send(digits)`` posts the price.
+function priceForm(openLabel, sendLabel, placeholder, hint, send) {
+  const input = priceInput(placeholder);
+  const wrap = field(T("app.offer.bid_label"), input, hint ? { hint } : null);
+  const card = h("div", { class: "card", hidden: true }, wrap);
+  const submit = h("button", { class: "btn", type: "button", hidden: true, onclick: (e) => busy(e.currentTarget, async () => {
+    try { await send(input.digits()); }
+    catch (err) { if (err.field === "price") { setError(wrap, err.message); haptic("error"); return; } throw err; }
+  }) }, sendLabel);
+  const open = h("button", { class: "btn ghost", type: "button", onclick: () => {
+    open.hidden = true; card.hidden = false; submit.hidden = false; input.focus();
+  } }, openLabel);
+  return [open, card, submit];
+}
+function offerRow(o) {
+  const l = o.listing;
+  return h("button", { class: "card item", type: "button", onclick: () => go({ name: "offer", id: o.id, offer: o }) },
+    h("div", { class: "main" },
+      clubTag(l),
+      h("div", { class: "title" }, T("app.offer.role." + o.side)),
+      h("div", { class: "sub" }, T("app.listing", { id: l.id }) + " · " + city(l.city)),
+      h("span", { class: "badge" + (o.waiting ? " wait" : "") }, T("offer.status." + o.status))),
+    h("div", { class: "price num" }, money(o.price), h("small", null, T("app.sum"))));
+}
+// Under the seller's contacts on a listing: «Offer my price», or the buyer's own offer once there is one.
+function offerBox(view) {
+  const l = view.data.listing, mine = view.data.offer;
+  if (mine) {
+    return [h("div", { class: "callout" }, h("div", { style: "font-weight:600" }, T("app.offer.mine") + ": " + money(mine.price) + " " + T("app.sum")),
+        h("div", { style: "margin-top:4px" }, T("offer.state." + mine.state, { price: money(mine.price) }))),
+      h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "offer", id: mine.id, offer: mine }) }, T("app.offer.open"))];
+  }
+  return priceForm(T("app.offer.bid"), T("app.offer.send"), money(l.price), T("app.offer.bid_hint"), async (digits) => {
+    const data = await api("POST", "listings/" + l.id + "/offer", { price: digits });
+    haptic("success"); setOffer(data.offer, data.waiting);
+    view.data.offer = data.offer; render(); toast(T("app.offer.sent"));
+  });
+}
+function offerView(view, rev) {
+  if (!view.offer) {
+    load(rev, api("GET", "offers/" + view.id), (data) => { view.offer = data.offer; S.waiting = data.waiting; render(); });
+    return skeletonDetail();
+  }
+  const o = view.offer, l = o.listing, v = { id: o.id, price: money(o.price) }, agreed = o.status === "agreed";
+  const update = (data, text) => {
+    haptic("success"); view.offer = data.offer; setOffer(data.offer, data.waiting);
+    render(); if (text) toast(text);
+  };
+  const post = (action, body) => api("POST", "offers/" + o.id + "/" + action, body);
+  const act = (cls, label, question, action) => h("button", { class: cls, type: "button",
+    onclick: (e) => busy(e.currentTarget, async () => {
+      if (!(await ask(question))) return;
+      update(await post(action));
+    }) }, label);
+  return [
+    h("h1", null, T("app.offer.title", v)),
+    h("div", { class: "stack" },
+      h("div", { class: "callout" + (o.status === "declined" || o.status === "closed" ? " bad" : "") },
+        h("div", { style: "font-weight:600" }, T("app.offer.role." + o.side) + " · " + T("offer.status." + o.status)),
+        h("div", { style: "margin-top:4px" }, T("offer.state." + o.state, v))),
+      h("div", { class: "card hero" },
+        h("div", { class: "label" }, T(agreed ? "app.offer.agreed_price" : "app.offer.offered")),
+        h("div", { class: "value num" }, money(o.price) + " ", h("small", null, T("app.sum")))),
+      h("div", { class: "card rows" },
+        h("div", null, h("span", { class: "k" }, T("app.offer.asking")), h("span", { class: "v num" }, money(o.asking) + " " + T("app.sum")))),
+      o.can.answer ? [act("btn", T("app.offer.accept", v), T("app.offer.accept_q", v), "accept"),
+                      priceForm(T("app.offer.counter"), T("app.offer.counter_send"), money(o.asking), null,
+                        async (digits) => update(await post("counter", { price: digits }), T("app.offer.countered"))),
+                      act("btn danger", T("app.offer.decline"), T("app.offer.decline_q"), "decline")] : null,
+      o.can.withdraw ? act("btn danger", T("app.offer.withdraw"), T("app.offer.decline_q"), "decline") : null,
+      // agreed: the buyer reaches the seller by the same contacts the listing shows
+      o.seller ? [h("h2", null, T("app.seller.title")), sellerCard(o.seller, l.id),
+                  h("p", { class: "note" }, "🛡 " + T("app.seller.safety"))] : null,
+      // ... and the seller gets the buyer's Telegram, so either of them may write first
+      o.buyer ? [h("h2", null, T("app.offer.buyer")),
+        h("div", { class: "card rows" },
+          o.buyer.name ? h("div", null, h("span", { class: "k" }, T("app.offer.buyer")), h("span", { class: "v" }, o.buyer.name)) : null,
+          o.buyer.username ? h("div", { onclick: () => openTg(o.buyer.username), role: "link" }, h("span", { class: "k" }, "Telegram"), h("span", { class: "v" }, "@" + o.buyer.username)) : null),
+        o.buyer.username ? h("button", { class: "btn", type: "button", onclick: () => openTg(o.buyer.username) }, T("app.seller.tg"))
+          : h("p", { class: "note" }, T("app.offer.buyer_wait"))] : null,
+      h("h2", null, T("app.listing", { id: l.id })),
+      clubTag(l), publicRows(l),
+      l.description ? h("div", { class: "card text" }, l.description) : null,
+      operatorBtn()),
+  ];
+}
 async function busy(button, fn) {
   if (button.disabled) return;
   button.disabled = true;
@@ -494,15 +619,19 @@ function back() {
 function replace(view) { S.stack[S.stack.length - 1] = view; render(); }
 function switchTab(tab) { S.tab = tab; S.stack = []; render(); }
 
+function drawTabs() {
+  $tabs.replaceChildren(...["catalog", "sell", "my", "more"].map((tab) =>
+    h("button", { type: "button", "aria-current": tab === S.tab ? "page" : null, onclick: () => switchTab(tab) },
+      icon(tab), h("span", null, T("app.tab." + tab)),
+      tab === "my" && S.waiting ? h("span", { class: "dot" }, String(S.waiting)) : null)));
+}
 function render() {
   const view = current();
   const rev = ++S.rev;
   document.body.classList.remove("gate");
   document.body.classList.toggle("pushed", S.stack.length > 0);
   try { S.stack.length ? tg.BackButton.show() : tg.BackButton.hide(); } catch (e) { /* older clients */ }
-  $tabs.replaceChildren(...["catalog", "sell", "my", "more"].map((tab) =>
-    h("button", { type: "button", "aria-current": tab === S.tab ? "page" : null, onclick: () => switchTab(tab) },
-      icon(tab), h("span", null, T("app.tab." + tab)))));
+  drawTabs();
   $view.replaceChildren(...[S.stack.length ? null : brand(), VIEWS[view.name](view, rev)].flat().filter(Boolean));  // views leave null for absent parts
   window.scrollTo(0, 0);
 }
@@ -738,6 +867,7 @@ function listingView(view, rev) {
       // sold: the listing stays a few days to show deals happen here, but nobody calls the seller any more
       l.sold ? h("div", { class: "callout" }, T("app.sold_note")) : h("h2", null, T("app.seller.title")),
       l.sold ? null : sellerCard(l.seller, l.id),
+      l.sold ? null : offerBox(view),
       l.sold ? null : h("p", { class: "note" }, "🛡 " + T("app.seller.safety"))),
   ];
 }
@@ -1169,16 +1299,22 @@ function editView(view) {
 /* ---------------------------------------------------------------- my listings */
 function myView(view, rev) {
   const head = h("h1", null, T("app.my.title"));
-  if (!S.my) {
-    load(rev, api("GET", "my"), (data) => { S.my = data.items; render(); });
+  if (!S.my || !S.offers) {
+    load(rev, Promise.all([api("GET", "my"), api("GET", "offers")]), ([my, offers]) => {
+      S.my = my.items; S.offers = offers.items; S.waiting = offers.waiting; render();
+    });
     return [head, skeletonRows(3)];
   }
-  if (!S.my.length) {
+  if (!S.my.length && !S.offers.length) {
     return [head, h("div", { class: "empty" }, h("p", null, T("app.my.empty")),
       h("button", { class: "btn", type: "button", onclick: () => switchTab("sell") }, T("app.sell.title")))];
   }
-  return [head, h("div", { class: "stack" }, S.my.map((l) =>
-    listingRow(l, () => go({ name: "mine", id: l.id, listing: l }), h("span", { class: "badge" }, "№" + l.id + " · " + T("status." + l.status)))))];
+  const listings = h("div", { class: "stack" }, S.my.map((l) =>
+    listingRow(l, () => go({ name: "mine", id: l.id, listing: l }), h("span", { class: "badge" }, "№" + l.id + " · " + T("status." + l.status)))));
+  if (!S.offers.length) return [head, listings];
+  // price offers first: an answer may be waited for
+  return [h("h1", null, "💬 " + T("app.offer.section")), h("div", { class: "stack" }, S.offers.map(offerRow)),
+          S.my.length ? h("h2", null, T("app.offer.listings")) : null, S.my.length ? listings : null];
 }
 
 function mineView(view) {
@@ -1275,7 +1411,7 @@ function moreView() {
   ];
 }
 
-const VIEWS = { catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, pay: payView, more: moreView, alerts: alertsView };
+const VIEWS = { offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, pay: payView, more: moreView, alerts: alertsView };
 
 /* ---------------------------------------------------------------- start */
 function gate(lines, retry) {
@@ -1300,7 +1436,10 @@ async function start() {
   // Opened from the bot's «a new membership for you» message: straight to that listing.
   // ... or from the «Turn on notifications» button under «Open the app»: to the alerts screen.
   const query = new URLSearchParams(location.search), linked = Number(query.get("listing"));
-  if (linked > 0) S.stack = [{ name: "listing", id: linked }];
+  S.waiting = B.offers_waiting || 0;
+  const offer = Number(query.get("offer"));  // the bot's «Open in the app» button under an offer
+  if (offer > 0) { S.tab = "my"; S.stack = [{ name: "offer", id: offer }]; }
+  else if (linked > 0) S.stack = [{ name: "listing", id: linked }];
   else if (query.get("alerts")) S.stack = [{ name: "alerts" }];
   render();
 }

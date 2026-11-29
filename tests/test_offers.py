@@ -1,0 +1,225 @@
+"""«Offer my price»: a buyer names a price, the seller agrees, says no or names another one; every answer
+reaches the other side in the chat (with the buttons) and in the Mini App. Everything else is as it was:
+the seller's contacts are on the listing and the two finish the deal themselves."""
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from repass.bot.context import Ctx
+from repass.bot.offers import announce_swept
+from repass.i18n import I18n
+from repass.repo import LS, OS, Repo, RepoError
+from repass.webapp.server import create_webapp
+
+from .harness import Harness, alerts, buttons_of, texts
+from .test_webapp import Api, repo_draft
+
+SELLER, BUYER, OTHER, ADMIN = 1, 2, 3, 900
+PRICE = 2_000_000
+
+
+@pytest.fixture
+async def h(tmp_path):
+    harness = await Harness(tmp_path / "offers.db").start()
+    for uid in (SELLER, BUYER, OTHER, ADMIN):
+        await harness.repo.touch_user(uid, f"user{uid}", f"Name{uid}")
+        await harness.repo.set_lang(uid, "ru")
+    yield harness
+    await harness.stop()
+
+
+@pytest.fixture
+async def api(h):
+    app = create_webapp(h.repo, I18n(), h.cfg, h.bot, h.dp["notifier"])
+    async with TestClient(TestServer(app)) as client:
+        yield Api(client, h.cfg.bot_token)
+
+
+async def listing(h, price=PRICE) -> int:
+    lid = await h.repo.create_listing(SELLER, "ru", {**repo_draft(), "city": "tashkent", "price": price,
+                                                     "seller_name": "Алишер"})
+    await h.repo.approve(lid, ADMIN)
+    return lid
+
+
+def has(calls, text) -> bool:
+    return any(text in b.text for c in calls for b in buttons_of(c))
+
+
+# ------------------------------------------------------------------ the rules
+async def test_offer_counter_accept(h):
+    repo = h.repo
+    lid = await listing(h)
+    offer = await repo.make_offer(lid, BUYER, 1_500_000)
+    assert (offer["status"], offer["turn"], offer["price"]) == (OS.OPEN, "seller", 1_500_000)
+    assert await repo.offers_waiting(SELLER) == 1 and await repo.offers_waiting(BUYER) == 0
+
+    for bad in (lambda: repo.make_offer(lid, BUYER, 1_600_000),        # one open offer per buyer per listing
+                lambda: repo.make_offer(lid, SELLER, 1_500_000),       # not on one's own listing
+                lambda: repo.make_offer(lid, OTHER, PRICE),            # the asking price needs no offer
+                lambda: repo.accept_offer(offer["id"], BUYER),         # the seller answers now
+                lambda: repo.counter_offer(offer["id"], BUYER, 1_600_000),
+                lambda: repo.counter_offer(offer["id"], SELLER, PRICE + 1),  # never above the asking price
+                lambda: repo.accept_offer(offer["id"], OTHER)):        # other people's offers do not exist
+        with pytest.raises(RepoError):
+            await bad()
+
+    offer = await repo.counter_offer(offer["id"], SELLER, 1_800_000)
+    assert (offer["status"], offer["turn"], offer["price"]) == (OS.OPEN, "buyer", 1_800_000)
+    assert await repo.offers_waiting(BUYER) == 1 and await repo.offers_waiting(SELLER) == 0
+    offer = await repo.accept_offer(offer["id"], BUYER)
+    assert offer["status"] == OS.AGREED and offer["price"] == 1_800_000 and await repo.offers_waiting(BUYER) == 0
+    # nothing else changes: the listing stays on sale at its price, the two finish the deal themselves
+    after = await repo.get_listing(lid)
+    assert after["status"] == LS.APPROVED and after["price"] == PRICE and repo.is_available(after)
+    with pytest.raises(RepoError):  # answered: the old buttons do nothing
+        await repo.decline_offer(offer["id"], SELLER)
+    assert (await repo.make_offer(lid, BUYER, 1_700_000))["status"] == OS.OPEN  # a new one may follow
+
+
+async def test_decline_withdraw_and_same_price(h):
+    repo = h.repo
+    lid = await listing(h)
+    offer = await repo.make_offer(lid, BUYER, 1_500_000)
+    declined = await repo.decline_offer(offer["id"], SELLER)
+    assert declined["status"] == OS.DECLINED and declined["closed_by"] == SELLER
+    offer = await repo.make_offer(lid, BUYER, 1_600_000)
+    assert (await repo.decline_offer(offer["id"], BUYER))["status"] == OS.DECLINED  # the buyer takes it back
+    offer = await repo.make_offer(lid, BUYER, 1_700_000)
+    assert (await repo.counter_offer(offer["id"], SELLER, 1_700_000))["status"] == OS.AGREED  # the same price: agreed
+
+
+async def test_stale_offers_are_closed_and_both_hear(h):
+    repo = h.repo
+    gone_listing = await listing(h)
+    gone = await repo.make_offer(gone_listing, BUYER, 1_500_000)
+    old = await repo.make_offer(await listing(h), BUYER, 1_500_000)
+    await repo.withdraw_by_seller(gone_listing, SELLER)
+    ctx = Ctx(repo, I18n(), h.cfg, {"id": 0, "lang": "ru"})
+    assert await announce_swept(h.dp["notifier"], ctx) == 1  # the listing is no longer on sale
+    assert (await repo.get_offer(gone["id"]))["status"] == OS.CLOSED
+    assert "Предложение цены закрыто" in h.to(BUYER)[-1].text and "Предложение цены закрыто" in h.to(SELLER)[-1].text
+    later = datetime.now(timezone.utc) + timedelta(hours=Repo.OFFER_ANSWER_HOURS + 1)
+    assert [o["id"] for o in await repo.sweep_offers(later)] == [old["id"]]  # nobody answered in time
+
+
+# ------------------------------------------------------------------ the bot
+async def test_bargain_in_the_chat(h):
+    lid = await listing(h)
+    card = await h.click(BUYER, f"card:{lid}:0:")
+    # as before: the seller's contacts are on the card; new: «Offer my price»
+    assert "Продавец: <b>Алишер</b>" in texts(card) and "+998901112233" in texts(card)
+    assert has(card, "Предложить свою цену") and has(card, "Написать продавцу в Telegram")
+    assert not has(await h.click(SELLER, f"card:{lid}:0:"), "Предложить свою цену")  # not on one's own listing
+    assert alerts(await h.click(SELLER, f"of:bid:{lid}")) == ["Это ваше объявление."]
+
+    # the buyer offers a price: the seller gets a message with the buttons to answer
+    assert "Напишите цену" in texts(await h.click(BUYER, f"of:bid:{lid}"))
+    assert "Укажите цену цифрами" in texts(await h.send(BUYER, "дёшево"))          # not a price: asked again
+    assert "ниже цены в объявлении" in texts(await h.send(BUYER, "2 000 000"))      # the asking price: asked again
+    sent = await h.send(BUYER, "1 500 000")
+    assert "Предложение отправлено продавцу" in texts(sent) and has(sent, "Отозвать предложение")
+    to_seller = h.to(SELLER)[-1]
+    assert "Покупатель предложил свою цену" in to_seller.text and "<b>1\xa0500\xa0000 сум</b>" in to_seller.text
+    assert "Объявление №1 · 1Fit · Ташкент" in to_seller.text and "Цена в объявлении: 2\xa0000\xa0000 сум" in to_seller.text
+    assert [b.text for b in buttons_of(to_seller)] == [
+        "✅ Согласиться на 1\xa0500\xa0000 сум", "💬 Предложить свою цену", "❌ Отказать"]
+    assert f"user{BUYER}" not in to_seller.text and f"Name{BUYER}" not in to_seller.text  # nothing about the buyer
+    assert alerts(await h.click(BUYER, "of:acc:1")) == ["Сейчас ждём ответа другой стороны."]
+    assert alerts(await h.click(OTHER, "of:acc:1")) == ["Предложение не найдено."]
+    assert has(await h.click(BUYER, f"card:{lid}:0:"), "Моё предложение цены")  # the card now leads to it
+    assert has(await h.click(SELLER, "my:open:1:0"), "Предложения цены (1)")
+
+    # the seller names another price, right in the chat: it goes back to the buyer with the same buttons
+    assert "Сейчас предложено 1\xa0500\xa0000 сум" in texts(await h.click(SELLER, "of:cnt:1"))
+    assert "Ваша цена отправлена покупателю" in texts(await h.send(SELLER, "1800000"))
+    to_buyer = h.to(BUYER)[-1]
+    assert "Продавец предложил свою цену" in to_buyer.text and "<b>1\xa0800\xa0000 сум</b>" in to_buyer.text
+    assert [b.text for b in buttons_of(to_buyer)][0] == "✅ Согласиться на 1\xa0800\xa0000 сум"
+
+    # the buyer agrees: the seller hears; the buyer sees the seller's contacts to finish the deal
+    done = await h.click(BUYER, "of:acc:1")
+    assert "Согласованная цена: <b>1\xa0800\xa0000 сум</b>" in texts(done) and "Продавец: <b>Алишер</b>" in texts(done)
+    assert has(done, "Написать продавцу в Telegram") and not has(done, "Согласиться")
+    to_seller = h.to(SELLER)[-1]
+    assert "Покупатель согласился на вашу цену" in to_seller.text and "Напишите покупателю в Telegram" in to_seller.text
+    # only now the seller learns who the buyer is: a link to their Telegram, so either may write first
+    assert f'🛒 Покупатель: <a href="tg://user?id={BUYER}">Name{BUYER}</a> @user{BUYER}' in to_seller.text
+    assert [b.url for b in buttons_of(to_seller)] == [f"https://t.me/user{BUYER}"]
+    assert alerts(await h.click(SELLER, "of:dec:1")) == ["На это предложение уже ответили — откройте его заново."]
+    mine = await h.send(BUYER, "/offers")
+    assert "Мои предложения цены" in texts(mine) and has(mine, "🤝 Договорились")
+    # the listing is where it was: in the catalog, at its own price
+    assert "Найдено: 1" in texts(await h.send(OTHER, "🏋️ Все абонементы"))
+
+
+async def test_seller_says_no_in_the_chat(h):
+    lid = await listing(h)
+    await h.click(BUYER, f"of:bid:{lid}")
+    await h.send(BUYER, "1 000 000")
+    no = await h.click(SELLER, "of:dec:1")
+    assert "Предложение отклонено" in texts(no)
+    assert "Предложение цены отклонено" in h.to(BUYER)[-1].text and not buttons_of(h.to(BUYER)[-1])
+    # a menu button pressed while a price is awaited still works
+    await h.click(BUYER, f"of:bid:{lid}")
+    assert "Найдено: 1" in texts(await h.send(BUYER, "🏋️ Все абонементы"))
+
+
+# ------------------------------------------------------------------ the Mini App
+async def test_offers_in_the_mini_app(h, api):
+    lid = await listing(h)
+    status, made = await api.call("POST", f"/api/listings/{lid}/offer", BUYER, {"price": "1 500 000"})
+    assert status == 200, made
+    o = made["offer"]
+    assert (o["side"], o["status"], o["state"], o["price"], o["asking"]) == ("buyer", "open", "wait_buyer", 1_500_000, PRICE)
+    assert o["can"] == {"answer": False, "withdraw": True} and "seller" not in o
+    # the seller hears in the chat, with the buttons, and sees it in the app
+    assert "Покупатель предложил свою цену" in h.to(SELLER)[-1].text and len(buttons_of(h.to(SELLER)[-1])) == 3
+    _, boot = await api.call("GET", "/api/bootstrap", SELLER)
+    assert boot["offers_waiting"] == 1 and "offer.state.answer_seller" in boot["texts"]
+    _, mine = await api.call("GET", "/api/offers", SELLER)
+    s = mine["items"][0]
+    assert mine["waiting"] == 1 and s["side"] == "seller" and s["can"] == {"answer": True, "withdraw": False}
+    assert f"user{BUYER}" not in json.dumps(mine) and "buyer_id" not in json.dumps(mine)  # nothing about the buyer
+
+    for uid, path, body, code in (
+            (BUYER, f"/api/listings/{lid}/offer", {"price": 1_600_000}, 409),   # one open offer per buyer
+            (SELLER, f"/api/listings/{lid}/offer", {"price": 1_600_000}, 409),  # one's own listing
+            (OTHER, f"/api/listings/{lid}/offer", {}, 400),                     # no price
+            (OTHER, f"/api/listings/{lid}/offer", {"price": PRICE}, 400),       # not below the asking price
+            (OTHER, "/api/listings/999/offer", {"price": 1_000_000}, 409),
+            (BUYER, "/api/offers/1/accept", None, 409),                         # not the buyer's turn
+            (OTHER, "/api/offers/1/accept", None, 404),                         # a stranger
+            (OTHER, "/api/offers/1", None, 404),
+            (SELLER, "/api/offers/1/counter", {"price": "abc"}, 400),
+            (SELLER, "/api/offers/1/counter", {"price": PRICE + 1}, 400)):      # above the asking price
+        status, _ = await api.call("POST" if path.count("/") > 3 else "GET", path, uid, body)
+        assert status == code, (path, uid, status)
+
+    status, back = await api.call("POST", "/api/offers/1/counter", SELLER, {"price": 1_800_000})
+    assert status == 200 and back["offer"]["state"] == "wait_seller" and back["waiting"] == 0
+    assert "Продавец предложил свою цену" in h.to(BUYER)[-1].text
+    _, card = await api.call("GET", f"/api/listings/{lid}", BUYER)
+    assert card["offer"]["id"] == 1 and card["offer"]["can"]["answer"]      # the listing shows the buyer's own offer
+    assert card["listing"]["seller"]["name"] == "Алишер"                    # ... and the contacts, as before
+    assert (await api.call("GET", f"/api/listings/{lid}", OTHER))[1]["offer"] is None
+
+    status, ok = await api.call("POST", "/api/offers/1/accept", BUYER)
+    assert ok["offer"]["status"] == "agreed" and ok["offer"]["state"] == "agreed_buyer" and ok["waiting"] == 0
+    assert ok["offer"]["seller"] == {"name": "Алишер", "phone": "+998901112233", "username": "user1", "user_id": SELLER}
+    assert "Покупатель согласился на вашу цену" in h.to(SELLER)[-1].text
+    _, seen = await api.call("GET", "/api/offers/1", SELLER)
+    assert seen["offer"]["state"] == "agreed_seller" and "seller" not in seen["offer"]
+    assert seen["offer"]["buyer"] == {"name": f"Name{BUYER}", "username": f"user{BUYER}"}  # only once agreed
+    assert "buyer" not in ok["offer"]
+    assert (await api.call("GET", "/api/catalog", OTHER))[1]["total"] == 1  # still on sale
+
+    # the buyer takes a new offer back; the seller declines another buyer's
+    _, again = await api.call("POST", f"/api/listings/{lid}/offer", BUYER, {"price": 1_700_000})
+    _, gone = await api.call("POST", f"/api/offers/{again['offer']['id']}/decline", BUYER)
+    assert gone["offer"]["status"] == "declined" and "Предложение цены отклонено" in h.to(SELLER)[-1].text
+    _, third = await api.call("POST", f"/api/listings/{lid}/offer", OTHER, {"price": 1_000_000})
+    _, no = await api.call("POST", f"/api/offers/{third['offer']['id']}/decline", SELLER)
+    assert no["offer"]["status"] == "declined" and "Предложение цены отклонено" in h.to(OTHER)[-1].text

@@ -49,3 +49,9 @@ class FitPriceCb(CallbackData, prefix="fp"):
 class AlertCb(CallbackData, prefix="al"):
     action: str  # menu | new | club | city | price | del
     value: str = ""
+
+
+class OfferCb(CallbackData, prefix="of"):
+    # bid: ``id`` is a listing; open | acc | cnt | dec: an offer; list | x: none
+    a: str
+    id: int = 0
