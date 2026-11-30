@@ -606,13 +606,6 @@ function offerView(view, rev) {
       o.seller ? [h("h2", null, T("app.seller.title")), sellerCard(o.seller, l.id),
                   safeBox(l.id, o.price, (S.deals || []).find((x) => x.listing.id === l.id && x.side === "buyer" && ["requested", "accepted", "paid"].includes(x.status))),
                   h("p", { class: "note" }, "🛡 " + T("app.seller.safety"))] : null,
-      // ... and the seller gets the buyer's Telegram, so either of them may write first
-      o.buyer ? [h("h2", null, T("app.offer.buyer")),
-        h("div", { class: "card rows" },
-          o.buyer.name ? h("div", null, h("span", { class: "k" }, T("app.offer.buyer")), h("span", { class: "v" }, o.buyer.name)) : null,
-          o.buyer.username ? h("div", { onclick: () => openTg(o.buyer.username), role: "link" }, h("span", { class: "k" }, "Telegram"), h("span", { class: "v" }, "@" + o.buyer.username)) : null),
-        o.buyer.username ? h("button", { class: "btn", type: "button", onclick: () => openTg(o.buyer.username) }, T("app.seller.tg"))
-          : h("p", { class: "note" }, T("app.offer.buyer_wait"))] : null,
       h("h2", null, T("app.listing", { id: l.id })),
       clubTag(l), publicRows(l),
       l.description ? h("div", { class: "card text" }, l.description) : null,

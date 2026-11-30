@@ -127,11 +127,11 @@ async def test_bargain_in_the_chat(h):
     assert [b.text for b in buttons_of(to_seller)] == [
         "✅ Согласиться на 1\xa0500\xa0000 сум", "💬 Предложить свою цену", "❌ Отказать"]
     assert f"user{BUYER}" not in to_seller.text and f"Name{BUYER}" not in to_seller.text  # nothing about the buyer
-    # the admins hear of every step: who offered what, with both people to write to
+    # the admins hear of every step: what was offered and what the seller answered — nothing about the buyer
     note = h.to(ADMIN)[-1]
     assert "Покупатель предложил цену" in note.text and "Предложенная цена: <b>1\xa0500\xa0000 сум</b>" in note.text
     assert "Объявление №1 · 1Fit · Ташкент" in note.text and "Цена в объявлении: 2\xa0000\xa0000 сум" in note.text
-    assert f'🛒 Покупатель: <a href="tg://user?id={BUYER}">Name{BUYER}</a> @user{BUYER}' in note.text
+    assert f"user{BUYER}" not in note.text and f"Name{BUYER}" not in note.text and f"id={BUYER}" not in note.text
     assert f'👤 Продавец: <a href="tg://user?id={SELLER}">Алишер</a> @user{SELLER} · +998901112233' in note.text
     assert [b.callback_data for b in buttons_of(note)] == ["ad:open:1:0:"]
     assert alerts(await h.click(BUYER, "of:acc:1")) == ["Сейчас ждём ответа другой стороны."]
@@ -152,10 +152,10 @@ async def test_bargain_in_the_chat(h):
     assert "Согласованная цена: <b>1\xa0800\xa0000 сум</b>" in texts(done) and "Продавец: <b>Алишер</b>" in texts(done)
     assert has(done, "Написать продавцу в Telegram") and not has(done, "Согласиться")
     to_seller = h.to(SELLER)[-1]
-    assert "Покупатель согласился на вашу цену" in to_seller.text and "Напишите покупателю в Telegram" in to_seller.text
-    # only now the seller learns who the buyer is: a link to their Telegram, so either may write first
-    assert f'🛒 Покупатель: <a href="tg://user?id={BUYER}">Name{BUYER}</a> @user{BUYER}' in to_seller.text
-    assert [b.url for b in buttons_of(to_seller)] == [f"https://t.me/user{BUYER}"]
+    assert "Покупатель согласился на вашу цену" in to_seller.text and "безопасную сделку через администратора Repass @s_sarvar" in to_seller.text
+    # the seller never learns who the buyer is, even once the price is agreed: the buyer writes first
+    assert f"user{BUYER}" not in to_seller.text and f"Name{BUYER}" not in to_seller.text and f"id={BUYER}" not in to_seller.text
+    assert [b.url for b in buttons_of(to_seller)] == ["https://t.me/s_sarvar"]  # the operator, not the buyer
     note = h.to(ADMIN)[-1].text
     assert "Покупатель согласился на цену продавца" in note and "Согласованная цена: <b>1\xa0800\xa0000 сум</b>" in note
     assert len(h.to(ADMIN)) == 3  # one message a step
@@ -224,7 +224,7 @@ async def test_offers_in_the_mini_app(h, api):
     assert "Покупатель согласился на вашу цену" in h.to(SELLER)[-1].text
     _, seen = await api.call("GET", "/api/offers/1", SELLER)
     assert seen["offer"]["state"] == "agreed_seller" and "seller" not in seen["offer"]
-    assert seen["offer"]["buyer"] == {"name": f"Name{BUYER}", "username": f"user{BUYER}"}  # only once agreed
+    assert "buyer" not in seen["offer"] and f"user{BUYER}" not in json.dumps(seen)  # not even once agreed
     assert "buyer" not in ok["offer"]
     assert (await api.call("GET", "/api/catalog", OTHER))[1]["total"] == 1  # still on sale
 
