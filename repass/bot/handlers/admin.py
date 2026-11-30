@@ -183,7 +183,34 @@ def render_status_menu(ctx: Ctx) -> tuple[str, InlineKeyboardMarkup]:
     return ctx.t("admin.choose_status"), kb(*rows)
 
 
+NOPAY = "nopay"  # the «list» of those who did not pay: a card opened from it comes back to it
+
+
+async def render_nopay(ctx: Ctx, page: int) -> tuple[str, InlineKeyboardMarkup]:
+    """Who made a listing and did not pay to place it: a name to write to, the phone, the fee, when."""
+    size = 10
+    rows, totals = await ctx.repo.fee_debtors(size, page * size)
+    lines = [ctx.t("admin.nopay.title", **{**totals, "fees": fmt_money(totals["fees"])})]
+    for r in rows:
+        line = ctx.t("admin.nopay.line", id=r["id"], who=buyer_link(r), phone=esc(r["contact_phone"] or "—"),
+                     fee=fmt_money(r["fee_amount"]), created=fmt_dt(r["created_at"]))
+        if r["status"] != LS.UNPAID:  # withdrawn without paying
+            line += " · " + ctx.t(f"status.{r['status']}")
+        if r["payme"]:
+            line += ctx.t("admin.nopay.payme", n=r["payme"])
+        lines.append(line)
+    lines.append(ctx.t("admin.nopay.legend") if rows else "\n" + ctx.t("admin.empty"))
+    opens = [btn(f"№{r['id']}", A("open", id=r["id"], extra=NOPAY)) for r in rows]
+    return "\n".join(lines), kb(
+        *[opens[i:i + 5] for i in range(0, len(opens), 5)],
+        pager(ctx, page, pages_count(totals["listings"], size), lambda p: A("lst", page=p, extra=NOPAY)),
+        [btn(ctx.t("admin.back"), A("stats")), btn(ctx.t("admin.btn.home"), A("home"))],
+    )
+
+
 async def render_list(ctx: Ctx, status: str, page: int) -> tuple[str, InlineKeyboardMarkup]:
+    if status == NOPAY:
+        return await render_nopay(ctx, page)
     size = 8
     rows, total = await ctx.repo.listings_by_status(None if status == "all" else status, size, page * size)
     title = ctx.t("admin.btn.all") if status == "all" else ctx.t(f"status.{status}")
@@ -312,7 +339,9 @@ async def render_stats(ctx: Ctx) -> tuple[str, InlineKeyboardMarkup]:
     d = await ctx.repo.deal_stats()
     offers += "\n\n" + ctx.t("admin.stats.safe", **{**d, "d_turnover": fmt_money(d["d_turnover"]),
                                                     "d_commission": fmt_money(d["d_commission"])})
+    _, nopay = await ctx.repo.fee_debtors(0, 0)
     return ctx.t("admin.stats", **{**s, "fees": fmt_money(s["fees"])}) + "\n\n" + offers + "\n\n" + visits, kb(
+        [btn(ctx.t("admin.nopay.btn", n=nopay["listings"]), A("lst", extra=NOPAY))],
         [btn(ctx.t("admin.stats.refresh"), A("stats"))],
         [btn(ctx.t("admin.btn.home"), A("home"))],
     )

@@ -12,6 +12,7 @@ from .harness import Harness, alerts, buttons_of, texts
 
 SELLER, BUYER, STRANGER, ADMIN = 1, 2, 3, 900
 END = (today_local() + timedelta(days=200)).strftime("%d.%m.%Y")
+RU_WITHDRAWN = I18n().texts["ru"]["status.withdrawn"]
 START = (today_local() - timedelta(days=165)).strftime("%d.%m.%Y")  # 365 days in all: 5 of 12 months used
 
 
@@ -238,6 +239,39 @@ async def test_unpaid_listing_can_be_paid_later(tmp_path):
         await h.click(SELLER, "my:wd!:1:0")
         assert (await h.repo.get_listing(1))["status"] == LS.WITHDRAWN
         assert alerts(await h.click(SELLER, "my:pay:1:0"))
+    finally:
+        await h.stop()
+
+
+
+async def test_admin_sees_who_made_a_listing_and_did_not_pay(tmp_path):
+    h = await Harness(tmp_path / "nopay.db", fee=30_000, payment_token="CLICK:TEST").start()
+    try:
+        await choose_lang(h, SELLER, "uz")
+        for _ in range(3):
+            await create_listing(h)
+        await h.pay(SELLER, "fee:2", 3_000_000)  # №2 is paid: not in the list
+        await h.click(SELLER, "my:wd!:3:0")  # №3 is withdrawn without paying: in the list, marked
+        await h.repo.payme_insert("payme-1", 1, 3_000_000, 1, 1)  # a payment for №1 was started and not finished
+        await choose_lang(h, ADMIN, "ru")
+        rows, totals = await h.repo.fee_debtors(10, 0)
+        assert [r["id"] for r in rows] == [3, 1]
+        assert totals == {"listings": 2, "people": 1, "waiting": 1, "fees": 30_000, "paid": 1, "total": 3, "gone": 1}
+        await h.click(ADMIN, "ad:stats:0:0:")
+        assert h.button(ADMIN, "Не оплатили (2)") == "ad:lst:0:0:nopay"
+        text = texts(await h.click(ADMIN, "ad:lst:0:0:nopay"))
+        assert "Ждут оплаты: 1 (на 30\xa0000 сум) · сняли, не оплатив: 1" in text
+        assert "всего платных объявлений 3, оплачено 1" in text
+        one = next(line for line in text.splitlines() if line.startswith("• №1 "))
+        assert 'tg://user?id=1">Алишер</a> @user1' in one and "+998901112233" in one
+        assert "начал платить в Payme: 1" in one and RU_WITHDRAWN not in one
+        gone = next(line for line in text.splitlines() if line.startswith("• №3 "))
+        assert "Payme" not in gone and RU_WITHDRAWN in gone
+        assert "№2" not in text
+        # the card opened from the list comes back to it
+        assert h.button(ADMIN, "№1") == "ad:open:1:0:nopay"
+        await h.click(ADMIN, "ad:open:1:0:nopay")
+        assert h.button(ADMIN, "Назад") == "ad:lst:0:0:nopay"
     finally:
         await h.stop()
 

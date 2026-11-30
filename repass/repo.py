@@ -1409,6 +1409,27 @@ class Repo:
             await self._log(listing_id, admin_id, "removed")
             return await self.get_listing(listing_id), []
 
+    async def fee_debtors(self, limit: int, offset: int) -> tuple[list[dict[str, Any]], dict[str, int]]:
+        """Who made a listing and did not pay to place it: the listings whose fee was set and never paid,
+        newest first, with the seller's Telegram name and how many times a payment was started in Payme.
+        Those the seller withdrew without paying are here too. Returns (rows, totals)."""
+        due = "fee_amount > 0 AND fee_paid_at IS NULL"
+        totals = await self._one(
+            f"""SELECT COALESCE(SUM({due}),0) AS listings,
+                       COUNT(DISTINCT CASE WHEN {due} THEN seller_id END) AS people,
+                       COALESCE(SUM({due} AND status=:st),0) AS waiting,
+                       COALESCE(SUM(CASE WHEN {due} AND status=:st THEN fee_amount END),0) AS fees,
+                       COALESCE(SUM(fee_paid_at IS NOT NULL),0) AS paid, COUNT(*) AS total
+                FROM listings WHERE fee_amount > 0""", {"st": LS.UNPAID})
+        totals["gone"] = totals["listings"] - totals["waiting"]
+        rows = await self._all(
+            f"""SELECT l.id, l.status, l.fee_amount, l.price, l.created_at, l.seller_id AS user_id,
+                       l.seller_name AS contact_name, l.seller_phone AS contact_phone, u.username, u.tg_name,
+                       (SELECT COUNT(*) FROM payme_transactions p WHERE p.listing_id = l.id) AS payme
+                FROM listings l LEFT JOIN users u ON u.id = l.seller_id
+                WHERE {due} ORDER BY l.id DESC LIMIT ? OFFSET ?""", (limit, offset)) if limit else []
+        return rows, totals
+
     async def stats(self, today: date | None = None) -> dict[str, int]:
         t = (today or today_local()).isoformat()
         fees = await self._one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM fee_payments WHERE refunded_at IS NULL")
