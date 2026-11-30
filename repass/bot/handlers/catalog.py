@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ...clubs import CLUBS, club_name
 from ...money import fmt_money
-from ..callbacks import AlertCb, CardCb, CatCb, CityMenuCb, OfferCb
+from ..callbacks import AlertCb, CardCb, CatCb, CityMenuCb, OfferCb, SafeCb
 from ..context import Ctx
 from ..middlewares import Btn
 from ..ui import btn, esc, kb, listing_public, pager, pages_count, seller_contacts
@@ -124,9 +124,17 @@ async def on_city_menu(call: CallbackQuery, callback_data: CityMenuCb, ctx: Ctx)
     await _edit(call, text, kb(*rows))
 
 
-def card_markup(ctx: Ctx, tg_row: list | None, page: int, flt: str, offer_row: list | None = None) -> InlineKeyboardMarkup:
-    # «Offer my price» first, then «Write in Telegram»
-    return kb(offer_row, tg_row, [btn(ctx.t("catalog.to_list"), CatCb(page=page, city=flt))])
+def card_markup(ctx: Ctx, tg_row: list | None, page: int, flt: str, offer_row: list | None = None,
+                safe_row: list | None = None) -> InlineKeyboardMarkup:
+    # «Offer my price» first, then «Write in Telegram», then «Safe deal through Repass»
+    return kb(offer_row, tg_row, safe_row, [btn(ctx.t("catalog.to_list"), CatCb(page=page, city=flt))])
+
+
+def safe_row(ctx: Ctx, listing: dict) -> list | None:
+    """«Safe deal through Repass» for a buyer: the money goes through the operator, not straight to the seller."""
+    if listing["seller_id"] == ctx.user_id:
+        return None
+    return [btn(ctx.t("safe.btn.new"), SafeCb(a="new", id=listing["id"]))]
 
 
 async def offer_row(ctx: Ctx, listing: dict) -> list | None:
@@ -156,4 +164,5 @@ async def on_card(call: CallbackQuery, callback_data: CardCb, ctx: Ctx) -> None:
     await ctx.repo.log_contact(listing["id"], ctx.user_id, "view")  # the card shows the seller's contacts
     text = listing_public(ctx, listing, listing["id"]) + "\n\n" + contacts + "\n\n" + ctx.t("catalog.safety")
     await call.answer()
-    await _edit(call, text, card_markup(ctx, tg_row, callback_data.page, callback_data.city, await offer_row(ctx, listing)))
+    await _edit(call, text, card_markup(ctx, tg_row, callback_data.page, callback_data.city, await offer_row(ctx, listing),
+                                        safe_row(ctx, listing)))

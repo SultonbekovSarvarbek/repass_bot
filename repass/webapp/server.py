@@ -27,6 +27,7 @@ from ..bot.callbacks import AdmCb
 from ..bot.context import Ctx
 from ..bot.notify import Notifier
 from ..bot import offers as offer_msgs
+from ..bot import safe as safe_msgs
 from ..bot.payments import announce_awaiting, announce_paid, announce_refunded, fee_invoice_link
 from ..bot.ui import btn, kb, price_advice
 from ..config import Config
@@ -36,7 +37,7 @@ from ..price_watch import PriceWatcher
 from ..money import fmt_money, round_k
 from ..ocr import MAX_SCREENSHOTS
 from ..i18n import CITIES, LANGS, LEGACY_CITIES, I18n
-from ..repo import LK, LS, OS, Repo, RepoError, today_local
+from ..repo import DS, LK, LS, OS, SELLER, Repo, RepoError, today_local
 from ..pricing import DISCOUNT_PERCENT, LONG_DISCOUNT_PERCENT, advise
 from ..usage import card_end, remaining, usage
 from ..validators import (
@@ -81,7 +82,7 @@ SCREENSHOT_MAX_BYTES = 10 * 1024 * 1024
 MY_LIMIT = 100
 CATALOG_PAGE_MAX = 50
 # Texts the page needs, by key prefix. Everything else stays on the server.
-CLIENT_TEXT_PREFIXES = ("app.", "city.", "status.", "offer.state.", "offer.status.")
+CLIENT_TEXT_PREFIXES = ("app.", "city.", "status.", "offer.state.", "offer.status.", "safe.state.", "safe.status.")
 
 # Per-request context. Newer aiohttp wants typed keys; older versions only know strings.
 CTX = web.RequestKey("ctx", Ctx) if hasattr(web, "RequestKey") else "ctx"
@@ -155,6 +156,22 @@ def offer_view(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], seller:
     return view
 
 
+def deal_view(ctx: Ctx, deal: dict[str, Any], listing: dict[str, Any]) -> dict[str, Any]:
+    """A safe deal as one of its sides sees it. The commission is the seller's: only the seller sees it."""
+    side = Repo.side_of(deal, ctx.user_id)
+    status = deal["status"]
+    view = {
+        "id": deal["id"], "side": side, "status": status, "state": safe_msgs.state_key(deal, side),
+        "price": deal["price"], "listing": public_view(listing, ctx.repo.fit_prices),
+        "waiting": status == DS.REQUESTED and side == SELLER,
+        "can": {"answer": status == DS.REQUESTED and side == SELLER,       # yes or no
+                "quit": status in (DS.REQUESTED, DS.ACCEPTED) and not (status == DS.REQUESTED and side == SELLER)},
+    }
+    if side == SELLER:
+        view.update(percent=deal["commission_percent"], commission=deal["commission_amount"], net=deal["seller_amount"])
+    return view
+
+
 def own_view(ctx: Ctx, listing: dict[str, Any]) -> dict[str, Any]:
     status = listing["status"]
     expired = status == LS.APPROVED and Repo.is_expired(listing)
@@ -218,6 +235,9 @@ class WebApp:
         r.add_post(r"/api/listings/{id:\d+}/delete", self.delete)
         r.add_post(r"/api/listings/{id:\d+}/contact", self.contact)
         r.add_post(r"/api/listings/{id:\d+}/offer", self.make_offer)
+        r.add_post(r"/api/listings/{id:\d+}/deal", self.request_deal)
+        r.add_get(r"/api/deals/{id:\d+}", self.deal)
+        r.add_post(r"/api/deals/{id:\d+}/{action:accept|decline|quit}", self.deal_action)
         r.add_get("/api/offers", self.offers)
         r.add_get(r"/api/offers/{id:\d+}", self.offer)
         r.add_post(r"/api/offers/{id:\d+}/{action:accept|counter|decline}", self.offer_action)
@@ -341,7 +361,7 @@ class WebApp:
                      "discount": DISCOUNT_PERCENT, "long_discount": LONG_DISCOUNT_PERCENT, "shot_required": self.cfg.screenshot_required,
                      "ocr": self.ocr_on, "clubs": [{"code": k, "name": v} for k, v in CLUBS.items()],
                      "pay_manual": self.cfg.fee_manual and self.cfg.fee_enabled},
-            "offers_waiting": await self.repo.offers_waiting(ctx.user_id),  # the dot on the «My» tab
+            "offers_waiting": await self._waiting(ctx),  # the dot on the «My» tab
             "support_url": self.cfg.support_url,
             "cities": list(CITIES),
             "user": {"name": ctx.user.get("contact_name") or ctx.user.get("tg_name") or "",
@@ -446,8 +466,60 @@ class WebApp:
         view["seller"] = seller_view(listing, seller)
         await self.repo.log_contact(listing_id, ctx.user_id, "view")  # the card shows the contacts
         mine = await self.repo.open_offer(listing_id, ctx.user_id)  # the buyer's own price for it, still open
+        deal = await self.repo.live_deal(listing_id, ctx.user_id)   # ... and their safe deal request
         return web.json_response({"listing": view, "own": False,
-                                  "offer": offer_view(ctx, mine, listing, seller) if mine else None})
+                                  "offer": offer_view(ctx, mine, listing, seller) if mine else None,
+                                  "deal": deal_view(ctx, deal, listing) if deal else None,
+                                  "deal_price": await self.repo.deal_price(listing, ctx.user_id)})
+
+    # ------------------------------------------------------------------ safe deals
+    async def _waiting(self, ctx: Ctx) -> int:
+        """Offers and safe deal requests that wait for this user's answer."""
+        return await self.repo.offers_waiting(ctx.user_id) + await self.repo.deals_waiting(ctx.user_id)
+
+    def _deal_error(self, ctx: Ctx, e: RepoError) -> ApiError:
+        return ApiError(404 if e.code == "not_found" else 409, e.code, safe_msgs.error_text(ctx, e.code))
+
+    async def _deal_json(self, ctx: Ctx, deal: dict[str, Any]) -> web.Response:
+        listing = await self.repo.get_listing(deal["listing_id"])
+        return web.json_response({"deal": deal_view(ctx, deal, listing), "waiting": await self._waiting(ctx)})
+
+    async def deal(self, request: web.Request) -> web.Response:
+        ctx = request[CTX]
+        try:
+            deal, _ = await self.repo.party_deal(int(request.match_info["id"]), ctx.user_id)
+        except RepoError as e:
+            raise self._deal_error(ctx, e) from None
+        return await self._deal_json(ctx, deal)
+
+    async def request_deal(self, request: web.Request) -> web.Response:
+        """«Safe deal through Repass»: the seller is asked in the chat (and sees it in the Mini App), the admins hear."""
+        ctx = request[CTX]
+        try:
+            deal = await self.repo.request_deal(int(request.match_info["id"]), ctx.user_id)
+        except RepoError as e:
+            raise self._deal_error(ctx, e) from None
+        await safe_msgs.announce(self.notifier, ctx, deal, "requested", ctx.user_id)
+        return await self._deal_json(ctx, deal)
+
+    async def deal_action(self, request: web.Request) -> web.Response:
+        ctx = request[CTX]
+        deal_id, action = int(request.match_info["id"]), request.match_info["action"]
+        others: list[dict[str, Any]] = []
+        try:
+            if action == "accept":
+                deal, others = await self.repo.accept_deal(deal_id, ctx.user_id)
+                event = "accepted"
+            elif action == "decline":
+                deal, event = await self.repo.decline_deal(deal_id, ctx.user_id), "declined"
+            else:
+                deal, event = await self.repo.quit_deal(deal_id, ctx.user_id), "cancelled"
+        except RepoError as e:
+            raise self._deal_error(ctx, e) from None
+        await safe_msgs.announce(self.notifier, ctx, deal, event, ctx.user_id)
+        for other in others:  # the other buyers who asked for the same listing
+            await safe_msgs.announce(self.notifier, ctx, other, "cancelled", ctx.user_id, admins=False)
+        return await self._deal_json(ctx, deal)
 
     # ------------------------------------------------------------------ price offers
     def _offer_error(self, ctx: Ctx, e: RepoError) -> ApiError:
@@ -458,7 +530,7 @@ class WebApp:
         listing = await self.repo.get_listing(offer["listing_id"])
         seller, buyer = await self.repo.get_user(offer["seller_id"]), await self.repo.get_user(offer["buyer_id"])
         return web.json_response({"offer": offer_view(ctx, offer, listing, seller, buyer),
-                                  "waiting": await self.repo.offers_waiting(ctx.user_id)})
+                                  "waiting": await self._waiting(ctx)})
 
     def _price(self, ctx: Ctx, body: dict[str, Any]) -> int:
         value = body.get("price")
@@ -472,7 +544,8 @@ class WebApp:
         for offer in await self.repo.user_offers(ctx.user_id):
             items.append(offer_view(ctx, offer, await self.repo.get_listing(offer["listing_id"]),
                                     await self.repo.get_user(offer["seller_id"]), await self.repo.get_user(offer["buyer_id"])))
-        return web.json_response({"items": items, "waiting": sum(i["waiting"] for i in items)})
+        deals = [deal_view(ctx, d, await self.repo.get_listing(d["listing_id"])) for d in await self.repo.user_deals(ctx.user_id)]
+        return web.json_response({"items": items, "deals": deals, "waiting": await self._waiting(ctx)})
 
     async def offer(self, request: web.Request) -> web.Response:
         ctx = request[CTX]

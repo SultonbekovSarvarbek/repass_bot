@@ -25,6 +25,7 @@ from .storage import SQLiteStorage
 from .bot.alerts import announce_lowered
 from .bot.context import Ctx
 from .bot.offers import announce_swept
+from .bot.safe import announce_swept as announce_swept_deals
 from .bot.handlers import build_router
 from .bot.middlewares import ContextMiddleware
 from .bot.notify import Notifier
@@ -100,9 +101,10 @@ async def sweep_offers(repo: Repo, i18n: I18n, cfg: Config, notifier: Notifier) 
     """Price offers nobody answered in time, or on listings no longer on sale, are closed; both sides hear."""
     while True:
         try:
-            closed = await announce_swept(notifier, Ctx(repo, i18n, cfg, {"id": 0, "lang": "ru"}))
+            system = Ctx(repo, i18n, cfg, {"id": 0, "lang": "ru"})
+            closed = await announce_swept(notifier, system) + await announce_swept_deals(notifier, system)
             if closed:
-                log.info("closed %d stale offers", closed)
+                log.info("closed %d stale offers and deal requests", closed)
         except Exception:  # noqa: BLE001 — a failed run must not stop the next one
             log.exception("offer sweep failed")
         await asyncio.sleep(SWEEP_EVERY)

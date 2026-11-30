@@ -12,12 +12,14 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, InputMediaPhoto, 
 from ...money import fmt_money
 from ... import ocr
 from ...clubs import is_fit
-from ...repo import LS, Repo, RepoError
+from ...repo import DS, LS, Repo, RepoError
 from ...usage import card_end
 from ...validators import clean_text
 from ..alerts import announce_listing
 from ..callbacks import AdmCb, FitPriceCb
 from ..context import Ctx
+from ..offers import listing_line
+from ..safe import announce as announce_safe, money as deal_money
 from ..middlewares import IsAdmin
 from ..notify import Notifier
 from ..payments import announce_paid
@@ -82,16 +84,96 @@ async def render_offers(ctx: Ctx, listing: dict, back: str = "") -> tuple[str, I
 
 async def render_home(ctx: Ctx) -> tuple[str, InlineKeyboardMarkup]:
     pending = await ctx.repo.count_status(LS.PENDING)
+    _, deals = await ctx.repo.deals_by_status(DEALS_LIVE, 1, 0)
     return ctx.t("admin.title"), kb(
         [btn(ctx.t("admin.btn.moderation", n=pending), A("lst", extra=LS.PENDING))],
+        [btn(ctx.t("admin.btn.safe", n=deals), A("sdl"))],
         [btn(ctx.t("admin.btn.listings"), A("st"))],
         [btn(ctx.t("admin.btn.stats"), A("stats")), btn(ctx.t("admin.btn.find"), A("find"))],
         [btn(ctx.t("admin.btn.prices"), FitPriceCb(action="show"))],
     )
 
 
+# ------------------------------------------------------------------ safe deals
+DEALS_LIVE = (DS.ACCEPTED, DS.PAID, DS.REQUESTED)  # the operator has something to do or to watch
+DEALS_OLD = (DS.DONE, DS.CANCELLED, DS.DECLINED)
+
+
+async def render_deals(ctx: Ctx, old: bool, page: int) -> tuple[str, InlineKeyboardMarkup]:
+    size = 8
+    rows, total = await ctx.repo.deals_by_status(DEALS_OLD if old else DEALS_LIVE, size, page * size)
+    items = []
+    for r in rows:
+        status = ctx.t(f"safe.status.{r['status']}")
+        items.append([btn(ctx.t("admin.safe.item", id=r["id"], lid=r["listing_id"], price=fmt_money(r["price"]), status=status),
+                          A("sd", id=r["id"]))])
+    text = ctx.t("admin.safe.list_old" if old else "admin.safe.list", count=total)
+    if not total:
+        text += "\n\n" + ctx.t("admin.empty")
+    return text, kb(
+        *items,
+        pager(ctx, page, pages_count(total, size), lambda p: A("sdl", page=p, extra="old" if old else "")),
+        [btn(ctx.t("admin.safe.show_live" if old else "admin.safe.show_old"), A("sdl", extra="" if old else "old"))],
+        [btn(ctx.t("admin.btn.home"), A("home"))],
+    )
+
+
+async def render_deal(ctx: Ctx, deal: dict) -> tuple[str, InlineKeyboardMarkup]:
+    """Both sides with their contacts, the money, and what the operator does next."""
+    repo = ctx.repo
+    listing = await repo.get_listing(deal["listing_id"])
+    seller, buyer = await repo.get_user(deal["seller_id"]) or {}, await repo.get_user(deal["buyer_id"]) or {}
+    who = lambda uid, user, name=None: buyer_link({  # noqa: E731
+        "user_id": uid, "contact_name": name or user.get("contact_name"), "tg_name": user.get("tg_name"),
+        "username": user.get("username")})
+    status = ctx.t(f"safe.status.{deal['status']}")
+    text = ctx.t(
+        "admin.safe.card", status=status, listing=listing_line(ctx, listing),
+        seller=who(deal["seller_id"], seller, listing["seller_name"]), seller_phone=esc(listing["seller_phone"] or "—"),
+        buyer=who(deal["buyer_id"], buyer), buyer_phone=esc(buyer.get("contact_phone") or "—"),
+        created=fmt_dt(deal["created_at"]), paid=fmt_dt(deal["paid_at"]), **deal_money(deal))
+    if deal["status"] in (DS.ACCEPTED, DS.PAID):
+        text += "\n\n" + ctx.t(f"admin.safe.todo_{deal['status']}", **deal_money(deal))
+    did = deal["id"]
+    rows = []
+    if deal["status"] == DS.ACCEPTED:
+        rows.append([btn(ctx.t("admin.safe.paid_btn", price=fmt_money(deal["price"])), A("sdpaid", id=did))])
+    if deal["status"] == DS.PAID:
+        rows.append([btn(ctx.t("admin.safe.done_btn"), A("sddone", id=did))])
+    if deal["status"] in DS.LIVE:
+        rows.append([btn(ctx.t("admin.safe.cancel_btn"), A("sdcan", id=did))])
+    rows.append([btn(ctx.t("admin.open_btn", id=listing["id"]), A("open", id=listing["id"]))])
+    rows.append([btn(ctx.t("admin.back"), A("sdl")), btn(ctx.t("admin.btn.home"), A("home"))])
+    return text, kb(*rows)
+
+
+async def _deal_action(call: CallbackQuery, ctx: Ctx, notifier: Notifier, a: str, did: int) -> None:
+    repo = ctx.repo
+    deal = await repo.get_deal(did)
+    if not deal:
+        raise RepoError("not_found")
+    if a == "sd":
+        await call.answer()
+        await _show(call, *await render_deal(ctx, deal))
+    elif a in ("sdpaid", "sddone", "sdcan"):
+        ok = {"sdpaid": deal["status"] == DS.ACCEPTED, "sddone": deal["status"] == DS.PAID,
+              "sdcan": deal["status"] in DS.LIVE}[a]
+        if not ok:
+            raise RepoError("bad_status")
+        key = "admin.safe.confirm_refund" if a == "sdcan" and deal["paid_at"] else f"admin.safe.confirm_{a}"
+        await call.answer()
+        await _show(call, ctx.t(key, **deal_money(deal)), confirm_kb(ctx, A(a + "!", id=did), A("sd", id=did)))
+    else:
+        step, event = {"sdpaid!": (repo.deal_paid, "paid"), "sddone!": (repo.deal_done, "done"),
+                       "sdcan!": (repo.deal_cancel, "cancelled")}[a]
+        deal = await step(did, ctx.user_id)
+        await call.answer(ctx.t("admin.safe.ok"))
+        await _show(call, *await render_deal(ctx, deal))
+        await announce_safe(notifier, ctx, deal, event, admins=False)  # both sides hear; the admin sees the card
+
+
 def render_status_menu(ctx: Ctx) -> tuple[str, InlineKeyboardMarkup]:
-    rows = [[btn(ctx.t(f"status.{s}"), A("lst", extra=s))] for s in LS.ALL if s != LS.RESERVED]
+    rows = [[btn(ctx.t(f"status.{s}"), A("lst", extra=s))] for s in LS.ALL]
     rows.append([btn(ctx.t("admin.btn.all"), A("lst", extra="all"))])
     rows.append([btn(ctx.t("admin.btn.home"), A("home"))])
     return ctx.t("admin.choose_status"), kb(*rows)
@@ -207,6 +289,9 @@ async def render_card(ctx: Ctx, listing: dict, back: str = "") -> tuple[str, Inl
         rows.append([btn(ctx.t("admin.offers_btn", n=offers["offers"]), A("offs", id=lid, extra=back))])
     if st in LS.ADMIN_REMOVABLE:
         rows.append([btn(ctx.t("admin.remove"), A("rm", id=lid))])
+    if st == LS.RESERVED and listing["reserved_request_id"]:  # held by a safe deal
+        rows.append([btn(ctx.t("admin.safe.open_btn", id=listing["reserved_request_id"]),
+                         A("sd", id=listing["reserved_request_id"]))])
     if listing["deleted_at"]:
         rows.append([btn(ctx.t("admin.restore"), A("undel", id=lid))])
     rows.append([btn(ctx.t("admin.back"), A("lst", extra=back or st)), btn(ctx.t("admin.btn.home"), A("home"))])
@@ -220,6 +305,9 @@ async def render_stats(ctx: Ctx) -> tuple[str, InlineKeyboardMarkup]:
     visits = ctx.t("admin.stats.visits", **{k: x for k, x in v.items() if k not in ("days", "since")}, days=days,
                    since=fmt_date(v["since"]) if v["since"] else "—")
     offers = ctx.t("admin.stats.offers", **await ctx.repo.offer_stats(exclude=ctx.cfg.admin_ids))
+    d = await ctx.repo.deal_stats()
+    offers += "\n\n" + ctx.t("admin.stats.safe", **{**d, "d_turnover": fmt_money(d["d_turnover"]),
+                                                    "d_commission": fmt_money(d["d_commission"])})
     return ctx.t("admin.stats", **{**s, "fees": fmt_money(s["fees"])}) + "\n\n" + offers + "\n\n" + visits, kb(
         [btn(ctx.t("admin.stats.refresh"), A("stats"))],
         [btn(ctx.t("admin.btn.home"), A("home"))],
@@ -273,6 +361,11 @@ async def on_admin(call: CallbackQuery, callback_data: AdmCb, state: FSMContext,
         elif a == "stats":
             await call.answer()
             await _show(call, *await render_stats(ctx))
+        elif a == "sdl":
+            await call.answer()
+            await _show(call, *await render_deals(ctx, extra == "old", max(0, page)))
+        elif a in ("sd", "sdpaid", "sdpaid!", "sddone", "sddone!", "sdcan", "sdcan!"):
+            await _deal_action(call, ctx, notifier, a, oid)
         elif a == "find":
             await call.answer()
             await state.set_state(AdminForm.find)

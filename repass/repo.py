@@ -36,7 +36,7 @@ class LS:  # listing statuses
     REJECTED = "rejected"    # rejected by admin with a reason
     WITHDRAWN = "withdrawn"  # taken down by the seller
     REMOVED = "removed"      # taken down by an admin
-    RESERVED = "reserved"    # the operator's deals before the marketplace: kept for old listings, no longer set
+    RESERVED = "reserved"    # in a safe deal the seller agreed to: out of the catalog until the deal ends
     SOLD = "sold"            # the seller marked it sold
 
     ALL = (UNPAID, PENDING, APPROVED, REJECTED, WITHDRAWN, REMOVED, RESERVED, SOLD)
@@ -54,7 +54,18 @@ class OS:  # offer statuses: a buyer's price for a listing and the seller's answ
     CLOSED = "closed"      # nobody answered in time, or the listing is no longer on sale
 
 
-SELLER, BUYER = "seller", "buyer"  # the two sides of an offer
+class DS:  # safe deal statuses: the buyer pays the operator, who pays the seller once the membership is re-registered
+    REQUESTED = "requested"  # the buyer asked for it: the seller says yes or no
+    ACCEPTED = "accepted"    # the seller agreed: the listing is held, the operator takes the buyer's money
+    PAID = "paid"            # the operator has the money: the seller re-registers the membership
+    DONE = "done"            # re-registered, the seller is paid out, the listing is sold
+    DECLINED = "declined"    # the seller said no
+    CANCELLED = "cancelled"  # called off: a side (before the money), an admin, nobody answered, another buyer's deal went on
+
+    LIVE = (REQUESTED, ACCEPTED, PAID)
+
+
+SELLER, BUYER = "seller", "buyer"  # the two sides of an offer or a deal
 
 
 class LK:  # what a listing sells
@@ -234,6 +245,32 @@ CREATE TABLE IF NOT EXISTS offers (
 CREATE UNIQUE INDEX IF NOT EXISTS uq_open_offer ON offers(listing_id, buyer_id) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS ix_offers_buyer ON offers(buyer_id);
 CREATE INDEX IF NOT EXISTS ix_offers_seller ON offers(seller_id);
+
+-- «Safe deal through Repass», the buyer's choice: the buyer pays the operator by hand, the operator sees the
+-- membership re-registered and pays the seller the price minus the commission. The bot keeps the steps.
+CREATE TABLE IF NOT EXISTS safe_deals (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    listing_id         INTEGER NOT NULL REFERENCES listings(id),
+    buyer_id           INTEGER NOT NULL,
+    seller_id          INTEGER NOT NULL,
+    price              INTEGER NOT NULL CHECK (price > 0),  -- what the buyer pays: the asking price, or the one agreed in an offer
+    commission_percent INTEGER NOT NULL,           -- the seller's: kept out of the price
+    commission_amount  INTEGER NOT NULL,
+    seller_amount      INTEGER NOT NULL,           -- what the seller gets
+    status             TEXT NOT NULL,
+    accepted_at        TEXT,
+    paid_at            TEXT,
+    done_at            TEXT,
+    closed_by          INTEGER,                    -- who declined, cancelled or completed it; NULL: the bot
+    close_reason       TEXT,
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
+);
+-- one live deal per buyer per listing
+CREATE UNIQUE INDEX IF NOT EXISTS uq_live_deal
+    ON safe_deals(listing_id, buyer_id) WHERE status IN ('requested', 'accepted', 'paid');
+CREATE INDEX IF NOT EXISTS ix_deals_buyer ON safe_deals(buyer_id);
+CREATE INDEX IF NOT EXISTS ix_deals_seller ON safe_deals(seller_id);
 
 CREATE TABLE IF NOT EXISTS events (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -476,8 +513,8 @@ class Repo:
         return (bool(listing) and listing["status"] == LS.APPROVED and not self.is_expired(listing, today)
                 and (self.promo_enabled or listing["kind"] != LK.PROMO))
 
-    def percent_for(self, kind: str | None) -> int:  # still stored on a listing; nothing charges it now
-        """Today's rate: 15% for a membership, 30% for a promo code (both from the settings)."""
+    def percent_for(self, kind: str | None) -> int:
+        """The commission of a safe deal, the seller's: 15% for a membership, 30% for a promo code (the settings)."""
         return self.promo_commission_percent if kind == LK.PROMO else self.commission_percent
 
     @staticmethod
@@ -1024,6 +1061,176 @@ class Repo:
                     closed.append(await self._set_offer(offer, None, "offer_closed", status=OS.CLOSED,
                                                         close_reason="gone" if gone else "timeout"))
         return closed
+
+    # ------------------------------------------------------------- safe deals
+    DEAL_ANSWER_HOURS = 72  # a request the seller did not answer for this long is called off
+
+    async def get_deal(self, deal_id: int) -> dict[str, Any] | None:
+        return await self._one("SELECT * FROM safe_deals WHERE id=?", (deal_id,))
+
+    async def party_deal(self, deal_id: int, user_id: int) -> tuple[dict[str, Any], str]:
+        """The deal and the user's side in it; other people's deals do not exist."""
+        deal = await self.get_deal(deal_id)
+        side = self.side_of(deal, user_id) if deal else None
+        if not side:
+            raise RepoError("not_found")
+        return deal, side
+
+    async def live_deal(self, listing_id: int, buyer_id: int) -> dict[str, Any] | None:
+        """The buyer's deal on this listing that is still going (at most one)."""
+        return await self._one("SELECT * FROM safe_deals WHERE listing_id=? AND buyer_id=? AND status IN (?,?,?)",
+                               (listing_id, buyer_id, *DS.LIVE))
+
+    async def user_deals(self, user_id: int, limit: int = 30) -> list[dict[str, Any]]:
+        """The user's safe deals as a buyer and as a seller: the ones still going first, then the latest."""
+        return await self._all(
+            """SELECT * FROM safe_deals WHERE buyer_id=:u OR seller_id=:u
+               ORDER BY CASE WHEN status IN ('requested','accepted','paid') THEN 0 ELSE 1 END, updated_at DESC, id DESC
+               LIMIT :lim""", {"u": user_id, "lim": limit})
+
+    async def deals_waiting(self, user_id: int) -> int:
+        """Requests that wait for this seller's yes or no."""
+        return await self._scalar("SELECT COUNT(*) FROM safe_deals WHERE seller_id=? AND status=?", (user_id, DS.REQUESTED))
+
+    async def deals_by_status(self, statuses: tuple[str, ...], limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
+        marks = ",".join("?" * len(statuses))
+        total = await self._scalar(f"SELECT COUNT(*) FROM safe_deals WHERE status IN ({marks})", statuses)
+        rows = await self._all(
+            f"SELECT * FROM safe_deals WHERE status IN ({marks}) ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
+            (*statuses, limit, offset))
+        return rows, total
+
+    async def _set_deal(self, deal: dict[str, Any], actor_id: int | None, status: str, **fields: Any) -> dict[str, Any]:
+        """Inside a transaction: the deal moves on. Called off while it held the listing: the listing is on sale again."""
+        fields = {"status": status, **fields}
+        if status in (DS.DECLINED, DS.CANCELLED, DS.DONE):
+            fields["closed_by"] = actor_id
+        sets = ", ".join(f"{k}=?" for k in fields)
+        ts = now_iso()
+        await self.db.execute(f"UPDATE safe_deals SET {sets}, updated_at=? WHERE id=?", (*fields.values(), ts, deal["id"]))
+        if status == DS.CANCELLED:
+            await self.db.execute(
+                "UPDATE listings SET status=?, reserved_request_id=NULL, updated_at=? WHERE id=? AND status=?"
+                " AND reserved_request_id=?", (LS.APPROVED, ts, deal["listing_id"], LS.RESERVED, deal["id"]))
+        await self._log(deal["listing_id"], actor_id, f"deal_{status}", deal=deal["id"], price=deal["price"])
+        return await self.get_deal(deal["id"])
+
+    async def deal_price(self, listing: dict[str, Any], buyer_id: int) -> int:
+        """What this buyer would pay in a safe deal: the price agreed with the seller in an offer, else the asking one."""
+        agreed = await self._scalar(
+            "SELECT price FROM offers WHERE listing_id=? AND buyer_id=? AND status=? ORDER BY id DESC LIMIT 1",
+            (listing["id"], buyer_id, OS.AGREED))
+        return agreed or listing["price"]
+
+    async def request_deal(self, listing_id: int, buyer_id: int) -> dict[str, Any]:
+        """A buyer asks for a safe deal. The price is the one they agreed with the seller in an offer, if they
+        did, else the asking one; the commission is fixed at today's rate and shown to the seller before the yes."""
+        async with self.tx():
+            listing = await self._on_sale(listing_id)
+            if listing["seller_id"] == buyer_id:
+                raise RepoError("own")
+            if await self.live_deal(listing_id, buyer_id):
+                raise RepoError("exists")
+            price = await self.deal_price(listing, buyer_id)
+            percent = self.percent_for(listing["kind"])
+            commission = (price * percent + 50) // 100
+            ts = now_iso()
+            cur = await self.db.execute(
+                """INSERT INTO safe_deals(listing_id, buyer_id, seller_id, price, commission_percent, commission_amount,
+                       seller_amount, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (listing_id, buyer_id, listing["seller_id"], price, percent, commission, price - commission,
+                 DS.REQUESTED, ts, ts))
+            await self._log(listing_id, buyer_id, "deal_requested", deal=cur.lastrowid, price=price)
+            return await self.get_deal(cur.lastrowid)
+
+    async def accept_deal(self, deal_id: int, seller_id: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """The seller agrees: the listing leaves the catalog for this deal, and the other buyers' requests
+        for it are called off. Returns (deal, those other requests)."""
+        async with self.tx():
+            deal, side = await self.party_deal(deal_id, seller_id)
+            if side != SELLER or deal["status"] != DS.REQUESTED:
+                raise RepoError("bad_status")
+            await self._on_sale(deal["listing_id"])
+            ts = now_iso()
+            await self.db.execute("UPDATE listings SET status=?, reserved_request_id=?, updated_at=? WHERE id=?",
+                                  (LS.RESERVED, deal_id, ts, deal["listing_id"]))
+            others = await self._all("SELECT * FROM safe_deals WHERE listing_id=? AND status=? AND id!=?",
+                                     (deal["listing_id"], DS.REQUESTED, deal_id))
+            for other in others:
+                await self._set_deal(other, None, DS.CANCELLED, close_reason="other")
+            return await self._set_deal(deal, seller_id, DS.ACCEPTED, accepted_at=ts), others
+
+    async def decline_deal(self, deal_id: int, seller_id: int) -> dict[str, Any]:
+        async with self.tx():
+            deal, side = await self.party_deal(deal_id, seller_id)
+            if side != SELLER or deal["status"] != DS.REQUESTED:
+                raise RepoError("bad_status")
+            return await self._set_deal(deal, seller_id, DS.DECLINED, close_reason=SELLER)
+
+    async def quit_deal(self, deal_id: int, user_id: int) -> dict[str, Any]:
+        """Either side calls it off until the operator has the money; after that only an admin does."""
+        async with self.tx():
+            deal, side = await self.party_deal(deal_id, user_id)
+            if deal["status"] not in (DS.REQUESTED, DS.ACCEPTED):
+                raise RepoError("bad_status")
+            return await self._set_deal(deal, user_id, DS.CANCELLED, close_reason=side)
+
+    async def deal_paid(self, deal_id: int, admin_id: int) -> dict[str, Any]:
+        """An admin confirms the buyer's money has come to the operator."""
+        async with self.tx():
+            deal = await self.get_deal(deal_id)
+            if not deal:
+                raise RepoError("not_found")
+            if deal["status"] != DS.ACCEPTED:
+                raise RepoError("bad_status")
+            return await self._set_deal(deal, admin_id, DS.PAID, paid_at=now_iso())
+
+    async def deal_done(self, deal_id: int, admin_id: int) -> dict[str, Any]:
+        """An admin closes a paid deal: the membership is re-registered, the seller is paid out, the listing is sold."""
+        async with self.tx():
+            deal = await self.get_deal(deal_id)
+            if not deal:
+                raise RepoError("not_found")
+            if deal["status"] != DS.PAID:
+                raise RepoError("bad_status")
+            ts = now_iso()
+            await self.db.execute(
+                """UPDATE listings SET status=?, sale_reported_at=?, final_price=?, final_price_confirmed=1,
+                       reserved_request_id=NULL, updated_at=? WHERE id=?""",
+                (LS.SOLD, ts, deal["price"], ts, deal["listing_id"]))
+            return await self._set_deal(deal, admin_id, DS.DONE, done_at=ts)
+
+    async def deal_cancel(self, deal_id: int, admin_id: int) -> dict[str, Any]:
+        """An admin calls a deal off at any step before it is done; money already taken is returned by the operator."""
+        async with self.tx():
+            deal = await self.get_deal(deal_id)
+            if not deal:
+                raise RepoError("not_found")
+            if deal["status"] not in DS.LIVE:
+                raise RepoError("bad_status")
+            return await self._set_deal(deal, admin_id, DS.CANCELLED, close_reason="admin")
+
+    async def sweep_deals(self, now: datetime | None = None) -> list[dict[str, Any]]:
+        """Run now and then: requests the seller did not answer in time, or for listings no longer on sale,
+        are called off. Deals the seller agreed to are the operator's to finish or cancel."""
+        limit = ((now or datetime.now(timezone.utc)) - timedelta(hours=self.DEAL_ANSWER_HOURS)).isoformat(timespec="seconds")
+        closed = []
+        async with self.tx():
+            for deal in await self._all("SELECT * FROM safe_deals WHERE status=?", (DS.REQUESTED,)):
+                gone = not self.is_available(await self.get_listing(deal["listing_id"]))
+                if gone or deal["updated_at"] < limit:
+                    closed.append(await self._set_deal(deal, None, DS.CANCELLED, close_reason="gone" if gone else "timeout"))
+        return closed
+
+    async def deal_stats(self) -> dict[str, int]:
+        row = await self._one(
+            """SELECT COUNT(*) AS d_all, COALESCE(SUM(status='requested'),0) AS d_requested,
+                      COALESCE(SUM(status='accepted'),0) AS d_accepted, COALESCE(SUM(status='paid'),0) AS d_paid,
+                      COALESCE(SUM(status='done'),0) AS d_done,
+                      COALESCE(SUM(CASE WHEN status='done' THEN price END),0) AS d_turnover,
+                      COALESCE(SUM(CASE WHEN status='done' THEN commission_amount END),0) AS d_commission
+               FROM safe_deals""")
+        return dict(row)
 
     # ---------------------------------------------------------------- catalog
     SOLD_SHOWN_DAYS = 30  # a sold listing stays in the catalog this long, marked «Sold», without contacts

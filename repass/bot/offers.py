@@ -14,7 +14,7 @@ from aiogram.types import InlineKeyboardMarkup
 from ..clubs import club_name
 from ..money import fmt_money
 from ..repo import BUYER, OS, SELLER
-from .callbacks import OfferCb
+from .callbacks import OfferCb, SafeCb
 from .context import Ctx
 from .notify import Notifier
 from .ui import app_btn, btn, contacts_block, esc, kb, left_text, tg_url
@@ -67,6 +67,7 @@ def render(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], side: str,
         lines += ["", contacts_block(ctx, listing["seller_name"], listing["seller_phone"], username, listing["seller_id"])]
         if tg_url(username):
             rows = [[btn(ctx.t("card.tg_btn"), url=tg_url(username))]]
+        rows.append([btn(ctx.t("safe.btn.new"), SafeCb(a="new", id=listing["id"]))])  # at the agreed price
     elif key == "agreed_seller":
         username = (buyer or {}).get("username")
         name = esc((buyer or {}).get("tg_name") or ctx.t("offer.buyer_noname"))

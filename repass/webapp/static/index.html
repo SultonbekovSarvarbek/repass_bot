@@ -325,7 +325,8 @@ const S = {
   cat: { city: "", club: "", items: [], total: 0, cities: [], clubs: [], loaded: false },
   my: null,         // own listings, loaded lazily
   offers: null,     // own price offers (as a buyer and as a seller), loaded with «My» and refreshed while open
-  waiting: 0,       // how many of them wait for the user's answer: the dot on the «My» tab
+  deals: null,      // own safe deals, loaded and refreshed with the offers
+  waiting: 0,       // how many offers and deal requests wait for the user's answer: the dot on the «My» tab
   draft: null,      // unfinished «sell» form survives tab switches
 };
 
@@ -496,12 +497,13 @@ async function refreshOffers() {
   offersBusy = true;
   try {
     const data = await api("GET", "offers");
-    const before = JSON.stringify([S.offers, S.waiting]);
-    S.offers = data.items; S.waiting = data.waiting;
-    if (JSON.stringify([S.offers, S.waiting]) === before) return;
+    const before = JSON.stringify([S.offers, S.deals, S.waiting]);
+    S.offers = data.items; S.deals = data.deals; S.waiting = data.waiting;
+    if (JSON.stringify([S.offers, S.deals, S.waiting]) === before) return;
     const v = current();
     if (v.name === "offer") { const o = S.offers.find((x) => x.id === v.id); if (o) v.offer = o; }
-    if ((v.name === "my" || v.name === "offer") && !typing()) render(); else drawTabs();
+    if (v.name === "deal") { const d = S.deals.find((x) => x.id === v.id); if (d) v.deal = d; }
+    if ((v.name === "my" || v.name === "offer" || v.name === "deal") && !typing()) render(); else drawTabs();
   } catch (e) { /* offline: the next tick tries again */ } finally { offersBusy = false; }
 }
 setInterval(refreshOffers, 20000);
@@ -586,6 +588,7 @@ function offerView(view, rev) {
       o.can.withdraw ? act("btn danger", T("app.offer.withdraw"), T("app.offer.decline_q"), "decline") : null,
       // agreed: the buyer reaches the seller by the same contacts the listing shows
       o.seller ? [h("h2", null, T("app.seller.title")), sellerCard(o.seller, l.id),
+                  safeBox(l.id, o.price, (S.deals || []).find((x) => x.listing.id === l.id && x.side === "buyer" && ["requested", "accepted", "paid"].includes(x.status))),
                   h("p", { class: "note" }, "🛡 " + T("app.seller.safety"))] : null,
       // ... and the seller gets the buyer's Telegram, so either of them may write first
       o.buyer ? [h("h2", null, T("app.offer.buyer")),
@@ -598,6 +601,81 @@ function offerView(view, rev) {
       clubTag(l), publicRows(l),
       l.description ? h("div", { class: "card text" }, l.description) : null,
       operatorBtn()),
+  ];
+}
+/* ---------------------------------------------------------------- safe deals */
+// «Safe deal through Repass», the buyer's choice: the money goes to the operator, who pays the seller once
+// the membership is re-registered. The seller says yes or no; the operator does the rest by hand.
+function setDeal(d, waiting) {
+  if (S.deals) S.deals = S.deals.some((x) => x.id === d.id) ? S.deals.map((x) => (x.id === d.id ? d : x)) : [d].concat(S.deals);
+  if (waiting != null) S.waiting = waiting;
+}
+const dealVars = (d) => ({ id: d.id, price: money(d.price), net: d.net != null ? money(d.net) : "",
+                           commission: d.commission != null ? money(d.commission) : "", percent: d.percent });
+function dealRow(d) {
+  const l = d.listing;
+  return h("button", { class: "card item", type: "button", onclick: () => go({ name: "deal", id: d.id, deal: d }) },
+    h("div", { class: "main" },
+      clubTag(l),
+      h("div", { class: "title" }, "🛡 " + T("app.offer.role." + d.side)),
+      h("div", { class: "sub" }, T("app.listing", { id: l.id }) + " · " + city(l.city)),
+      h("span", { class: "badge" + (d.waiting ? " wait" : "") }, T("safe.status." + d.status))),
+    h("div", { class: "price num" }, money(d.price), h("small", null, T("app.sum"))));
+}
+// The button under a listing (or under an agreed offer): asks first, then sends the request to the seller.
+function safeBox(listingId, price, mine, onDone) {
+  if (mine) {
+    return [h("div", { class: "callout" }, h("div", { style: "font-weight:600" }, "🛡 " + T("app.safe.title", { id: mine.id })),
+        h("div", { style: "margin-top:4px" }, T("safe.state." + mine.state, dealVars(mine)))),
+      h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "deal", id: mine.id, deal: mine }) }, T("app.safe.open"))];
+  }
+  return [h("button", { class: "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => {
+    if (!(await ask(T("app.safe.confirm", { price: money(price) })))) return;
+    const data = await api("POST", "listings/" + listingId + "/deal");
+    haptic("success"); setDeal(data.deal, data.waiting);
+    if (onDone) onDone(data.deal);
+    go({ name: "deal", id: data.deal.id, deal: data.deal }); toast(T("app.safe.sent"));
+  }) }, "🛡 " + T("app.safe.btn")),
+  h("p", { class: "note", style: "margin-top:0" }, T("app.safe.hint"))];
+}
+function dealView(view, rev) {
+  if (!view.deal) {
+    load(rev, api("GET", "deals/" + view.id), (data) => { view.deal = data.deal; S.waiting = data.waiting; render(); });
+    return skeletonDetail();
+  }
+  const d = view.deal, l = d.listing, v = dealVars(d), seller = d.side === "seller";
+  const act = (cls, label, question, action) => h("button", { class: cls, type: "button",
+    onclick: (e) => busy(e.currentTarget, async () => {
+      if (!(await ask(question))) return;
+      const data = await api("POST", "deals/" + d.id + "/" + action);
+      haptic("success"); view.deal = data.deal; setDeal(data.deal, data.waiting);
+      S.cat.loaded = false; S.my = null;  // the listing leaves the catalog (or comes back) with the deal
+      render();
+    }) }, label);
+  const live = ["requested", "accepted", "paid"].includes(d.status);
+  return [
+    h("h1", null, "🛡 " + T("app.safe.title", v)),
+    h("div", { class: "stack" },
+      h("div", { class: "callout" + (d.status === "declined" || d.status === "cancelled" ? " bad" : "") },
+        h("div", { style: "font-weight:600" }, T("app.offer.role." + d.side) + " · " + T("safe.status." + d.status)),
+        h("div", { style: "margin-top:4px" }, T("safe.state." + d.state, v))),
+      h("div", { class: "card hero" },
+        h("div", { class: "label" }, T("app.safe.price")),
+        h("div", { class: "value num" }, money(d.price) + " ", h("small", null, T("app.sum")))),
+      seller ? h("div", { class: "card rows" },
+        h("div", null, h("span", { class: "k" }, T("app.safe.commission", v)), h("span", { class: "v num" }, money(d.commission) + " " + T("app.sum"))),
+        h("div", { class: "strong" }, h("span", { class: "k" }, T("app.safe.net")), h("span", { class: "v num" }, money(d.net) + " " + T("app.sum")))) : null,
+      d.can.answer ? [act("btn", T("app.safe.accept"), T("app.safe.accept_q", v), "accept"),
+                      act("btn danger", T("app.safe.decline"), T("app.safe.decline_q"), "decline")] : null,
+      live && d.status !== "requested" ? operatorBtn(true) : null,
+      d.can.quit ? act("btn danger", T("app.safe.quit"), T("app.safe.quit_q"), "quit") : null,
+      h("h2", null, T("app.safe.how")),
+      h("div", { class: "card" }, h("ol", { class: "steps" }, ["1", "2", "3", "4"].map((i) => h("li", null, T("app.safe.step." + i, v))))),
+      h("p", { class: "note", style: "margin-top:0" }, T("app.safe.refund")),
+      h("h2", null, T("app.listing", { id: l.id })),
+      clubTag(l), publicRows(l),
+      l.description ? h("div", { class: "card text" }, l.description) : null,
+      live ? null : operatorBtn()),
   ];
 }
 async function busy(button, fn) {
@@ -869,6 +947,7 @@ function listingView(view, rev) {
       l.sold ? h("div", { class: "callout" }, T("app.sold_note")) : h("h2", null, T("app.seller.title")),
       // the seller's name and contacts, then the buttons: «Offer my price» first, then Telegram and «Call»
       l.sold ? null : ((card) => [card[0], offerBox(view), card[1]])(sellerCard(l.seller, l.id)),
+      l.sold ? null : safeBox(l.id, view.data.deal_price || l.price, view.data.deal, (deal) => { view.data.deal = deal; }),
       l.sold ? null : h("p", { class: "note" }, "🛡 " + T("app.seller.safety"))),
   ];
 }
@@ -1302,20 +1381,24 @@ function myView(view, rev) {
   const head = h("h1", null, T("app.my.title"));
   if (!S.my || !S.offers) {
     load(rev, Promise.all([api("GET", "my"), api("GET", "offers")]), ([my, offers]) => {
-      S.my = my.items; S.offers = offers.items; S.waiting = offers.waiting; render();
+      S.my = my.items; S.offers = offers.items; S.deals = offers.deals; S.waiting = offers.waiting; render();
     });
     return [head, skeletonRows(3)];
   }
-  if (!S.my.length && !S.offers.length) {
+  if (!S.my.length && !S.offers.length && !S.deals.length) {
     return [head, h("div", { class: "empty" }, h("p", null, T("app.my.empty")),
       h("button", { class: "btn", type: "button", onclick: () => switchTab("sell") }, T("app.sell.title")))];
   }
   const listings = h("div", { class: "stack" }, S.my.map((l) =>
     listingRow(l, () => go({ name: "mine", id: l.id, listing: l }), h("span", { class: "badge" }, "№" + l.id + " · " + T("status." + l.status)))));
-  if (!S.offers.length) return [head, listings];
-  // price offers first: an answer may be waited for
-  return [h("h1", null, "💬 " + T("app.offer.section")), h("div", { class: "stack" }, S.offers.map(offerRow)),
-          S.my.length ? h("h2", null, T("app.offer.listings")) : null, S.my.length ? listings : null];
+  if (!S.offers.length && !S.deals.length) return [head, listings];
+  // safe deals and price offers first: an answer may be waited for
+  const section = (title, rows) => rows.length ? [h("h2", null, title), h("div", { class: "stack" }, rows)] : null;
+  const parts = [section("🛡 " + T("app.safe.section"), S.deals.map(dealRow)),
+                 section("💬 " + T("app.offer.section"), S.offers.map(offerRow)),
+                 S.my.length ? section(T("app.offer.listings"), [listings]) : null].filter(Boolean);
+  parts[0][0] = h("h1", null, parts[0][0].textContent);  // the first section's title is the page's
+  return parts.flat();  // render() takes a flat list of nodes
 }
 
 function mineView(view) {
@@ -1412,7 +1495,7 @@ function moreView() {
   ];
 }
 
-const VIEWS = { offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, pay: payView, more: moreView, alerts: alertsView };
+const VIEWS = { deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, pay: payView, more: moreView, alerts: alertsView };
 
 /* ---------------------------------------------------------------- start */
 function gate(lines, retry) {
@@ -1439,7 +1522,9 @@ async function start() {
   const query = new URLSearchParams(location.search), linked = Number(query.get("listing"));
   S.waiting = B.offers_waiting || 0;
   const offer = Number(query.get("offer"));  // the bot's «Open in the app» button under an offer
-  if (offer > 0) { S.tab = "my"; S.stack = [{ name: "offer", id: offer }]; }
+  const deal = Number(query.get("deal"));    // ... or under a safe deal
+  if (deal > 0) { S.tab = "my"; S.stack = [{ name: "deal", id: deal }]; }
+  else if (offer > 0) { S.tab = "my"; S.stack = [{ name: "offer", id: offer }]; }
   else if (linked > 0) S.stack = [{ name: "listing", id: linked }];
   else if (query.get("alerts")) S.stack = [{ name: "alerts" }];
   render();
