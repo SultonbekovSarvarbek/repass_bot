@@ -465,21 +465,16 @@ function trackContact(id, action) {
   } catch (e) { /* offline: the tap still works */ }
 }
 function sellerCard(s, listingId) {
-  const tel = String(s.phone || "").replace(/[^\d+]/g, "");
   const copy = () => {
     trackContact(listingId, "copy");
     try { navigator.clipboard.writeText(s.phone).then(() => toast(T("app.seller.copied"))); } catch (e) { /* no clipboard */ }
   };
-  const writeTg = () => { trackContact(listingId, "telegram"); openTg(s.username); };  // the row and the button alike
+  const writeTg = () => { trackContact(listingId, "telegram"); openTg(s.username); };
   return [
     h("div", { class: "card rows" },
       h("div", null, h("span", { class: "k" }, T("app.seller.title")), h("span", { class: "v" }, s.name)),
       s.phone ? h("div", { onclick: copy }, h("span", { class: "k" }, T("app.f.phone")), h("span", { class: "v num" }, s.phone)) : null,
       s.username ? h("div", { onclick: writeTg, role: "link" }, h("span", { class: "k" }, "Telegram"), h("span", { class: "v" }, "@" + s.username)) : null),
-    h("div", { class: "stack" },
-      s.username ? h("button", { class: "btn", type: "button", onclick: writeTg }, T("app.seller.tg")) : null,
-      tel ? h("a", { class: s.username ? "btn ghost" : "btn", href: "tel:" + tel,
-        onclick: () => trackContact(listingId, "call") }, T("app.seller.call")) : null),
   ];
 }
 /* ---------------------------------------------------------------- price offers */
