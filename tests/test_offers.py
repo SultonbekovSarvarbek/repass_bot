@@ -127,6 +127,13 @@ async def test_bargain_in_the_chat(h):
     assert [b.text for b in buttons_of(to_seller)] == [
         "✅ Согласиться на 1\xa0500\xa0000 сум", "💬 Предложить свою цену", "❌ Отказать"]
     assert f"user{BUYER}" not in to_seller.text and f"Name{BUYER}" not in to_seller.text  # nothing about the buyer
+    # the admins hear of every step: who offered what, with both people to write to
+    note = h.to(ADMIN)[-1]
+    assert "Покупатель предложил цену" in note.text and "Предложенная цена: <b>1\xa0500\xa0000 сум</b>" in note.text
+    assert "Объявление №1 · 1Fit · Ташкент" in note.text and "Цена в объявлении: 2\xa0000\xa0000 сум" in note.text
+    assert f'🛒 Покупатель: <a href="tg://user?id={BUYER}">Name{BUYER}</a> @user{BUYER}' in note.text
+    assert f'👤 Продавец: <a href="tg://user?id={SELLER}">Алишер</a> @user{SELLER} · +998901112233' in note.text
+    assert [b.callback_data for b in buttons_of(note)] == ["ad:open:1:0:"]
     assert alerts(await h.click(BUYER, "of:acc:1")) == ["Сейчас ждём ответа другой стороны."]
     assert alerts(await h.click(OTHER, "of:acc:1")) == ["Предложение не найдено."]
     assert has(await h.click(BUYER, f"card:{lid}:0:"), "Моё предложение цены")  # the card now leads to it
@@ -138,6 +145,7 @@ async def test_bargain_in_the_chat(h):
     to_buyer = h.to(BUYER)[-1]
     assert "Продавец предложил свою цену" in to_buyer.text and "<b>1\xa0800\xa0000 сум</b>" in to_buyer.text
     assert [b.text for b in buttons_of(to_buyer)][0] == "✅ Согласиться на 1\xa0800\xa0000 сум"
+    assert "Продавец назвал свою цену" in h.to(ADMIN)[-1].text and "1\xa0800\xa0000 сум" in h.to(ADMIN)[-1].text
 
     # the buyer agrees: the seller hears; the buyer sees the seller's contacts to finish the deal
     done = await h.click(BUYER, "of:acc:1")
@@ -148,6 +156,9 @@ async def test_bargain_in_the_chat(h):
     # only now the seller learns who the buyer is: a link to their Telegram, so either may write first
     assert f'🛒 Покупатель: <a href="tg://user?id={BUYER}">Name{BUYER}</a> @user{BUYER}' in to_seller.text
     assert [b.url for b in buttons_of(to_seller)] == [f"https://t.me/user{BUYER}"]
+    note = h.to(ADMIN)[-1].text
+    assert "Покупатель согласился на цену продавца" in note and "Согласованная цена: <b>1\xa0800\xa0000 сум</b>" in note
+    assert len(h.to(ADMIN)) == 3  # one message a step
     assert alerts(await h.click(SELLER, "of:dec:1")) == ["На это предложение уже ответили — откройте его заново."]
     mine = await h.send(BUYER, "/offers")
     assert "Мои предложения цены" in texts(mine) and has(mine, "🤝 Договорились")
@@ -162,6 +173,7 @@ async def test_seller_says_no_in_the_chat(h):
     no = await h.click(SELLER, "of:dec:1")
     assert "Предложение отклонено" in texts(no)
     assert "Предложение цены отклонено" in h.to(BUYER)[-1].text and not buttons_of(h.to(BUYER)[-1])
+    assert "Продавец отказал: нет" in h.to(ADMIN)[-1].text and "1\xa0000\xa0000 сум" in h.to(ADMIN)[-1].text
     # a menu button pressed while a price is awaited still works
     await h.click(BUYER, f"of:bid:{lid}")
     assert "Найдено: 1" in texts(await h.send(BUYER, "🏋️ Все абонементы"))

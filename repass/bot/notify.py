@@ -34,9 +34,12 @@ class Notifier:
         for uid in dict.fromkeys(user_ids):
             await self.user(ctx, uid, build)
 
-    async def admins(self, ctx: Ctx, build: Builder) -> None:
+    async def admins(self, ctx: Ctx, build: Builder, skip: frozenset[int] = frozenset()) -> None:
+        """``skip``: the admins who hear of it anyway, as a side of the thing."""
         langs = await ctx.repo.admins_langs(ctx.cfg.admin_ids)
         for admin_id, lang in langs.items():
+            if admin_id in skip:
+                continue
             text, markup = build(ctx.for_lang(lang, admin_id))
             try:
                 await self.bot.send_message(admin_id, text, reply_markup=markup)

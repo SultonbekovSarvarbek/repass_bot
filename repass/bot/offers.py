@@ -14,7 +14,7 @@ from aiogram.types import InlineKeyboardMarkup
 from ..clubs import club_name
 from ..money import fmt_money
 from ..repo import BUYER, OS, SELLER
-from .callbacks import OfferCb, SafeCb
+from .callbacks import AdmCb, OfferCb, SafeCb
 from .context import Ctx
 from .notify import Notifier
 from .ui import app_btn, btn, contacts_block, esc, kb, left_text, tg_url
@@ -97,6 +97,33 @@ async def announce(notifier: Notifier, ctx: Ctx, offer: dict[str, Any], event: s
             text, markup = render(c, offer, listing, side, seller, buyer)
             return c.t(head, id=offer["id"]) + "\n\n" + text, markup
         await notifier.user(ctx, offer[f"{side}_id"], build)
+    await notifier.admins(ctx, lambda a: admin_note(a, offer, listing, seller, buyer, event, actor),
+                          skip=frozenset({offer["seller_id"], offer["buyer_id"]}))
+
+
+def _who(user_id: int, name: str | None, user: dict[str, Any] | None, phone: str | None) -> str:
+    """«Алишер @name · +998…»: the name opens the chat (by id, so it works without a username)."""
+    user = user or {}
+    text = f'<a href="tg://user?id={int(user_id)}">{esc(name or user.get("tg_name") or str(user_id))}</a>'
+    if user.get("username"):
+        text += f" @{esc(user['username'])}"
+    return text + (f" · {esc(phone)}" if phone else "")
+
+
+def admin_note(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], seller: dict[str, Any] | None,
+               buyer: dict[str, Any] | None, event: str, actor: str | None) -> tuple[str, InlineKeyboardMarkup]:
+    """What the admins hear of every step: who did what (the buyer offered, the seller said yes, no or
+    named a price), the listing's price and the offered one, and both people to write to."""
+    head = f"admin.n.offer_{event}_{actor}" if actor and event != "offered" else f"admin.n.offer_{event}"
+    price = fmt_money(offer["price"])
+    lines = [ctx.t(head, id=offer["id"]), listing_line(ctx, listing), "",
+             ctx.t("offer.asking", price=fmt_money(listing["price"])),
+             ctx.t("offer.agreed_price" if offer["status"] == OS.AGREED else "offer.offered", price=price), "",
+             ctx.t("admin.n.offer_buyer", who=_who(offer["buyer_id"], (buyer or {}).get("contact_name"), buyer,
+                                                   (buyer or {}).get("contact_phone"))),
+             ctx.t("admin.n.offer_seller", who=_who(offer["seller_id"], listing["seller_name"], seller,
+                                                    listing["seller_phone"]))]
+    return "\n".join(lines), kb([btn(ctx.t("admin.open_btn", id=listing["id"]), AdmCb(action="open", id=listing["id"]))])
 
 
 async def announce_swept(notifier: Notifier, ctx: Ctx) -> int:

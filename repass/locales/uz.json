@@ -795,5 +795,15 @@
   "admin.nopay.title": "💳 <b>Эълон яратган, лекин жойлаш учун тўламаганлар</b>\n\n• тўлов кутмоқда: {waiting} ({fees} сўм)\n• тўламай олиб ташлаган: {gone}\n• одамлар: {people}\n\n• жами пуллик эълонлар: {total}\n• шундан тўланган: {paid}\n",
   "admin.nopay.line": "• №{id} · {who}\n   {phone} · {fee} сўм · {created}",
   "admin.nopay.payme": "\n   Payme орқали тўлашни бошлаган: {n}",
-  "admin.nopay.legend": "\nСотувчига ёзиш учун исмини босинг. Қуйидаги тугмалар эълонни очади — у ерда тўловни қўлда белгилаш мумкин."
+  "admin.nopay.legend": "\nСотувчига ёзиш учун исмини босинг. Қуйидаги тугмалар эълонни очади — у ерда тўловни қўлда белгилаш мумкин.",
+  "admin.n.offer_offered": "💬 <b>Харидор нарх таклиф қилди</b> · №{id} таклиф",
+  "admin.n.offer_countered_seller": "↔️ <b>Сотувчи ўз нархини айтди</b> · №{id} таклиф",
+  "admin.n.offer_countered_buyer": "↔️ <b>Харидор бошқа нарх айтди</b> · №{id} таклиф",
+  "admin.n.offer_agreed_seller": "✅ <b>Сотувчи рози бўлди: ҳа</b> · №{id} таклиф",
+  "admin.n.offer_agreed_buyer": "✅ <b>Харидор сотувчи нархига рози бўлди</b> · №{id} таклиф",
+  "admin.n.offer_declined_seller": "❌ <b>Сотувчи рад этди: йўқ</b> · №{id} таклиф",
+  "admin.n.offer_declined_buyer": "❌ <b>Харидор воз кечди</b> · №{id} таклиф",
+  "admin.n.offer_closed": "⌛ <b>Таклиф жавобсиз ёпилди</b> · №{id} таклиф",
+  "admin.n.offer_buyer": "🛒 Харидор: {who}",
+  "admin.n.offer_seller": "👤 Сотувчи: {who}"
 }
