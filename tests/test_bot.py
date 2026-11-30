@@ -602,3 +602,28 @@ async def test_alert_from_catalog_and_limit(h):
     assert "не больше 5 уведомлений" in texts(full) and len(await h.repo.user_alerts(BUYER)) == 5
     assert not [b for c in full for b in buttons_of(c) if "Добавить уведомление" in b.text]
     assert alerts(await h.click(BUYER, "al:price:any.moscow-0")) == ["Эта кнопка устарела. Откройте раздел заново."]
+
+
+async def test_admin_hears_when_a_screenshot_cannot_be_opened(h, monkeypatch):
+    """Telegram refuses a file id (another bot's, or a lost file): the admin is told, the good ones still come."""
+    from aiogram.exceptions import TelegramBadRequest
+    from aiogram.methods import SendMediaGroup, SendPhoto
+
+    await choose_lang(h, SELLER, "uz")
+    await create_listing(h)
+    await h.click(SELLER, "sl:send:")
+    await choose_lang(h, ADMIN, "ru")
+    await h.repo.db.execute("UPDATE listings SET screenshots=? WHERE id=1", ('["good", "foreign"]',))
+    await h.repo.db.commit()
+    real = h.session.make_request
+
+    async def refuse(bot, method, timeout=None):
+        foreign = isinstance(method, SendMediaGroup) or (isinstance(method, SendPhoto) and method.photo == "foreign")
+        if foreign:
+            raise TelegramBadRequest(method=method, message="Bad Request: wrong file identifier/HTTP URL specified")
+        return await real(bot, method, timeout)
+
+    monkeypatch.setattr(h.session, "make_request", refuse)
+    calls = await h.click(ADMIN, "ad:shot:1:0:")
+    assert [c.photo for c in calls if isinstance(c, SendPhoto)] == ["good"]
+    assert "Не удалось открыть скриншоты объявления №1: 1 из 2" in texts(calls)

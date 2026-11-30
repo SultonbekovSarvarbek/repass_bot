@@ -2,6 +2,8 @@
 (their /admin falls through to «unknown command», their stray admin buttons to «stale button»)."""
 from __future__ import annotations
 
+import logging
+
 from aiogram import Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
@@ -26,6 +28,8 @@ from ..payments import announce_paid
 from ..ui import (
     btn, esc, fmt_date, fmt_dt, kb, listing_public, pager, pages_count, status_label, tg_ref,
 )
+
+log = logging.getLogger(__name__)
 
 router = Router(name="admin")
 router.message.filter(IsAdmin())
@@ -326,6 +330,31 @@ async def _show(call: CallbackQuery, text: str, markup: InlineKeyboardMarkup) ->
             await call.message.answer(text, reply_markup=markup)
 
 
+async def _send_screenshots(message: Message, ctx: Ctx, lid: int, ids: list[str]) -> None:
+    """The listing's screenshots, as an album. A file id Telegram refuses (it belongs to another bot, or
+    the file is gone) must not take the rest with it: they go one by one, and the admin hears what is lost."""
+    caption = ctx.t("admin.screenshot_caption", id=lid)
+    if not ids:
+        await message.answer(ctx.t("admin.no_screenshot"))
+        return
+    if len(ids) > 1:
+        try:
+            await message.answer_media_group([
+                InputMediaPhoto(media=i, caption=caption if n == 0 else None) for n, i in enumerate(ids)])
+            return
+        except TelegramBadRequest as e:
+            log.warning("screenshots of listing %s: the album was refused (%s), sending one by one", lid, e)
+    lost = 0
+    for file_id in ids:
+        try:
+            await message.answer_photo(file_id, caption=caption)
+        except TelegramBadRequest as e:
+            lost += 1
+            log.warning("screenshot of listing %s cannot be sent: %s", lid, e)
+    if lost:
+        await message.answer(ctx.t("admin.screenshot_lost", id=lid, n=lost, total=len(ids)))
+
+
 async def _send(message: Message, view: tuple[str, InlineKeyboardMarkup]) -> None:
     await message.answer(view[0], reply_markup=view[1])
 
@@ -399,13 +428,7 @@ async def _listing_action(call: CallbackQuery, ctx: Ctx, state: FSMContext, noti
         await _show(call, *await render_offers(ctx, listing, extra))
     elif a == "shot":
         await call.answer()
-        ids = Repo.screenshot_ids(listing)
-        if len(ids) == 1:
-            await call.message.answer_photo(ids[0], caption=ctx.t("admin.screenshot_caption", id=lid))
-        elif ids:
-            await call.message.answer_media_group([
-                InputMediaPhoto(media=i, caption=ctx.t("admin.screenshot_caption", id=lid) if n == 0 else None)
-                for n, i in enumerate(ids)])
+        await _send_screenshots(call.message, ctx, lid, Repo.screenshot_ids(listing))
     elif a in ("appr", "apprnd"):
         listing = await repo.approve(lid, ctx.user_id, clear_description=(a == "apprnd"))
         await call.answer(ctx.t("admin.approved_ok", id=lid))
