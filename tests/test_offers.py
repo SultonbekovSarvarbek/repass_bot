@@ -257,7 +257,7 @@ async def test_admin_sees_who_offered_and_who_only_pressed(h, api):
     who, _ = await render_contacts(ctx, await h.repo.get_listing(lid))
     assert f"@user{OTHER} — 💬" in who and "нажал «Предложить свою цену»" in who
     board, _ = await render_stats(ctx)
-    assert "Сегодня: 2 · 7 дней: 2 · 30 дней: 2 · всего: 2" in board and "Договорились: 1" in board
-    assert "Нажали, но цену не отправили: 1" in board
+    assert "• сегодня: 2\n• за 7 дней: 2\n• за 30 дней: 2\n• всего: 2" in board and "• договорились: 1" in board
+    assert "• нажали, но цену не отправили: 1" in board
     # through the buttons too
     assert "предложения цены (2)" in texts(await h.click(ADMIN, f"ad:offs:{lid}:0:"))

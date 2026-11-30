@@ -260,14 +260,13 @@ async def test_admin_sees_who_made_a_listing_and_did_not_pay(tmp_path):
         await h.click(ADMIN, "ad:stats:0:0:")
         assert h.button(ADMIN, "Не оплатили (2)") == "ad:lst:0:0:nopay"
         text = texts(await h.click(ADMIN, "ad:lst:0:0:nopay"))
-        assert "Ждут оплаты: 1 (на 30\xa0000 сум) · сняли, не оплатив: 1" in text
-        assert "всего платных объявлений 3, оплачено 1" in text
-        one = next(line for line in text.splitlines() if line.startswith("• №1 "))
+        assert "• ждут оплаты: 1 (на 30\xa0000 сум)\n• сняли, не оплатив: 1" in text
+        assert "• всего платных объявлений: 3\n• из них оплачено: 1" in text
+        gone, one = (block for block in text.split("\n• ") if block.startswith("№"))  # newest first: №3, №1
         assert 'tg://user?id=1">Алишер</a> @user1' in one and "+998901112233" in one
         assert "начал платить в Payme: 1" in one and RU_WITHDRAWN not in one
-        gone = next(line for line in text.splitlines() if line.startswith("• №3 "))
         assert "Payme" not in gone and RU_WITHDRAWN in gone
-        assert "№2" not in text
+        assert gone.startswith("№3 ") and one.startswith("№1 ") and "№2" not in text
         # the card opened from the list comes back to it
         assert h.button(ADMIN, "№1") == "ad:open:1:0:nopay"
         await h.click(ADMIN, "ad:open:1:0:nopay")
@@ -568,7 +567,7 @@ async def test_admin_sees_how_many_people_come(h, tmp_path):
     assert (v["today"], v["today_bot"], v["today_app"], v["d7"], v["d7_app"]) == (3, 2, 2, 4, 2)
     assert v["new_today"] == 3 and v["days"][3]["came"] == 1
     text = texts(await h.click(ADMIN, "ad:stats:0:0:"))
-    assert "Сегодня: <b>3</b> — бот 2, Mini App 2" in text and "За 7 дней: 4" in text
+    assert "• сегодня: <b>3</b>\n   бот: 2\n   Mini App: 2" in text and "• за 7 дней: 4\n" in text
     assert "Админы не считаются" in text
 
 

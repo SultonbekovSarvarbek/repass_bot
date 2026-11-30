@@ -214,7 +214,7 @@ async def test_safe_deal_in_the_chat(h):
     assert "Сделка №1 завершена" in h.to(BUYER)[-1].text and "1\xa0800\xa0000 сум выплачено вам" in h.to(SELLER)[-1].text
     assert (await h.repo.get_listing(lid))["status"] == LS.SOLD
     stats = texts(await h.click(ADMIN, "ad:stats:0:0:"))
-    assert "Завершено: 1 · оборот 2\xa0000\xa0000 сум · комиссия 200\xa0000 сум" in stats
+    assert "• завершено: 1\n\n• оборот: 2\xa0000\xa0000 сум\n• комиссия: 200\xa0000 сум" in stats
 
 
 async def test_decline_quit_and_admin_refund_in_the_chat(h):
