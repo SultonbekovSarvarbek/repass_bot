@@ -258,3 +258,50 @@ def test_freeze_by_its_place_under_the_label():
              w("Perfect", 66, 1094, 104), w("days", 377, 1096, 52), w("left", 435, 1096, 44)]
     assert freeze_from_words(words) == 18
     assert freeze_from_words([w("Attendance", 66, 873, 162), w("100", 66, 1040, 95)]) is None  # no label
+
+
+def test_my_membership_screen_gives_the_days_left_and_the_tariff():
+    # listing #81: the «Мой абонемент» screen has no date, only «Осталось 349 дней»
+    text = "Мой абонемент\n12 месяцев\nОсталось 349 дней\nНе передавайте абонемент другим\nЗаработать бонусные дни"
+    assert parse_card(text, date(2026, 11, 30)) == {"end_date": "2027-11-14", "tariff_days": 365}
+
+
+def test_a_coloured_card_is_read_again_with_its_background_evened_out(monkeypatch):
+    # The card is a bright tile on a dark page: Tesseract drops it whole, and the second reading finds it.
+    from PIL import Image, ImageDraw
+
+    from repass import ocr
+    img = Image.new("L", (800, 800), 255)
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((100, 100, 700, 400), fill=160)   # the tile, as Tesseract gets it
+    draw.rectangle((200, 240, 600, 250), fill=0)     # a stroke of its text
+    flat = ocr._flatten(img)
+    assert flat.getpixel((400, 150)) > 230 and flat.getpixel((400, 600)) > 230  # the tile is as white as the page
+    assert flat.getpixel((400, 245)) < 110                                      # and the text is still dark
+
+    seen = []
+
+    def words(image, flat=False):
+        seen.append(flat)
+        return ("12 месяцев\nОсталось 349 дней" if flat else "Мой абонемент"), []
+    monkeypatch.setattr(ocr, "read_words", words)
+    assert ocr.read_card(b"", date(2026, 11, 30)) == {"end_date": "2027-11-14", "tariff_days": 365}
+    assert seen == [False, True]
+    seen.clear()  # an end date found at once, or the installment contract: one reading is enough
+    monkeypatch.setattr(ocr, "read_words", lambda image, flat=False: (seen.append(flat), ("до 12 мая 2027", []))[1])
+    assert ocr.read_card(b"", date(2026, 11, 30)) == {"end_date": "2027-05-12"}
+    monkeypatch.setattr(ocr, "read_words", lambda image, flat=False: (seen.append(flat), ("Контракт\nПОКУПКА В 1Fit", []))[1])
+    assert ocr.read_card(b"", date(2026, 11, 30)) == {"installment": True}
+    assert seen == [False, False]
+
+
+def test_bonus_pill_is_found_to_the_right_of_the_days_left():
+    # «Осталось 349 дней   (B) 60 дней»: the pill has no word «бонус», it is read by its place on the row
+    from repass.ocr import pill_box
+    def word(text, left, line=3, top=1341):
+        return {"text": text, "left": left, "top": top, "width": 100, "height": 40, "line": line}
+    row = [word("Мой", 76, line=1, top=480), word("Осталось", 132), word("349", 380), word("дней", 487)]
+    assert pill_box(row, 1400) == (607, 1301, 1400, 1421)
+    assert pill_box(row, 700) is None                               # no room for a pill beside it
+    assert pill_box([word("Осталось", 132)], 1400) is None          # no number on the row: not the days left
+    assert pill_box([word("Мой", 76)], 1400) is None and pill_box([], 1400) is None

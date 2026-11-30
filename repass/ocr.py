@@ -310,8 +310,22 @@ def _prepare(image: bytes):
     return img
 
 
-def read_words(image: bytes) -> tuple[str, list[dict[str, Any]]] | None:
+def _flatten(img):
+    """The picture with every local background made white, so text on a coloured tile stays dark on white.
+    The «My membership» screen has the card as a bright gradient on a dark page: Tesseract picks one threshold
+    for the whole picture, the tile falls on the wrong side of it and «12 months / 349 days left» disappear
+    (listing #81: nothing was read, the seller typed a wrong date)."""
+    from PIL import Image, ImageChops, ImageFilter, ImageOps
+    k = 8  # the background is found on a small copy: a wide filter on the full picture is slow
+    small = img.resize((max(1, img.width // k), max(1, img.height // k)), Image.BILINEAR)
+    background = small.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(2))
+    background = background.resize(img.size, Image.BILINEAR)
+    return ImageOps.autocontrast(ImageChops.invert(ImageChops.subtract(background, img)))
+
+
+def read_words(image: bytes, flat: bool = False) -> tuple[str, list[dict[str, Any]]] | None:
     """Tesseract's text (in lines) and every word with its box; None when it is not installed or fails.
+    ``flat``: read the picture with its backgrounds evened out (``_flatten``).
     Blocking: call it through ``asyncio.to_thread``."""
     try:
         import pytesseract
@@ -319,6 +333,8 @@ def read_words(image: bytes) -> tuple[str, list[dict[str, Any]]] | None:
         return None
     try:
         img = _prepare(image)
+        if flat:
+            img = _flatten(img)
         data = pytesseract.image_to_data(img, lang=_langs(), output_type=pytesseract.Output.DICT)
     except Exception as e:  # noqa: BLE001 — a bad picture must not break selling
         log.warning("screenshot not read: %s", e)
@@ -327,24 +343,77 @@ def read_words(image: bytes) -> tuple[str, list[dict[str, Any]]] | None:
     for i, text in enumerate(data["text"]):
         if not text.strip():
             continue
-        words.append({k: data[k][i] for k in ("left", "top", "width", "height")} | {"text": text})
         line_key = (data["block_num"][i], data["par_num"][i], data["line_num"][i])
         if line_key != key:
             lines.append([])
             key = line_key
+        words.append({k: data[k][i] for k in ("left", "top", "width", "height")} | {"text": text, "line": len(lines)})
         lines[-1].append(text)
     return "\n".join(" ".join(ln) for ln in lines), words
 
 
-def read_card(image: bytes, today: date) -> dict[str, Any]:
-    got = read_words(image)
+_LEFT_WORD = re.compile(r"(остал|left|qol|қол)", re.I)
+
+
+def pill_box(words: list[dict[str, Any]], width: int) -> tuple[int, int, int, int] | None:
+    """Where the bonus pill is on the «My membership» card: to the right of «Осталось 349 дней», on its row.
+    The pill («B 60 дней») is white on the coloured card, the reverse of the text around it, so it is never
+    read with the rest and has no word «bonus» beside it: it is found by its place."""
+    label = next((w for w in words if _LEFT_WORD.match(w["text"])), None)
+    if not label or "line" not in label:
+        return None
+    row = [w for w in words if w.get("line") == label["line"]]
+    if not any(any(c.isdigit() for c in w["text"]) for w in row):  # «days left» of the freeze tile has no number here
+        return None
+    h = max(label["height"], 1)
+    left = max(w["left"] + w["width"] for w in row) + h // 2
+    if width - left < 4 * h:  # nothing to the right: no room for a pill
+        return None
+    return left, max(label["top"] - h, 0), width, label["top"] + 2 * h
+
+
+def read_pill(image: bytes, words: list[dict[str, Any]]) -> int | None:
+    """The bonus days in the pill beside the days left; None when there is no such row or no number in it."""
+    try:
+        import pytesseract
+        from PIL import ImageOps
+        img = _prepare(image)
+        box = pill_box(words, img.width)
+        if not box:
+            return None
+        crop = img.crop(box)
+        for part in (ImageOps.invert(crop), crop):  # the pill is the reverse of its card; then as it is
+            text = pytesseract.image_to_string(_flatten(part), lang=_langs(), config="--psm 7")  # one line
+            m = _DAYS.search(text)
+            if m and 0 < int(m.group(1)) <= 365:
+                return int(m.group(1))
+    except Exception as e:  # noqa: BLE001 — a hint only
+        log.warning("bonus pill not read: %s", e)
+    return None
+
+
+def _read(image: bytes, today: date, flat: bool) -> dict[str, Any]:
+    got = read_words(image, flat)
     if not got:
         return {}
     text, words = got
     if os.getenv("OCR_LOG"):  # OCR_LOG=1: see what Tesseract read, to tune the parser
-        log.info("screenshot text:\n%s", text)
+        log.info("screenshot text%s:\n%s", " (flat)" if flat else "", text)
     result = parse_card(text, today)
     freeze = freeze_from_words(words)  # the place on the card beats the order of the text
     if freeze:
         result["freeze_days"] = freeze
+    if "bonus_days" not in result and not result.get("installment"):
+        bonus = read_pill(image, words)
+        if bonus:
+            result["bonus_days"] = bonus
+    return result
+
+
+def read_card(image: bytes, today: date) -> dict[str, Any]:
+    result = _read(image, today, flat=False)
+    # No end date found (and it is not the installment contract, which has none): the card may be a coloured
+    # tile Tesseract dropped whole. Read once more with the backgrounds evened out; what was found first stays.
+    if "end_date" not in result and not result.get("installment"):
+        result = merge([result, _read(image, today, flat=True)])
     return result
