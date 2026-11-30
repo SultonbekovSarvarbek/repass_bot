@@ -280,6 +280,8 @@ def preview_text(ctx: Ctx, data: dict, fee: int = 0) -> str:
     if _kind(data) == LK.MEMBERSHIP and d.get("end_date"):
         # «You give the buyer 52 days — until 13 January 2027»: what the price is for, in plain words
         parts.insert(2, ctx.t("sell.giving", left=left_text(ctx, shown["end_date"]), date=fmt_day(ctx, shown["end_date"])))
+    if data.get("mode") != "edit":  # a new listing: what the tick under the preview is about, with the documents
+        parts.append(ctx.t("sell.accept_note", percent=_percent(ctx, data)) + legal_links(ctx))
     return "\n\n".join(parts)
 
 
@@ -290,11 +292,21 @@ def draft_shown(d: dict) -> dict:
     return d
 
 
+def _percent(ctx: Ctx, data: dict) -> int:
+    """The commission of a safe deal for what this draft sells."""
+    return ctx.repo.percent_for((data.get("draft") or {}).get("kind"))
+
+
 def preview_kb(ctx: Ctx, data: dict, fee: int = 0) -> InlineKeyboardMarkup:
     negotiable = bool((data.get("draft") or {}).get("price_negotiable"))
     send = ctx.t("sell.send")  # always «to moderation»: the fee is paid on the next screen
+    accept = None
+    if data.get("mode") != "edit":  # a new listing: the seller ticks the offer and the commission first
+        accept = [btn(ctx.t("sell.accept_on" if data.get("terms_ok") else "sell.accept_off", percent=_percent(ctx, data)),
+                      SellCb(action="accept"))]
     return kb(
         [btn(ctx.t("sell.negotiable_on" if negotiable else "sell.negotiable_off"), SellCb(action="negotiable"))],
+        accept,
         [btn(send, SellCb(action="send"))],
         [btn(ctx.t("sell.edit"), SellCb(action="edit")), btn(ctx.t("sell.cancel"), SellCb(action="cancel"))],
     )
@@ -786,6 +798,17 @@ async def on_negotiable(call: CallbackQuery, state: FSMContext, ctx: Ctx) -> Non
     await call.message.edit_text(preview_text(ctx, data, fee), reply_markup=preview_kb(ctx, data, fee))
 
 
+@router.callback_query(SellForm.preview, SellCb.filter(F.action == "accept"))
+async def on_accept(call: CallbackQuery, state: FSMContext, ctx: Ctx) -> None:
+    """The tick «I accept the offer and the commission of a safe deal»: a new listing is not sent without it."""
+    data = await state.get_data()
+    await state.update_data(terms_ok=not data.get("terms_ok"))
+    data = await state.get_data()
+    fee = await fee_due(ctx, data)
+    await call.answer()
+    await call.message.edit_text(preview_text(ctx, data, fee), reply_markup=preview_kb(ctx, data, fee))
+
+
 @router.callback_query(SellForm.preview, SellCb.filter(F.action == "edit"))
 async def on_edit(call: CallbackQuery, state: FSMContext, ctx: Ctx) -> None:
     await state.set_state(SellForm.choose)
@@ -845,6 +868,9 @@ async def on_send(call: CallbackQuery, state: FSMContext, ctx: Ctx, notifier: No
         await call.message.edit_reply_markup(reply_markup=None)
         await ask(call.message, state, ctx, "kind")
         return
+    if data.get("mode") != "edit" and not data.get("terms_ok"):
+        await call.answer(ctx.t("sell.accept_need"), show_alert=True)
+        return
     # An automatic price keeps following the days left after listing (Repo.reprice, every day).
     draft["price_auto"] = bool(data.get("auto_price")) and draft.get("kind") != LK.PROMO and is_fit(draft)
     fee = ctx.cfg.listing_fee if ctx.cfg.fee_enabled else 0
@@ -854,7 +880,7 @@ async def on_send(call: CallbackQuery, state: FSMContext, ctx: Ctx, notifier: No
             await ctx.repo.update_listing_by_seller(listing_id, ctx.user_id, ctx.lang, draft)
             done_key, admin_key = "sell.resent", "admin.n.edited_listing"
         else:
-            listing_id = await ctx.repo.create_listing(ctx.user_id, ctx.lang, draft, fee=fee)
+            listing_id = await ctx.repo.create_listing(ctx.user_id, ctx.lang, draft, fee=fee, accepted=True)
             done_key, admin_key = "sell.sent", "admin.n.new_listing"
     except RepoError as e:
         await call.answer()

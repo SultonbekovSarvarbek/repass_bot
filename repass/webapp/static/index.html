@@ -1151,6 +1151,14 @@ function sellForm(d, onDone, onKind) {
   const negotiable = h("input", { type: "checkbox", checked: d.negotiable });
   negotiable.addEventListener("change", () => { d.negotiable = negotiable.checked; });
   const negotiableRow = h("label", { class: "check" }, negotiable, h("span", null, T("app.sell.negotiable")));
+  // A new listing: the seller ticks «I accept the offer and the commission of a safe deal» before sending.
+  const accept = h("input", { type: "checkbox", checked: !!d.accept });
+  const acceptFee = h("span");
+  const acceptRow = h("label", { class: "check" }, accept, h("span", null, T("app.sell.accept"), " ",
+    docLink("offer", "app.legal.offer_link"), " " + T("app.legal.and") + " ", docLink("terms", "app.legal.terms_link"), ". ", acceptFee));
+  accept.addEventListener("change", () => { d.accept = accept.checked; acceptRow.classList.remove("invalid"); });
+  const drawAccept = () => { acceptFee.textContent = T("app.sell.accept_commission",
+    { percent: d.kind === "promo" ? B.vars.promo_commission : B.vars.commission }); };
 
   const counter = h("span", { class: "counter num" });
   const desc = bind(h("textarea", { maxLength: L.desc_max, placeholder: T("app.sell.desc_ph"), value: d.description }), "description");
@@ -1249,6 +1257,7 @@ function sellForm(d, onDone, onKind) {
     description: field(T("app.f.desc"), desc, { extra: counter }),
     name: field(T("app.f.name"), name),
     phone: field(T("app.f.phone"), phone, { hint: T("app.sell.contacts_hint", { tg: tgName }) }),
+    accept: acceptRow,
   };
   const priceHint = fields.price.querySelector(".hint");
   const label = (wrap) => wrap.querySelector("span");
@@ -1269,7 +1278,7 @@ function sellForm(d, onDone, onKind) {
     drawFreeze(); drawPriceMode(); drawDate();
     fields.tariff.hidden = !promo;  // only a promo code says what it gives
     label(fields.end_date).textContent = T(promo ? "app.f.date_promo" : "app.f.date");
-    drawPriceHint(); loadAdvice();
+    drawPriceHint(); drawAccept(); loadAdvice();
     if (fit() && pendingReads.length) pendingReads.splice(0).forEach((read) => applyRead(read));
     if (onKind) onKind(d.kind);
   };
@@ -1296,6 +1305,7 @@ function sellForm(d, onDone, onKind) {
     if (d.kind === "membership" && !d.club) { showFieldError(fields, { field: "club", message: T("app.err.club") }); return; }
     if (d.kind === "membership" && d.freeze && !Number(d.freezeDays)) { showFieldError(fields, { field: "freeze_days", message: T("app.err.freeze_days") }); return; }
     if (B.vars.shot_required && !shotCount()) { shotRow.classList.add("invalid"); showFieldError(fields, { field: "screenshot", message: T("app.err.shot_required") }); return; }
+    if (!d.id && !d.accept) { showFieldError(fields, { field: "accept", message: T("app.err.accept") }); return; }
     if (!(await confirmSheet(T("app.confirm.title"), summaryRows().filter(Boolean),
       T("app.confirm.ok"), T("app.confirm.back")))) return;
     submit.disabled = true;
@@ -1304,7 +1314,7 @@ function sellForm(d, onDone, onKind) {
                    freeze_days: d.kind === "membership" && d.freeze ? d.freezeDays : 0, end_date: d.end_date,
                    bonus_days: fit() ? d.bonus || 0 : 0, start_date: null, price: d.price, price_negotiable: d.negotiable,
                    kind: d.kind, promo_code: d.kind === "promo" ? d.code : null,
-                   description: d.description, name: d.name, phone: d.phone, screenshots: d.shots };
+                   description: d.description, name: d.name, phone: d.phone, screenshots: d.shots, accept: !!d.accept };
     const send = () => (d.id ? api("PUT", "listings/" + d.id, body) : api("POST", "listings", body));
     try {
       const res = await send();
@@ -1334,8 +1344,8 @@ function sellForm(d, onDone, onKind) {
       h("button", { class: "btn ghost", type: "button", onclick: () => {
         try { tg.openLink(B.vars.instagram); } catch (e) { window.open(B.vars.instagram, "_blank"); }
       } }, T("app.sell.instagram_btn"))) : null,
-    submit,
-    d.id ? null : legalNote());
+    d.id ? null : h("div", { class: "card" }, acceptRow),
+    submit);
   drawCounter(); drawKind(); drawShot();
   return form;
 }
@@ -1494,14 +1504,12 @@ function langSwitch() {
     h("button", { type: "button", title: x.name, "aria-label": x.name, "aria-pressed": String(x.code === B.lang), onclick: (e) => setLang(x.code, e.currentTarget) }, x.code.toUpperCase())));
 }
 
-// «Sending it, you accept the offer and the user agreement»: the documents open in the browser.
+// The offer and the user agreement open in the browser.
 function openDoc(name) {
   const url = new URL(name + "?lang=" + B.lang, document.baseURI).href;
   try { tg.openLink(url); } catch (e) { window.open(url, "_blank"); }
 }
 const docLink = (name, key) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); openDoc(name); } }, T(key));
-const legalNote = () => h("p", { class: "note legal" }, T("app.legal.accept"), " ", docLink("offer", "app.legal.offer_link"),
-  " " + T("app.legal.and") + " ", docLink("terms", "app.legal.terms_link"), ".");
 function moreView() {
   return [
     h("h2", { style: "margin-top:0" }, T("app.more.how")),

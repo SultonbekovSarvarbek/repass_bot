@@ -662,6 +662,7 @@ async def test_bonus_days_in_the_bot(h):
     await h.send(SELLER, "Алишер")
     preview = texts(await h.send(SELLER, contact="+998901112233"))
     assert "Включая 30 бонусных дн." in preview and "<b>6 мес.</b>" in preview
+    await h.click(SELLER, "sl:accept:")
     await h.click(SELLER, "sl:send:")
     listing = (await h.repo.seller_listings(SELLER, 5, 0))[0][0]
     assert (listing["end_date"], listing["bonus_days"]) == ((card + timedelta(days=30)).isoformat(), 30)

@@ -285,6 +285,8 @@ async def render_card(ctx: Ctx, listing: dict, back: str = "") -> tuple[str, Inl
         extra = [ctx.t("admin.card.fee_unpaid", fee=fmt_money(listing["fee_amount"]))]
     else:
         extra = [ctx.t("admin.card.fee_free")]
+    if listing["terms_accepted_at"]:
+        extra.append(ctx.t("admin.card.terms", date=fmt_dt(listing["terms_accepted_at"])))
     if listing["promo_code"]:
         extra.insert(0, ctx.t("admin.card.promo_code", code=esc(listing["promo_code"])))
     extra[0:0] = screen_check(ctx, listing)

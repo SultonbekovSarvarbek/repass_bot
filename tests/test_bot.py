@@ -47,7 +47,12 @@ async def create_listing(h, uid=SELLER, price="2 000 000"):
     await h.send(uid, "Алишер")
     preview = await h.send(uid, contact="+998901112233")
     pt = texts(preview)
-    assert "комиссия" not in pt.lower()
+    # a new listing: the offer and the commission of a safe deal are ticked before it is sent
+    assert "<b>10%</b> комиссияни сотувчи тўлайди" in pt and "Тўғридан-тўғри сотилганда комиссия йўқ" in pt
+    assert h.button(uid, "☐ Оферта ва 10% комиссияга розиман") == "sl:accept:"
+    assert alerts(await h.click(uid, "sl:send:")) == ["Аввал оферта ва комиссияга розилигингизни белгиланг — «Юбориш» устидаги тугма."]
+    await h.click(uid, "sl:accept:")
+    assert h.button(uid, "☑ Оферта ва 10% комиссияга розиман") == "sl:accept:"
     # the contacts are public now: the seller sees them as every buyer will
     assert "Сотувчи: <b>Алишер</b>" in pt and "+998901112233" in pt and "@user1" in pt
     assert "барча харидорлар кўради" in pt
@@ -302,6 +307,7 @@ async def test_wizard_navigation_and_validation(h):
     changed = await h.send(SELLER, "2 500 000")
     assert "Цена: <b>2\xa0500\xa0000 сум" in texts(changed)
     assert "📤 Отправить" in str([c.reply_markup for c in changed])
+    await h.click(SELLER, "sl:accept:")
     await h.click(SELLER, "sl:send:")
     listing = await h.repo.get_listing(1)
     assert listing["price"] == 2_500_000 and listing["status"] == LS.PENDING
@@ -412,6 +418,7 @@ async def test_installments_are_not_asked(h):
     await h.send(SELLER, "Алишер")
     preview = texts(await h.send(SELLER, contact="+998901112233"))
     assert "💰 Цена: <b>3\xa0000\xa0000 сум</b>" in preview and "ассрочк" not in preview
+    await h.click(SELLER, "sl:accept:")
     await h.click(SELLER, "sl:send:")
     listing = (await h.repo.seller_listings(SELLER, 10, 0))[0][0]
     assert (listing["paid_in_full"], listing["monthly_payment"], listing["payments_left"]) == (1, None, None)
@@ -466,6 +473,7 @@ async def test_promo_code_wizard(h):
     preview = texts(await h.send(SELLER, contact="+998901112233"))
     assert "🎁 промокод 1Fit" in preview and "Что даёт: Безлимит на 1 месяц" in preview
     assert "Промокод: <code>FIT-2026</code>" in preview  # in the private block
+    await h.click(SELLER, "sl:accept:")
     await h.click(SELLER, "sl:send:")
     listing = (await h.repo.seller_listings(SELLER, 10, 0))[0][0]
     assert (listing["kind"], listing["promo_code"], listing["price"]) == ("promo", "FIT-2026", 100_000)
@@ -535,6 +543,7 @@ async def test_other_club_membership_has_no_1fit_questions(h):
     await h.send(SELLER, "Алишер")
     preview = texts(await h.send(SELLER, contact="+998901112233"))
     assert "UFC Gym" in preview and "3\xa0000\xa0000 сум" in preview
+    await h.click(SELLER, "sl:accept:")
     await h.click(SELLER, "sl:send:")
     listing = await h.repo.get_listing(1)
     assert (listing["club"], listing["tariff_days"], listing["paid_in_full"], listing["price"]) == ("ufc", None, 1, 3_000_000)
@@ -644,6 +653,7 @@ async def test_admin_hears_when_a_screenshot_cannot_be_opened(h, monkeypatch):
 
     await choose_lang(h, SELLER, "uz")
     await create_listing(h)
+    await h.click(SELLER, "sl:accept:")
     await h.click(SELLER, "sl:send:")
     await choose_lang(h, ADMIN, "ru")
     await h.repo.db.execute("UPDATE listings SET screenshots=? WHERE id=1", ('["good", "foreign"]',))

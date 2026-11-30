@@ -61,7 +61,7 @@ def draft(**over):
     body = {"city": "tashkent", "tariff": "Безлимит 12 месяцев", "end_date": END, "price": "2 000 000",
             "description": "Осталось 7 месяцев", "name": "Алишер", "phone": "+998 90 111 22 33",
             "accepted_price": 2_000_000, "screenshot": None, "paid_in_full": True,
-            "kind": "membership", "tariff_days": 365}
+            "kind": "membership", "tariff_days": 365, "accept": True}
     body.update(over)
     return body
 
@@ -132,9 +132,17 @@ async def test_negotiable_price_is_saved_and_shown(h, api):
 
 async def test_create_listing_goes_to_moderation_and_notifies_admin(h, api):
     await h.repo.touch_user(ADMIN, "boss", "Boss")
+    # a new listing is not sent until the offer and the commission of a safe deal are ticked
+    for unticked in (draft(accept=False), {k: v for k, v in draft().items() if k != "accept"}):
+        status, err = await api.call("POST", "/api/listings", SELLER, unticked)
+        assert (status, err["field"], err["message"]) == (400, "accept", "Отметьте согласие с офертой и комиссией.")
+    assert (await h.repo.seller_listings(SELLER, 10, 0))[1] == 0
     status, data = await api.call("POST", "/api/listings", SELLER, draft())
     assert status == 201
     listing = await h.repo.get_listing(data["id"])
+    assert listing["terms_accepted_at"]  # when it was ticked: kept with the listing, shown to the admins
+    await h.repo.set_lang(ADMIN, "ru")
+    assert "Оферта и комиссия приняты:" in texts(await h.click(ADMIN, f"ad:open:{data['id']}:0:"))
     assert listing["status"] == LS.PENDING and listing["price"] == 2_000_000
     assert listing["seller_phone"] == "+998901112233" and listing["fee_amount"] is None  # payments are off
     assert f"№{data['id']}" in h.texts_to(ADMIN)
@@ -653,6 +661,7 @@ async def test_other_club_listing_and_club_filter(h, api):
     assert cat["items"][0]["month_cost"] is None  # no «cheaper than 1Fit» for another club
     status, boot = await api.call("GET", "/api/bootstrap", BUYER)
     assert [c["code"] for c in boot["vars"]["clubs"]] == ["1fit", "ozone", "embassy", "ufc"]
+    assert boot["vars"]["commission"] == h.cfg.commission_percent  # the percent next to the tick
 
 
 async def test_documents_and_logos_are_public(h, api):
@@ -661,8 +670,11 @@ async def test_documents_and_logos_are_public(h, api):
     assert res.status == 200 and "Публичная оферта" in text and "@s_sarvar" in text and "{{" not in text
     assert "ИНН:" not in text and "МФО:" not in text  # requisites not given: their lines are left out
     assert 'href="terms?lang=ru"' in text
+    # the commission of a safe deal, at the rate from the settings; none on a direct sale
+    assert "комиссию — 10% от цены, по которой продан абонемент" in text and "напрямую, без Безопасной сделки, комиссия не взимается" in text
     res = await api.client.get("/terms?lang=uz")
-    assert res.status == 200 and "{{" not in await res.text()
+    text = await res.text()
+    assert res.status == 200 and "{{" not in text and "сотув нархининг 10%ини" in text
     res = await api.client.get("/clubs/ufc.png")
     assert res.status == 200 and res.content_type == "image/png"
     res = await api.client.get("/clubs/1fit.svg")

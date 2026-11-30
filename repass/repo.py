@@ -147,7 +147,8 @@ CREATE TABLE IF NOT EXISTS listings (
     fee_amount                INTEGER,            -- the listing fee to pay, сум; NULL or 0: placed for free
     fee_paid_at               TEXT,               -- when the seller paid it
     fee_charge_id             TEXT,               -- Telegram's payment charge id: one payment, one listing
-    deleted_at                TEXT                -- the seller deleted it: hidden from them and the buyers, kept for the admins
+    deleted_at                TEXT,               -- the seller deleted it: hidden from them and the buyers, kept for the admins
+    terms_accepted_at         TEXT                -- when the seller ticked «I accept the offer and the commission»; NULL: listed before the tick
 );
 CREATE INDEX IF NOT EXISTS ix_listings_catalog ON listings(status, end_date, city, published_at);
 CREATE INDEX IF NOT EXISTS ix_listings_seller ON listings(seller_id);
@@ -394,6 +395,8 @@ class Repo:
             await self.db.execute("ALTER TABLE listings ADD COLUMN commission_percent INTEGER")
             await self.db.execute(
                 "UPDATE listings SET commission_percent = CASE kind WHEN 'promo' THEN 30 ELSE 10 END")
+        if "terms_accepted_at" not in columns:  # listings made before the tick was asked
+            await self.db.execute("ALTER TABLE listings ADD COLUMN terms_accepted_at TEXT")
         if "club" not in columns:  # every listing before other clubs came was a 1Fit one
             await self.db.execute("ALTER TABLE listings ADD COLUMN club TEXT NOT NULL DEFAULT '1fit'")
         if "fee_amount" not in columns:  # listings placed before the fee were free
@@ -611,8 +614,10 @@ class Repo:
         membership = draft.get("kind") != LK.PROMO
         return int(bool(draft.get("price_auto")) and membership and is_fit(draft)), None  # the advice is 1Fit's only
 
-    async def create_listing(self, seller_id: int, lang: str, draft: dict[str, Any], fee: int = 0) -> int:
-        """``fee``: what the seller pays to place it; until then it waits as unpaid, unseen by the admins."""
+    async def create_listing(self, seller_id: int, lang: str, draft: dict[str, Any], fee: int = 0,
+                             accepted: bool = False) -> int:
+        """``fee``: what the seller pays to place it; until then it waits as unpaid, unseen by the admins.
+        ``accepted``: the seller ticked «I accept the offer and the commission of a safe deal»."""
         self._check_draft(draft)
         async with self.tx():
             ts = now_iso()
@@ -635,6 +640,8 @@ class Repo:
                 ),
             )
             listing_id = cur.lastrowid
+            if accepted:
+                await self.db.execute("UPDATE listings SET terms_accepted_at=? WHERE id=?", (ts, listing_id))
             await self._log(listing_id, seller_id, "created", price=draft["price"])
             return listing_id
 

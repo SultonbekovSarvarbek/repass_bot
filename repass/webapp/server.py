@@ -324,7 +324,8 @@ class WebApp:
         values = {"LEGAL_NAME": c.legal_name, "LEGAL_INN": c.legal_inn, "LEGAL_ADDRESS": c.legal_address,
                   "LEGAL_BANK": c.legal_bank, "LEGAL_ACCOUNT": c.legal_account, "LEGAL_MFO": c.legal_mfo,
                   "LEGAL_PHONE": c.legal_phone, "LEGAL_EMAIL": c.legal_email, "EFFECTIVE_DATE": c.legal_date,
-                  "FEE": fmt_money(c.listing_fee), "OPERATOR": c.operator}
+                  "FEE": fmt_money(c.listing_fee), "OPERATOR": c.operator,
+                  "COMMISSION": str(c.commission_percent)}
         for key, value in values.items():
             if not value:  # a requisite not given: its own line goes, a mention inside a sentence is marked
                 body = re.sub(r"<p>[^<]*\{\{" + key + r"\}\}[^<]*</p>\n?", "", body)
@@ -360,7 +361,8 @@ class WebApp:
                      "promo_enabled": self.cfg.promo_enabled, "auto_price": self.cfg.auto_price,
                      "discount": DISCOUNT_PERCENT, "long_discount": LONG_DISCOUNT_PERCENT, "shot_required": self.cfg.screenshot_required,
                      "ocr": self.ocr_on, "clubs": [{"code": k, "name": v} for k, v in CLUBS.items()],
-                     "pay_manual": self.cfg.fee_manual and self.cfg.fee_enabled},
+                     "pay_manual": self.cfg.fee_manual and self.cfg.fee_enabled,
+                     "commission": self.cfg.commission_percent, "promo_commission": self.cfg.promo_commission_percent},
             "offers_waiting": await self._waiting(ctx),  # the dot on the «My» tab
             "support_url": self.cfg.support_url,
             "cities": list(CITIES),
@@ -806,10 +808,13 @@ class WebApp:
     async def create(self, request: web.Request) -> web.Response:
         ctx = request[CTX]
         await self.prices.refresh()
-        draft = self._draft(ctx, await self._json(request))
+        body = await self._json(request)
+        draft = self._draft(ctx, body)
+        if body.get("accept") is not True:  # the tick «I accept the offer and the commission of a safe deal»
+            raise ApiError(400, "accept", ctx.t("app.err.accept"), "accept")
         await self._add_reads(ctx, draft)
         fee = self.cfg.listing_fee if self.cfg.fee_enabled else 0
-        listing_id = await self.repo.create_listing(ctx.user_id, ctx.lang, draft, fee=fee)
+        listing_id = await self.repo.create_listing(ctx.user_id, ctx.lang, draft, fee=fee, accepted=True)
         await self.repo.save_contact(ctx.user_id, draft["seller_name"], draft["seller_phone"])
         listing = await self.repo.get_listing(listing_id)
         if listing["status"] == LS.UNPAID:  # the admins hear about it once it is paid
