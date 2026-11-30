@@ -515,20 +515,38 @@ function priceInput(placeholder) {
   input.digits = () => input.value.replace(/\D/g, "");
   return input;
 }
-// A button that opens a price field with «Send» under it; ``send(digits)`` posts the price.
-function priceForm(openLabel, sendLabel, placeholder, hint, send, onOpen) {
+// «Offer my price» as a sheet over the page: the prices it is compared with, the field, «Send» and «Cancel».
+// ``send(digits)`` posts the price; a wrong price is shown under the field and the sheet stays open.
+function priceSheet(title, rows, placeholder, hint, sendLabel, send) {
+  const close = () => { box.remove(); document.body.classList.remove("typing"); };
   const input = priceInput(placeholder);
   const wrap = field(T("app.offer.bid_label"), input, hint ? { hint } : null);
-  const card = h("div", { class: "card", hidden: true }, wrap);
-  const submit = h("button", { class: "btn", type: "button", hidden: true, onclick: (e) => busy(e.currentTarget, async () => {
-    try { await send(input.digits()); }
-    catch (err) { if (err.field === "price") { setError(wrap, err.message); haptic("error"); return; } throw err; }
+  const submit = h("button", { class: "btn", type: "button", onclick: (e) => busy(e.currentTarget, async () => {
+    try { await send(input.digits()); close(); }
+    catch (err) {
+      if (err.field === "price") { setError(wrap, err.message); haptic("error"); return; }
+      close(); throw err;  // the listing or the offer is gone: the message is shown over the page
+    }
   }) }, sendLabel);
-  const open = h("button", { class: "btn ghost", type: "button", "data-bid": "1", onclick: () => {
-    open.hidden = true; card.hidden = false; submit.hidden = false; input.focus();
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submit.click(); } });
+  const box = h("div", { class: "overlay sheet", role: "dialog", "aria-modal": "true",
+                         onclick: (e) => { if (e.target === box) close(); } },  // a tap outside closes it
+    h("div", { class: "sheet-card" },
+      h("div", { class: "title" }, title),
+      rows.length ? h("div", { class: "rows" }, rows.map(([k, v]) =>
+        h("div", null, h("span", { class: "k" }, k), h("span", { class: "v num" }, v)))) : null,
+      h("div", { class: "rows" }, wrap),
+      submit,
+      h("button", { class: "btn ghost", type: "button", onclick: close }, T("app.offer.cancel"))));
+  document.body.append(box);
+  setTimeout(() => input.focus(), 60);
+}
+// The button that opens that sheet. ``rows``: [label, value] pairs shown above the field.
+function priceForm(openLabel, sendLabel, placeholder, hint, send, onOpen, rows) {
+  return h("button", { class: "btn ghost", type: "button", "data-bid": "1", onclick: () => {
     if (onOpen) onOpen();
+    priceSheet(openLabel, rows || [], placeholder, hint, sendLabel, send);
   } }, openLabel);
-  return [open, card, submit];
 }
 function offerRow(o) {
   const l = o.listing;
@@ -552,7 +570,8 @@ function offerBox(view) {
     const data = await api("POST", "listings/" + l.id + "/offer", { price: digits });
     haptic("success"); setOffer(data.offer, data.waiting);
     view.data.offer = data.offer; render(); toast(T("app.offer.sent"));
-  }, () => trackContact(l.id, "offer"));  // pressed the button: counted even if no price is sent
+  }, () => trackContact(l.id, "offer"),  // pressed the button: counted even if no price is sent
+  [[T("app.offer.asking"), money(l.price) + " " + T("app.sum")]]);
 }
 function offerView(view, rev) {
   if (!view.offer) {
@@ -583,7 +602,9 @@ function offerView(view, rev) {
         h("div", null, h("span", { class: "k" }, T("app.offer.asking")), h("span", { class: "v num" }, money(o.asking) + " " + T("app.sum")))),
       o.can.answer ? [act("btn", T("app.offer.accept", v), T("app.offer.accept_q", v), "accept"),
                       priceForm(T("app.offer.counter"), T("app.offer.counter_send"), money(o.asking), null,
-                        async (digits) => update(await post("counter", { price: digits }), T("app.offer.countered"))),
+                        async (digits) => update(await post("counter", { price: digits }), T("app.offer.countered")), null,
+                        [[T("app.offer.asking"), money(o.asking) + " " + T("app.sum")],
+                         [T("app.offer.offered"), money(o.price) + " " + T("app.sum")]]),
                       act("btn danger", T("app.offer.decline"), T("app.offer.decline_q"), "decline")] : null,
       o.can.withdraw ? act("btn danger", T("app.offer.withdraw"), T("app.offer.decline_q"), "decline") : null,
       // agreed: the buyer reaches the seller by the same contacts the listing shows
