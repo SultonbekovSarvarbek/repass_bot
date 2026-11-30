@@ -786,7 +786,7 @@ function listingRow(l, onclick, extra) {
       clubTag(l),
       h("div", { class: "title" }, isPromo(l) ? l.tariff : leftText(l, "app.left_title")),
       h("div", { class: "sub" }, city(l.city) + " · " + T("app.until", { date: dmy(l.end_date) })),
-      extra || (l.sold ? soldBadge() : promoBadge(l))),
+      extra || (l.sold ? soldBadge() : [promoBadge(l), priceBadge(l)])),  // «Negotiable» / «Fixed price» right in the list
     h("div", { class: "price num" }, money(l.price), h("small", null, T("app.sum"))));
 }
 const soldBadge = () => h("span", { class: "badge sold" }, "✅ " + T("app.sold_badge"));
