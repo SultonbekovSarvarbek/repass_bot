@@ -42,6 +42,12 @@ async def listing(h, price=PRICE) -> int:
     return lid
 
 
+async def agree(h, lid, buyer=BUYER, price=PRICE) -> None:
+    """The buyer offers a price (the asking one by default) and the seller agrees: now a safe deal may be asked for."""
+    offer = await h.repo.make_offer(lid, buyer, price)
+    await h.repo.accept_offer(offer["id"], SELLER)
+
+
 def has(calls, text) -> bool:
     return any(text in b.text for c in calls for b in buttons_of(c))
 
@@ -50,6 +56,14 @@ def has(calls, text) -> bool:
 async def test_request_accept_pay_done(h):
     repo = h.repo
     lid = await listing(h)
+    with pytest.raises(RepoError) as e:  # no price the seller agreed to: nothing to ask for
+        await repo.request_deal(lid, BUYER)
+    assert e.value.code == "no_price"
+    offer = await repo.make_offer(lid, BUYER, PRICE)  # the asking price is an offer too
+    with pytest.raises(RepoError):  # ... and the seller has not said yes to it yet
+        await repo.request_deal(lid, BUYER)
+    await repo.accept_offer(offer["id"], SELLER)
+    await agree(h, lid, OTHER)
     deal = await repo.request_deal(lid, BUYER)
     assert (deal["status"], deal["price"]) == (DS.REQUESTED, PRICE)
     assert (deal["commission_percent"], deal["commission_amount"], deal["seller_amount"]) == (10, 200_000, 1_800_000)
@@ -86,16 +100,19 @@ async def test_request_accept_pay_done(h):
 
 async def test_agreed_offer_price_is_the_deal_price(h):
     lid = await listing(h)
-    offer = await h.repo.make_offer(lid, BUYER, 1_500_000)
-    await h.repo.accept_offer(offer["id"], SELLER)
+    await agree(h, lid, price=1_800_000)
+    await agree(h, lid, price=1_500_000)  # they agreed again, lower: the latest agreed price counts
+    assert await h.repo.deal_price(await h.repo.get_listing(lid), BUYER) == 1_500_000
     deal = await h.repo.request_deal(lid, BUYER)
     assert (deal["price"], deal["seller_amount"]) == (1_500_000, 1_350_000)
-    assert (await h.repo.request_deal(lid, OTHER))["price"] == PRICE  # another buyer agreed on nothing
+    with pytest.raises(RepoError):  # another buyer agreed on nothing
+        await h.repo.request_deal(lid, OTHER)
 
 
 async def test_calling_off_puts_the_listing_back(h):
     repo = h.repo
     lid = await listing(h)
+    await agree(h, lid)
     deal = await repo.request_deal(lid, BUYER)
     assert (await repo.decline_deal(deal["id"], SELLER))["status"] == DS.DECLINED
     deal = await repo.request_deal(lid, BUYER)  # declined: the buyer may ask again
@@ -111,8 +128,11 @@ async def test_calling_off_puts_the_listing_back(h):
 
 async def test_unanswered_request_is_called_off(h):
     repo = h.repo
-    deal = await repo.request_deal(await listing(h), BUYER)
-    accepted = await repo.request_deal(await listing(h), BUYER)
+    first, second = await listing(h), await listing(h)
+    await agree(h, first)
+    await agree(h, second)
+    deal = await repo.request_deal(first, BUYER)
+    accepted = await repo.request_deal(second, BUYER)
     await repo.accept_deal(accepted["id"], SELLER)
     assert await repo.sweep_deals() == []
     await repo.db.execute("UPDATE safe_deals SET updated_at='2020-01-01T00:00:00+00:00'")
@@ -136,9 +156,19 @@ async def test_safe_deal_in_the_chat(h):
     assert not has(await h.click(SELLER, f"card:{lid}:0:"), "Безопасная сделка")
     assert alerts(await h.click(SELLER, f"sd:new:{lid}")) == ["Это ваше объявление."]
 
+    # without a price the seller agreed to there is no request: the buyer is sent to «Offer my price»
+    need = await h.click(BUYER, f"sd:new:{lid}")
+    assert "Сначала договоритесь с продавцом о цене" in texts(need) and has(need, "Предложить свою цену")
+    assert alerts(await h.click(BUYER, f"sd:new!:{lid}")) == ["Сначала договоритесь с продавцом о цене: предложите цену и дождитесь его согласия."]
+    await h.click(BUYER, f"of:bid:{lid}")
+    await h.send(BUYER, "2 000 000")  # the asking price suits the buyer: the seller confirms it
+    assert has(await h.click(BUYER, f"sd:new:{lid}"), "Моё предложение цены")  # still waiting for the seller
+    await h.click(SELLER, "of:acc:1")
+    assert has([h.to(BUYER)[-1]], "Безопасная сделка через Repass")  # agreed: the buyer's message offers it
+
     confirm = await h.click(BUYER, f"sd:new:{lid}")
     ct = texts(confirm)
-    assert "цена <b>2\xa0000\xa0000 сум</b>" in ct and "оператору Repass @s_sarvar — не продавцу" in ct
+    assert "согласованная цена <b>2\xa0000\xa0000 сум</b>" in ct and "оператору Repass @s_sarvar — не продавцу" in ct
     assert "комиссию 10% платит продавец" in ct and has(confirm, "Да, отправить заявку")
     assert await h.repo.get_deal(1) is None  # nothing is sent before the «yes»
     sent = await h.click(BUYER, f"sd:new!:{lid}")
@@ -189,6 +219,7 @@ async def test_safe_deal_in_the_chat(h):
 
 async def test_decline_quit_and_admin_refund_in_the_chat(h):
     lid = await listing(h)
+    await agree(h, lid)
     await h.click(BUYER, f"sd:new!:{lid}")
     assert "Продавец отказался" in texts(await h.click(SELLER, "sd:dec:1"))
     assert "Продавец отказался от безопасной сделки №1" in h.to(BUYER)[-1].text
@@ -202,7 +233,7 @@ async def test_decline_quit_and_admin_refund_in_the_chat(h):
     offer = await h.repo.make_offer(lid, BUYER, 1_500_000)
     await h.click(SELLER, f"of:acc:{offer['id']}")
     assert has([h.to(BUYER)[-1]], "Безопасная сделка через Repass")
-    assert "цена <b>1\xa0500\xa0000 сум</b>" in texts(await h.click(BUYER, f"sd:new:{lid}"))
+    assert "согласованная цена <b>1\xa0500\xa0000 сум</b>" in texts(await h.click(BUYER, f"sd:new:{lid}"))
     await h.click(BUYER, f"sd:new!:{lid}")
     await h.click(SELLER, "sd:acc:3")
     await h.click(ADMIN, "ad:sdpaid!:3:0:")
@@ -216,7 +247,12 @@ async def test_decline_quit_and_admin_refund_in_the_chat(h):
 async def test_safe_deal_in_the_mini_app(h, api):
     lid = await listing(h)
     _, card = await api.call("GET", f"/api/listings/{lid}", BUYER)
-    assert card["deal"] is None and card["deal_price"] == PRICE and card["listing"]["seller"]["name"] == "Алишер"
+    assert card["deal"] is None and card["deal_price"] is None and card["listing"]["seller"]["name"] == "Алишер"
+    status, err = await api.call("POST", f"/api/listings/{lid}/deal", BUYER)  # no agreed price yet
+    assert (status, err["error"]) == (409, "no_price") and "Сначала договоритесь" in err["message"]
+    _, made = await api.call("POST", f"/api/listings/{lid}/offer", BUYER, {"price": PRICE})  # the asking price
+    await api.call("POST", f"/api/offers/{made['offer']['id']}/accept", SELLER)
+    assert (await api.call("GET", f"/api/listings/{lid}", BUYER))[1]["deal_price"] == PRICE
     status, made = await api.call("POST", f"/api/listings/{lid}/deal", BUYER)
     assert status == 200, made
     d = made["deal"]

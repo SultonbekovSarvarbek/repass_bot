@@ -524,7 +524,7 @@ function priceForm(openLabel, sendLabel, placeholder, hint, send, onOpen) {
     try { await send(input.digits()); }
     catch (err) { if (err.field === "price") { setError(wrap, err.message); haptic("error"); return; } throw err; }
   }) }, sendLabel);
-  const open = h("button", { class: "btn ghost", type: "button", onclick: () => {
+  const open = h("button", { class: "btn ghost", type: "button", "data-bid": "1", onclick: () => {
     open.hidden = true; card.hidden = false; submit.hidden = false; input.focus();
     if (onOpen) onOpen();
   } }, openLabel);
@@ -630,6 +630,12 @@ function safeBox(listingId, price, mine, onDone) {
       h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "deal", id: mine.id, deal: mine }) }, T("app.safe.open"))];
   }
   return [h("button", { class: "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => {
+    if (!price) {  // first a price the seller agrees to: the price field opens, if no offer is waiting yet
+      toast(T("app.safe.need_price"));
+      const bid = document.querySelector("#view [data-bid]");
+      if (bid && !bid.hidden) bid.click();
+      return;
+    }
     if (!(await ask(T("app.safe.confirm", { price: money(price) })))) return;
     const data = await api("POST", "listings/" + listingId + "/deal");
     haptic("success"); setDeal(data.deal, data.waiting);
@@ -947,7 +953,7 @@ function listingView(view, rev) {
       l.sold ? h("div", { class: "callout" }, T("app.sold_note")) : h("h2", null, T("app.seller.title")),
       // the seller's name and contacts, then the buttons: «Offer my price» first, then Telegram and «Call»
       l.sold ? null : ((card) => [card[0], offerBox(view), card[1]])(sellerCard(l.seller, l.id)),
-      l.sold ? null : safeBox(l.id, view.data.deal_price || l.price, view.data.deal, (deal) => { view.data.deal = deal; }),
+      l.sold ? null : safeBox(l.id, view.data.deal_price, view.data.deal, (deal) => { view.data.deal = deal; }),
       l.sold ? null : h("p", { class: "note" }, "🛡 " + T("app.seller.safety"))),
   ];
 }

@@ -19,7 +19,7 @@ from .notify import Notifier
 from .offers import listing_line
 from .ui import app_btn, btn, kb
 
-ERRORS = ("not_available", "own", "exists", "bad_status", "not_found")
+ERRORS = ("not_available", "own", "exists", "no_price", "bad_status", "not_found")
 
 
 def error_text(ctx: Ctx, code: str) -> str:

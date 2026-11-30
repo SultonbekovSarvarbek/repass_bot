@@ -7,7 +7,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup
 
 from ...money import fmt_money
 from ...repo import DS, RepoError
-from ..callbacks import CardCb, SafeCb
+from ..callbacks import CardCb, OfferCb, SafeCb
 from ..context import Ctx
 from ..notify import Notifier
 from ..safe import announce, error_text, render
@@ -48,7 +48,15 @@ async def on_safe(call: CallbackQuery, callback_data: SafeCb, ctx: Ctx, notifier
             if mine:
                 await _edit(call, *await _card(ctx, mine))
                 return
-            await _edit(call, ctx.t("safe.confirm", id=did, price=fmt_money(await repo.deal_price(listing, ctx.user_id)),
+            price = await repo.deal_price(listing, ctx.user_id)
+            if not price:  # first a price the seller agrees to: «Offer my price», or the offer still waiting
+                waiting = await repo.open_offer(did, ctx.user_id)
+                step = btn(ctx.t("offer.btn.mine"), OfferCb(a="open", id=waiting["id"])) if waiting \
+                    else btn(ctx.t("offer.btn.bid"), OfferCb(a="bid", id=did))
+                await _edit(call, ctx.t("safe.need_price", price=fmt_money(listing["price"])),
+                            kb([step], [btn(ctx.t("common.back"), CardCb(id=did))]))
+                return
+            await _edit(call, ctx.t("safe.confirm", id=did, price=fmt_money(price),
                                     percent=repo.percent_for(listing["kind"])),
                         kb([btn(ctx.t("safe.confirm_yes"), D("new!", did))], [btn(ctx.t("common.back"), CardCb(id=did))]))
         elif a == "new!":

@@ -993,14 +993,15 @@ class Repo:
         return await self.get_offer(offer["id"])
 
     async def make_offer(self, listing_id: int, buyer_id: int, price: int) -> dict[str, Any]:
-        """A buyer names a price below the asking one; the seller answers next."""
+        """A buyer names a price, the asking one or lower; the seller answers next. The asking price itself
+        is an offer too: the seller's yes to it is what lets the buyer ask for a safe deal."""
         async with self.tx():
             listing = await self._on_sale(listing_id)
             if listing["seller_id"] == buyer_id:
                 raise RepoError("own")
             if await self.open_offer(listing_id, buyer_id):
                 raise RepoError("exists")
-            if price <= 0 or price >= listing["price"]:  # the asking price needs no offer: the seller's contacts are there
+            if price <= 0 or price > listing["price"]:
                 raise RepoError("bad_price")
             ts = now_iso()
             cur = await self.db.execute(
@@ -1115,16 +1116,17 @@ class Repo:
         await self._log(deal["listing_id"], actor_id, f"deal_{status}", deal=deal["id"], price=deal["price"])
         return await self.get_deal(deal["id"])
 
-    async def deal_price(self, listing: dict[str, Any], buyer_id: int) -> int:
-        """What this buyer would pay in a safe deal: the price agreed with the seller in an offer, else the asking one."""
-        agreed = await self._scalar(
+    async def deal_price(self, listing: dict[str, Any], buyer_id: int) -> int | None:
+        """What this buyer pays in a safe deal: the price the seller agreed to in their latest offer. None
+        until there is one: a safe deal starts only from a price both have agreed on."""
+        return await self._scalar(
             "SELECT price FROM offers WHERE listing_id=? AND buyer_id=? AND status=? ORDER BY id DESC LIMIT 1",
             (listing["id"], buyer_id, OS.AGREED))
-        return agreed or listing["price"]
 
     async def request_deal(self, listing_id: int, buyer_id: int) -> dict[str, Any]:
-        """A buyer asks for a safe deal. The price is the one they agreed with the seller in an offer, if they
-        did, else the asking one; the commission is fixed at today's rate and shown to the seller before the yes."""
+        """A buyer asks for a safe deal at the price the seller has agreed to («Offer my price»): without an
+        agreed price there is nothing to ask for. The commission is fixed at today's rate and shown to the
+        seller, who still says yes or no to the deal itself: the commission is theirs."""
         async with self.tx():
             listing = await self._on_sale(listing_id)
             if listing["seller_id"] == buyer_id:
@@ -1132,6 +1134,8 @@ class Repo:
             if await self.live_deal(listing_id, buyer_id):
                 raise RepoError("exists")
             price = await self.deal_price(listing, buyer_id)
+            if not price:
+                raise RepoError("no_price")
             percent = self.percent_for(listing["kind"])
             commission = (price * percent + 50) // 100
             ts = now_iso()

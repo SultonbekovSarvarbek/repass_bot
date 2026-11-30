@@ -58,7 +58,7 @@ async def test_offer_counter_accept(h):
 
     for bad in (lambda: repo.make_offer(lid, BUYER, 1_600_000),        # one open offer per buyer per listing
                 lambda: repo.make_offer(lid, SELLER, 1_500_000),       # not on one's own listing
-                lambda: repo.make_offer(lid, OTHER, PRICE),            # the asking price needs no offer
+                lambda: repo.make_offer(lid, OTHER, PRICE + 1),        # never above the asking price
                 lambda: repo.accept_offer(offer["id"], BUYER),         # the seller answers now
                 lambda: repo.counter_offer(offer["id"], BUYER, 1_600_000),
                 lambda: repo.counter_offer(offer["id"], SELLER, PRICE + 1),  # never above the asking price
@@ -118,7 +118,7 @@ async def test_bargain_in_the_chat(h):
     # the buyer offers a price: the seller gets a message with the buttons to answer
     assert "Напишите цену" in texts(await h.click(BUYER, f"of:bid:{lid}"))
     assert "Укажите цену цифрами" in texts(await h.send(BUYER, "дёшево"))          # not a price: asked again
-    assert "ниже цены в объявлении" in texts(await h.send(BUYER, "2 000 000"))      # the asking price: asked again
+    assert "не выше цены в объявлении" in texts(await h.send(BUYER, "2 500 000"))   # above the asking price: asked again
     sent = await h.send(BUYER, "1 500 000")
     assert "Предложение отправлено продавцу" in texts(sent) and has(sent, "Отозвать предложение")
     to_seller = h.to(SELLER)[-1]
@@ -188,7 +188,7 @@ async def test_offers_in_the_mini_app(h, api):
             (BUYER, f"/api/listings/{lid}/offer", {"price": 1_600_000}, 409),   # one open offer per buyer
             (SELLER, f"/api/listings/{lid}/offer", {"price": 1_600_000}, 409),  # one's own listing
             (OTHER, f"/api/listings/{lid}/offer", {}, 400),                     # no price
-            (OTHER, f"/api/listings/{lid}/offer", {"price": PRICE}, 400),       # not below the asking price
+            (OTHER, f"/api/listings/{lid}/offer", {"price": PRICE + 1}, 400),   # above the asking price
             (OTHER, "/api/listings/999/offer", {"price": 1_000_000}, 409),
             (BUYER, "/api/offers/1/accept", None, 409),                         # not the buyer's turn
             (OTHER, "/api/offers/1/accept", None, 404),                         # a stranger
