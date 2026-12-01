@@ -127,11 +127,11 @@ async def test_bargain_in_the_chat(h):
     assert [b.text for b in buttons_of(to_seller)] == [
         "✅ Согласиться на 1\xa0500\xa0000 сум", "💬 Предложить свою цену", "❌ Отказать"]
     assert f"user{BUYER}" not in to_seller.text and f"Name{BUYER}" not in to_seller.text  # nothing about the buyer
-    # the admins hear of every step: what was offered and what the seller answered — nothing about the buyer
+    # the admins hear of every step: who offered what, with both people to write to
     note = h.to(ADMIN)[-1]
     assert "Покупатель предложил цену" in note.text and "Предложенная цена: <b>1\xa0500\xa0000 сум</b>" in note.text
     assert "Объявление №1 · 1Fit · Ташкент" in note.text and "Цена в объявлении: 2\xa0000\xa0000 сум" in note.text
-    assert f"user{BUYER}" not in note.text and f"Name{BUYER}" not in note.text and f"id={BUYER}" not in note.text
+    assert f'🛒 Покупатель: <a href="tg://user?id={BUYER}">Name{BUYER}</a> @user{BUYER}' in note.text
     assert f'👤 Продавец: <a href="tg://user?id={SELLER}">Алишер</a> @user{SELLER} · +998901112233' in note.text
     assert [b.callback_data for b in buttons_of(note)] == ["ad:open:1:0:"]
     assert alerts(await h.click(BUYER, "of:acc:1")) == ["Сейчас ждём ответа другой стороны."]

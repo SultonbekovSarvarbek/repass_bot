@@ -798,6 +798,7 @@
   "admin.n.offer_declined_seller": "❌ <b>Продавец отказал: нет</b> · предложение №{id}",
   "admin.n.offer_declined_buyer": "❌ <b>Покупатель отказался</b> · предложение №{id}",
   "admin.n.offer_closed": "⌛ <b>Предложение закрыто без ответа</b> · предложение №{id}",
+  "admin.n.offer_buyer": "🛒 Покупатель: {who}",
   "admin.n.offer_seller": "👤 Продавец: {who}",
   "app.sell.accept": "Я принимаю",
   "app.sell.accept_commission": "При «Безопасной сделке через Repass» комиссию {percent}% с цены проданного абонемента плачу я. При продаже напрямую комиссии нет.",

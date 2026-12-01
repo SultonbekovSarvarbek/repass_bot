@@ -798,6 +798,7 @@
   "admin.n.offer_declined_seller": "❌ <b>Сотувчи рад этди: йўқ</b> · №{id} таклиф",
   "admin.n.offer_declined_buyer": "❌ <b>Харидор воз кечди</b> · №{id} таклиф",
   "admin.n.offer_closed": "⌛ <b>Таклиф жавобсиз ёпилди</b> · №{id} таклиф",
+  "admin.n.offer_buyer": "🛒 Харидор: {who}",
   "admin.n.offer_seller": "👤 Сотувчи: {who}",
   "app.sell.accept": "Мен қабул қиламан:",
   "app.sell.accept_commission": "«Repass орқали хавфсиз битим»да сотилган абонемент нархидан {percent}% комиссияни мен тўлайман. Тўғридан-тўғри сотилганда комиссия йўқ.",
