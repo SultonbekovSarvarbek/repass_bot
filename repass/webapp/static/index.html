@@ -1530,7 +1530,10 @@ function moreView() {
     h("p", { class: "note" }, T("app.how.note1")),
     h("p", { class: "note" }, T("app.how.note2")),
     h("h2", null, T("app.more.support")),
-    h("div", { class: "stack" }, h("p", { class: "note", style: "margin-top:0" }, T("app.more.support_text")), operatorBtn(true)),
+    h("div", { class: "stack" }, h("p", { class: "note", style: "margin-top:0" }, T("app.more.support_text")), operatorBtn(true),
+      B.group_url ? h("button", { class: "btn ghost", type: "button", onclick: () => {
+        try { tg.openTelegramLink(B.group_url); } catch (e) { window.open(B.group_url, "_blank"); }
+      } }, "👥 " + T("app.more.group")) : null),
     h("h2", null, "📄 " + T("app.more.docs")),
     h("div", { class: "stack" },
       h("button", { class: "btn ghost", type: "button", onclick: () => openDoc("offer") }, T("app.legal.offer_title")),

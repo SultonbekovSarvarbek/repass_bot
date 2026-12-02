@@ -56,6 +56,7 @@ python -c "from repass import ocr; print('Tesseract:', 'включён' if ocr.a
 
 | Настройка | Значение | Что делает |
 |---|---|---|
+| `GROUP_USERNAME` | `repass_group` | Официальная группа Repass в Telegram (без @): кнопка в «Поддержке», «Как это работает» и в приложении. Пусто — не показывать. |
 | `INSTAGRAM_URL` | `https://www.instagram.com/2fit_uz/` | Instagram, на который бот просит подписаться при создании анкеты. Пусто — не просить. |
 | `LISTING_FEE` | `30000` | Плата за размещение объявления, сум. Продавец платит её один раз при создании анкеты. |
 | `PAYMENT_PROVIDER_TOKEN` | пусто | Токен Click или Payme из @BotFather → Payments. **Пока пусто — оплата выключена, объявления бесплатные.** |

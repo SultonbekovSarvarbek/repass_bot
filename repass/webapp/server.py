@@ -364,6 +364,7 @@ class WebApp:
                      "commission": self.cfg.commission_percent, "promo_commission": self.cfg.promo_commission_percent},
             "offers_waiting": await self._waiting(ctx),  # the dot on the «My» tab
             "support_url": self.cfg.support_url,
+            "group_url": self.cfg.group_url,  # the official Telegram group; empty: not shown
             "cities": list(CITIES),
             "user": {"name": ctx.user.get("contact_name") or ctx.user.get("tg_name") or "",
                      "phone": ctx.user.get("contact_phone") or "", "username": ctx.user.get("username") or ""},

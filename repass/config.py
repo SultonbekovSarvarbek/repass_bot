@@ -33,6 +33,7 @@ class Config:
     fit_watch_times: str = "08:00,11:00,14:00,17:00,20:00"  # Tashkent time
     # The seller pays once to place a listing (Telegram Payments: Click or Payme). Off without a provider token.
     instagram_url: str = "https://www.instagram.com/2fit_uz/"  # sellers are asked to follow it; empty: not asked
+    group_username: str = "repass_group"  # the official Telegram group, shown next to support; empty: not shown
     listing_fee: int = 30000  # сум
     payment_token: str = ""   # provider token from @BotFather → Payments
     # Payme directly (Merchant API): Payme calls POST /payme on our server; fiscal receipts need the IKPU.
@@ -85,6 +86,10 @@ class Config:
         return f"https://t.me/{self.support_username}"
 
     @property
+    def group_url(self) -> str:
+        return f"https://t.me/{self.group_username}" if self.group_username else ""
+
+    @property
     def operator(self) -> str:
         return f"@{self.support_username}"
 
@@ -123,6 +128,7 @@ def load_config() -> Config:
         fit_api_url=os.getenv("FIT_API_URL", "").strip() or Config.fit_api_url,
         fit_watch_times=os.getenv("FIT_WATCH_TIMES", "").strip() or Config.fit_watch_times,
         instagram_url=os.getenv("INSTAGRAM_URL", Config.instagram_url).strip(),
+        group_username=os.getenv("GROUP_USERNAME", Config.group_username).strip().lstrip("@"),
         listing_fee=int(os.getenv("LISTING_FEE", "30000") or 0),
         payment_token=os.getenv("PAYMENT_PROVIDER_TOKEN", "").strip(),
         payme_merchant_id=os.getenv("PAYME_MERCHANT_ID", "").strip(),

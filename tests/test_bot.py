@@ -369,6 +369,7 @@ async def test_support_and_language_switch(h):
     await choose_lang(h, BUYER, "ru")
     sup = await h.send(BUYER, "💬 Поддержка")
     assert "@s_sarvar" in texts(sup) and "https://t.me/s_sarvar" in h.url_buttons(BUYER)
+    assert "https://t.me/repass_group" in h.url_buttons(BUYER)  # the official group, under «write to support»
     await h.send(BUYER, "🌐 Сменить язык")
     switched = await h.click(BUYER, "lang:uz")
     assert "Тил: ўзбекча" in texts(switched)
