@@ -127,6 +127,7 @@ CREATE TABLE IF NOT EXISTS listings (
     long_discount             INTEGER NOT NULL DEFAULT 0,  -- 1: priced with the discount that grows from 6 to 12 months;
                                                            -- 0: listed before it — its automatic price stays at 20% off
     payments_as_of            TEXT,               -- not used any more: always NULL
+    views_notified_at         TEXT,               -- when the seller was last told how many people looked at it
     screenshots               TEXT,               -- JSON list of up to 3 Telegram file ids (the first is screenshot_file_id)
     ocr                       TEXT,               -- JSON: what was read from the screenshots (end_date, tariff_days, …)
     description               TEXT NOT NULL DEFAULT '',
@@ -387,6 +388,8 @@ class Repo:
             await self.db.execute("ALTER TABLE listings ADD COLUMN long_discount INTEGER NOT NULL DEFAULT 0")
         if "payments_as_of" not in columns:
             await self.db.execute("ALTER TABLE listings ADD COLUMN payments_as_of TEXT")
+        if "views_notified_at" not in columns:
+            await self.db.execute("ALTER TABLE listings ADD COLUMN views_notified_at TEXT")
         for column in ("screenshots", "ocr"):
             if column not in columns:
                 await self.db.execute(f"ALTER TABLE listings ADD COLUMN {column} TEXT")
@@ -868,6 +871,34 @@ class Repo:
                       COUNT(DISTINCT CASE WHEN action NOT IN ('view', 'offer') THEN user_id END) AS reached
                FROM contact_events WHERE listing_id=?""", (listing_id,))
         return {"buyers": row["buyers"] or 0, "reached": row["reached"] or 0}
+
+    VIEWS_EVERY_DAYS = 3  # how often a seller hears how many times the listing was looked at
+
+    async def views_due(self, now: datetime | None = None) -> list[dict[str, Any]]:
+        """Run once a day: the listings on sale whose sellers have not heard about their views for three days
+        (since it was published, for a new one), with ``views`` — how many times buyers opened it in those
+        days. Every one of them is marked as told; those nobody opened are not returned — there is nothing
+        to say. The run comes at the same hour every day, hence the hours of slack."""
+        now = now or datetime.now(timezone.utc)
+        since = (now - timedelta(days=self.VIEWS_EVERY_DAYS)).isoformat(timespec="seconds")
+        due = (now - timedelta(days=self.VIEWS_EVERY_DAYS) + timedelta(hours=6)).isoformat(timespec="seconds")
+        out = []
+        async with self.tx():
+            rows = await self._all(
+                """SELECT * FROM listings WHERE status=? AND deleted_at IS NULL
+                   AND COALESCE(views_notified_at, published_at, created_at) <= ? ORDER BY id""", (LS.APPROVED, due))
+            for listing in rows:
+                if not self.is_available(listing):
+                    continue
+                told = listing["views_notified_at"] or ""  # never counted twice, whenever the last run was
+                views = await self._scalar(
+                    "SELECT COUNT(*) FROM contact_events WHERE listing_id=? AND action='view' AND created_at>?",
+                    (listing["id"], max(since, told)))
+                await self.db.execute("UPDATE listings SET views_notified_at=? WHERE id=?",
+                                      (now.isoformat(timespec="seconds"), listing["id"]))
+                if views:
+                    out.append({**listing, "views": views})
+        return out
 
     # ---------------------------------------------------------- Payme transactions
     # Callers hold ``tx()``: Payme's calls for one listing must not interleave.

@@ -26,6 +26,7 @@ from .bot.alerts import announce_lowered
 from .bot.context import Ctx
 from .bot.offers import announce_swept
 from .bot.safe import announce_swept as announce_swept_deals
+from .bot.views import announce_views
 from .bot.handlers import build_router
 from .bot.middlewares import ContextMiddleware
 from .bot.notify import Notifier
@@ -94,6 +95,23 @@ async def reprice_daily(repo: Repo, i18n: I18n, cfg: Config, notifier: Notifier)
         await asyncio.sleep(max(60.0, (at - datetime.now(TZ)).total_seconds()))
 
 
+VIEWS_AT = [(12, 0)]  # at noon in Tashkent: not a message to wake up to
+
+
+async def views_daily(repo: Repo, i18n: I18n, cfg: Config, notifier: Notifier) -> None:
+    """Every three days a seller hears how many times the listing was looked at. Checked once a day, at
+    noon — never right after a restart, which may come at night."""
+    from datetime import datetime
+    while True:
+        at = next_run(datetime.now(TZ), VIEWS_AT)
+        await asyncio.sleep(max(60.0, (at - datetime.now(TZ)).total_seconds()))
+        try:
+            sent = await announce_views(notifier, Ctx(repo, i18n, cfg, {"id": 0, "lang": "ru"}))
+            log.info("views: %d sellers told", sent)
+        except Exception:  # noqa: BLE001 — a failed run must not stop tomorrow's
+            log.exception("views notice failed")
+
+
 SWEEP_EVERY = 15 * 60  # seconds
 
 
@@ -138,6 +156,7 @@ async def run() -> None:
         log.warning("WEBAPP_URL must start with https:// — the Mini App is off")
     reprice_task = asyncio.create_task(reprice_daily(repo, i18n, cfg, dp["notifier"]))  # runs once now, then every night
     sweep_task = asyncio.create_task(sweep_offers(repo, i18n, cfg, dp["notifier"]))
+    views_task = asyncio.create_task(views_daily(repo, i18n, cfg, dp["notifier"]))
     watch_task = None
     if cfg.fit_watch:
         watch_task = asyncio.create_task(dp["price_watcher"].run())
@@ -148,6 +167,7 @@ async def run() -> None:
     finally:
         reprice_task.cancel()
         sweep_task.cancel()
+        views_task.cancel()
         if watch_task is not None:
             watch_task.cancel()
         if web_runner is not None:
