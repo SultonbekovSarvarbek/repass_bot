@@ -67,6 +67,7 @@ def render(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], side: str,
         if tg_url(username):
             rows = [[btn(ctx.t("card.tg_btn"), url=tg_url(username))]]
         rows.append([btn(ctx.t("safe.btn.new"), SafeCb(a="new", id=listing["id"]))])  # at the agreed price
+        rows.append([btn(ctx.t("common.operator_btn"), url=ctx.cfg.support_url)])  # or write to the operator about it
     elif side == BUYER and offer["status"] in (OS.DECLINED, OS.CLOSED) and ctx.repo.is_available(listing):
         rows = [[btn(ctx.t("offer.btn.again"), OfferCb(a="bid", id=listing["id"]))]]  # a no is not the end
     elif key == "agreed_seller":  # the safe deal goes through the operator: a button to write to them

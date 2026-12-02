@@ -151,6 +151,8 @@ async def test_bargain_in_the_chat(h):
     done = await h.click(BUYER, "of:acc:1")
     assert "Согласованная цена: <b>1\xa0800\xa0000 сум</b>" in texts(done) and "Продавец: <b>Алишер</b>" in texts(done)
     assert has(done, "Написать продавцу в Telegram") and not has(done, "Согласиться")
+    # both sides are told to make a safe deal through the operator, and get a button to write to them
+    assert "безопасную сделку через администратора Repass @s_sarvar" in texts(done) and has(done, "Поддержка Repass")
     to_seller = h.to(SELLER)[-1]
     assert "Покупатель согласился на вашу цену" in to_seller.text and "безопасную сделку через администратора Repass @s_sarvar" in to_seller.text
     # the seller never learns who the buyer is, even once the price is agreed: the buyer writes first
