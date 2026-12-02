@@ -177,7 +177,7 @@ async def test_safe_deal_in_the_chat(h):
     to_seller = h.to(SELLER)[-1]
     assert "Покупатель предлагает безопасную сделку" in to_seller.text
     assert "Комиссия Repass 10%: 200\xa0000 сум · вы получите <b>1\xa0800\xa0000 сум</b>" in to_seller.text
-    assert [b.text for b in buttons_of(to_seller)] == ["✅ Согласен на безопасную сделку", "❌ Отказать"]
+    assert [b.text for b in buttons_of(to_seller)] == ["✅ Согласен на безопасную сделку", "❌ Отказать", "👥 Официальная группа Repass"]
     assert "Заявка на безопасную сделку №1 по объявлению №1" in h.texts_to(ADMIN)
     assert alerts(await h.click(BUYER, "sd:acc:1")) == ["Это действие уже недоступно — откройте сделку заново."]
     assert alerts(await h.click(OTHER, "sd:acc:1")) == ["Сделка не найдена."]
@@ -188,6 +188,7 @@ async def test_safe_deal_in_the_chat(h):
     to_buyer = h.to(BUYER)[-1]
     assert "Продавец согласился на безопасную сделку" in to_buyer.text and "Переводите деньги только оператору" in to_buyer.text
     assert "https://t.me/s_sarvar" in [b.url for b in buttons_of(to_buyer) if b.url]
+    assert "https://t.me/repass_group" in [b.url for b in buttons_of(to_buyer) if b.url]  # deal messages end with the group
     assert "Продавец согласился на сделку №1" in h.texts_to(ADMIN)
     assert "Пока нет доступных" in texts(await h.send(OTHER, "🏋️ Все абонементы"))  # held for the deal
     assert "🔒 В безопасной сделке" in texts(await h.click(SELLER, "my:open:1:0"))

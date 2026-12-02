@@ -391,6 +391,7 @@ async def test_restart_keeps_language_data_and_wizard(tmp_path):
     assert "4/8-қадам" in texts(nxt)
     welcome = await h2.send(SELLER, "/start")
     assert "Тилни танланг" not in texts(welcome) and "Эълон жойлаш — бепул" in texts(welcome)
+    assert "расмий гуруҳи: @repass_group" in texts(welcome)  # the welcome names the official group
     await h2.stop()
 
 

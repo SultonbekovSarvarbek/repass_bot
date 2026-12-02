@@ -23,6 +23,8 @@ async def send_welcome(message: Message, ctx: Ctx) -> None:
     image = ctx.cfg.welcome_image
     app = ctx.cfg.webapp_enabled
     text = ctx.t("app.welcome" if app else "welcome")
+    if ctx.cfg.group:  # the official Telegram group, a line of its own under the welcome
+        text += "\n\n" + ctx.t("welcome.group", group=ctx.cfg.group)
     if _welcome_file_id or image.exists():
         photo = _welcome_file_id or FSInputFile(image)
         sent = await message.answer_photo(photo, caption=text, reply_markup=main_menu(ctx))

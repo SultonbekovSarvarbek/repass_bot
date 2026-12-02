@@ -101,12 +101,14 @@ def lang_kb(i18n) -> InlineKeyboardMarkup:
     return kb([btn(i18n.t(code, f"lang.{code}"), LangCb(code=code)) for code in LANGS])
 
 
+def group_rows(ctx: Ctx) -> list[list[InlineKeyboardButton]]:
+    """A keyboard row with the official Telegram group; no rows when there is no group."""
+    return [[btn(ctx.t("support.group_btn"), url=ctx.cfg.group_url)]] if ctx.cfg.group_url else []
+
+
 def support_kb(ctx: Ctx) -> InlineKeyboardMarkup:
     """«Write to support» and, under it, the official Telegram group (when there is one)."""
-    rows = [[btn(ctx.t("support.btn"), url=ctx.cfg.support_url)]]
-    if ctx.cfg.group_url:
-        rows.append([btn(ctx.t("support.group_btn"), url=ctx.cfg.group_url)])
-    return kb(*rows)
+    return kb([btn(ctx.t("support.btn"), url=ctx.cfg.support_url)], *group_rows(ctx))
 
 
 def operator_btn(ctx: Ctx) -> InlineKeyboardButton:

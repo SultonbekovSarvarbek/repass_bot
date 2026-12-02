@@ -242,6 +242,8 @@ a.btn { text-decoration: none; }
 .seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .titlebar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 6px 0 16px; }
 .titlebar h1 { margin: 0; min-width: 0; }
+.grouplink { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; margin: -6px 0 14px; padding: 10px 14px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: inherit; font-size: 14px; text-align: left; }
 .seg.mini { flex: none; padding: 3px; gap: 2px; }
 .seg.mini button { flex: none; padding: 6px 12px; font-size: 13px; }
 /* The tapped language while its texts are on the way: selected at once, a small ring in place of the letters */
@@ -411,6 +413,14 @@ function ask(text) {
 }
 function openOperator() {
   try { tg.openTelegramLink(B.support_url); } catch (e) { window.open(B.support_url, "_blank"); }
+}
+// The official Telegram group: a line under a heading (the catalog, a deal); nothing when there is no group.
+function openGroup() {
+  try { tg.openTelegramLink(B.group_url); } catch (e) { window.open(B.group_url, "_blank"); }
+}
+function groupLink() {
+  return B.group_url ? h("button", { class: "grouplink", type: "button", onclick: openGroup },
+    h("span", null, "👥 " + T("app.more.group")), h("span", { "aria-hidden": "true" }, "›")) : null;
 }
 function operatorBtn(primary) {
   return h("button", { class: primary ? "btn" : "btn ghost", type: "button", onclick: openOperator }, T("app.operator"));
@@ -858,7 +868,7 @@ async function fetchCatalog(reset) {
 
 function catalogView(view, rev) {
   const c = S.cat;
-  const head = h("div", { class: "titlebar" }, h("h1", null, T("app.catalog.title")), langSwitch());
+  const head = h("div", null, h("div", { class: "titlebar" }, h("h1", null, T("app.catalog.title")), langSwitch()), groupLink());
   if (!c.loaded) {
     load(rev, fetchCatalog(true), render);
     return [head, skeletonRows()];
@@ -1531,9 +1541,7 @@ function moreView() {
     h("p", { class: "note" }, T("app.how.note2")),
     h("h2", null, T("app.more.support")),
     h("div", { class: "stack" }, h("p", { class: "note", style: "margin-top:0" }, T("app.more.support_text")), operatorBtn(true),
-      B.group_url ? h("button", { class: "btn ghost", type: "button", onclick: () => {
-        try { tg.openTelegramLink(B.group_url); } catch (e) { window.open(B.group_url, "_blank"); }
-      } }, "👥 " + T("app.more.group")) : null),
+      B.group_url ? h("button", { class: "btn ghost", type: "button", onclick: openGroup }, "👥 " + T("app.more.group")) : null),
     h("h2", null, "📄 " + T("app.more.docs")),
     h("div", { class: "stack" },
       h("button", { class: "btn ghost", type: "button", onclick: () => openDoc("offer") }, T("app.legal.offer_title")),

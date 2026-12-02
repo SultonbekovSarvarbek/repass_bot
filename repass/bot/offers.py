@@ -17,7 +17,7 @@ from ..repo import BUYER, OS, SELLER
 from .callbacks import AdmCb, OfferCb, SafeCb
 from .context import Ctx
 from .notify import Notifier
-from .ui import app_btn, btn, contacts_block, esc, kb, left_text, tg_url
+from .ui import app_btn, btn, contacts_block, esc, group_rows, kb, left_text, tg_url
 
 ERRORS = ("not_available", "own", "exists", "bad_price", "bad_status", "not_your_turn", "not_found")
 
@@ -74,6 +74,8 @@ def render(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], side: str,
         rows = [[btn(ctx.t("common.operator_btn"), url=ctx.cfg.support_url)]]
     if ctx.cfg.webapp_enabled and offer["status"] == OS.OPEN:
         rows.append([app_btn(ctx, ctx.t("offer.btn.app"), f"offer={oid}")])
+    if offer["status"] == OS.AGREED:  # a deal is on: the official group, for both sides
+        rows += group_rows(ctx)
     return "\n".join(lines), kb(*rows) if rows else None
 
 

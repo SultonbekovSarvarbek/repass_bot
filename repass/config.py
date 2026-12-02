@@ -90,6 +90,10 @@ class Config:
         return f"https://t.me/{self.group_username}" if self.group_username else ""
 
     @property
+    def group(self) -> str:
+        return f"@{self.group_username}" if self.group_username else ""
+
+    @property
     def operator(self) -> str:
         return f"@{self.support_username}"
 

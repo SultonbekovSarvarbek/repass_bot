@@ -17,7 +17,7 @@ from .callbacks import AdmCb, SafeCb
 from .context import Ctx
 from .notify import Notifier
 from .offers import listing_line
-from .ui import app_btn, btn, kb
+from .ui import app_btn, btn, group_rows, kb
 
 ERRORS = ("not_available", "own", "exists", "no_price", "bad_status", "not_found")
 
@@ -52,6 +52,7 @@ def render(ctx: Ctx, deal: dict[str, Any], listing: dict[str, Any], side: str) -
         rows.insert(0, [btn(ctx.t("common.operator_btn"), url=ctx.cfg.support_url)])
     if ctx.cfg.webapp_enabled and deal["status"] in DS.LIVE:
         rows.append([app_btn(ctx, ctx.t("offer.btn.app"), f"deal={did}")])
+    rows += group_rows(ctx)  # every message about a deal ends with the official group
     return "\n".join(lines), kb(*rows) if rows else None
 
 

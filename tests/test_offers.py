@@ -157,7 +157,8 @@ async def test_bargain_in_the_chat(h):
     assert "Покупатель согласился на вашу цену" in to_seller.text and "безопасную сделку через администратора Repass @s_sarvar" in to_seller.text
     # the seller never learns who the buyer is, even once the price is agreed: the buyer writes first
     assert f"user{BUYER}" not in to_seller.text and f"Name{BUYER}" not in to_seller.text and f"id={BUYER}" not in to_seller.text
-    assert [b.url for b in buttons_of(to_seller)] == ["https://t.me/s_sarvar"]  # the operator, not the buyer
+    # the operator, not the buyer; and the official group
+    assert [b.url for b in buttons_of(to_seller)] == ["https://t.me/s_sarvar", "https://t.me/repass_group"]
     note = h.to(ADMIN)[-1].text
     assert "Покупатель согласился на цену продавца" in note and "Согласованная цена: <b>1\xa0800\xa0000 сум</b>" in note
     assert len(h.to(ADMIN)) == 3  # one message a step
