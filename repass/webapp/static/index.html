@@ -244,6 +244,11 @@ a.btn { text-decoration: none; }
 .titlebar h1 { margin: 0; min-width: 0; }
 .seg.mini { flex: none; padding: 3px; gap: 2px; }
 .seg.mini button { flex: none; padding: 6px 12px; font-size: 13px; }
+/* The tapped language while its texts are on the way: selected at once, a small ring in place of the letters */
+.seg button.wait { position: relative; color: transparent; }
+.seg button.wait::after { content: ""; position: absolute; top: 50%; left: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; box-sizing: border-box;
+  border-radius: 50%; border: 2px solid var(--on-accent); border-right-color: transparent; animation: spin 0.7s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .seg button.wait::after { animation-duration: 2.4s; } }
 .empty { text-align: center; color: var(--hint); padding: 56px 24px 24px; }
 .empty .logo { margin: 0 auto 22px; }
 .empty .btn { margin-top: 18px; }
@@ -1494,13 +1499,20 @@ function mineView(view) {
 
 /* ---------------------------------------------------------------- more */
 function langSwitch() {
-  const setLang = (code, button) => busy(button, async () => {
-    if (code === B.lang) return;
-    B = await api("POST", "lang", { lang: code });
-    document.documentElement.lang = B.lang;
-    try { localStorage.setItem("lang", B.lang); } catch (e) { /* storage may be blocked */ }
-    render();
-  });
+  // The answer takes a moment: the tapped language is selected and spins at once, and the switch is locked until the texts arrive.
+  const setLang = async (code, button) => {
+    if (code === B.lang || button.disabled) return;
+    const all = [...button.parentNode.children];
+    all.forEach((b) => { b.disabled = true; b.setAttribute("aria-pressed", String(b === button)); });
+    button.classList.add("wait");
+    button.setAttribute("aria-busy", "true");
+    try {
+      B = await api("POST", "lang", { lang: code });
+      document.documentElement.lang = B.lang;
+      try { localStorage.setItem("lang", B.lang); } catch (e) { /* storage may be blocked */ }
+    } catch (e) { haptic("error"); toast(e.message); }
+    render();  // redraws the switch too: in the new language, or back on the old one if the request failed
+  };
   return h("div", { class: "card seg mini", role: "group", "aria-label": T("app.more.lang") }, B.langs.map((x) =>
     h("button", { type: "button", title: x.name, "aria-label": x.name, "aria-pressed": String(x.code === B.lang), onclick: (e) => setLang(x.code, e.currentTarget) }, x.code.toUpperCase())));
 }
