@@ -37,7 +37,7 @@ from ..price_watch import PriceWatcher
 from ..money import fmt_money, round_k
 from ..ocr import MAX_SCREENSHOTS
 from ..i18n import CITIES, LANGS, LEGACY_CITIES, I18n
-from ..repo import DS, LK, LS, OS, SELLER, Repo, RepoError, today_local
+from ..repo import BUYER, DS, LK, LS, OS, SELLER, Repo, RepoError, today_local
 from ..pricing import DISCOUNT_PERCENT, LONG_DISCOUNT_PERCENT, advise
 from ..usage import card_end, remaining, usage
 from ..validators import (
@@ -146,7 +146,9 @@ def offer_view(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], seller:
         "asking": listing["price"], "listing": public_view(listing, ctx.repo.fit_prices),
         "waiting": Repo.waits_for(offer, side),
         "can": {"answer": key.startswith("answer"),                       # agree, another price, or no
-                "withdraw": key == "wait_buyer"},                         # the buyer takes the offer back
+                "withdraw": key == "wait_buyer",                          # the buyer takes the offer back
+                "again": side == BUYER and offer["status"] in (OS.DECLINED, OS.CLOSED)
+                         and ctx.repo.is_available(listing)},             # a no is not the end: another price
     }
     if key == "agreed_buyer":
         view["seller"] = seller_view(listing, seller)

@@ -602,6 +602,14 @@ function offerView(view, rev) {
                          [T("app.offer.offered"), money(o.price) + " " + T("app.sum")]]),
                       act("btn danger", T("app.offer.decline"), T("app.offer.decline_q"), "decline")] : null,
       o.can.withdraw ? act("btn danger", T("app.offer.withdraw"), T("app.offer.decline_q"), "decline") : null,
+      // declined or left unanswered: the buyer names another price right here — a new offer on the same listing
+      o.can.again ? priceForm(T("app.offer.again"), T("app.offer.send"), money(o.asking), T("app.offer.bid_hint"),
+        async (digits) => {
+          const data = await api("POST", "listings/" + l.id + "/offer", { price: digits });
+          haptic("success"); setOffer(data.offer, data.waiting);
+          replace({ name: "offer", id: data.offer.id, offer: data.offer }); toast(T("app.offer.sent"));
+        }, () => trackContact(l.id, "offer"),
+        [[T("app.offer.asking"), money(o.asking) + " " + T("app.sum")]]) : null,
       // agreed: the buyer reaches the seller by the same contacts the listing shows
       o.seller ? [h("h2", null, T("app.seller.title")), sellerCard(o.seller, l.id),
                   safeBox(l.id, o.price, (S.deals || []).find((x) => x.listing.id === l.id && x.side === "buyer" && ["requested", "accepted", "paid"].includes(x.status))),

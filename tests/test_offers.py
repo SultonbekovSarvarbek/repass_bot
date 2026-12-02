@@ -172,8 +172,18 @@ async def test_seller_says_no_in_the_chat(h):
     await h.send(BUYER, "1 000 000")
     no = await h.click(SELLER, "of:dec:1")
     assert "Предложение отклонено" in texts(no)
-    assert "Предложение цены отклонено" in h.to(BUYER)[-1].text and not buttons_of(h.to(BUYER)[-1])
+    said = h.to(BUYER)[-1]
+    assert "Предложение цены отклонено" in said.text
+    # a no is not the end: the buyer's message has one button — «another price» for the same listing
+    assert [(x.text, x.callback_data) for x in buttons_of(said)] == [("💬 Предложить другую цену", f"of:bid:{lid}")]
+    assert not has(h.to(SELLER), "Предложить другую цену")                   # the seller is not offered it
     assert "Продавец отказал: нет" in h.to(ADMIN)[-1].text and "1\xa0000\xa0000 сум" in h.to(ADMIN)[-1].text
+    await h.click(BUYER, f"of:bid:{lid}")
+    await h.send(BUYER, "1 200 000")
+    again = await h.repo.open_offer(lid, BUYER)
+    assert again["id"] == 2 and again["price"] == 1_200_000
+    assert "Покупатель предложил свою цену" in h.to(SELLER)[-1].text
+    await h.repo.decline_offer(2, SELLER)
     # a menu button pressed while a price is awaited still works
     await h.click(BUYER, f"of:bid:{lid}")
     assert "Найдено: 1" in texts(await h.send(BUYER, "🏋️ Все абонементы"))
@@ -186,14 +196,14 @@ async def test_offers_in_the_mini_app(h, api):
     assert status == 200, made
     o = made["offer"]
     assert (o["side"], o["status"], o["state"], o["price"], o["asking"]) == ("buyer", "open", "wait_buyer", 1_500_000, PRICE)
-    assert o["can"] == {"answer": False, "withdraw": True} and "seller" not in o
+    assert o["can"] == {"answer": False, "withdraw": True, "again": False} and "seller" not in o
     # the seller hears in the chat, with the buttons, and sees it in the app
     assert "Покупатель предложил свою цену" in h.to(SELLER)[-1].text and len(buttons_of(h.to(SELLER)[-1])) == 3
     _, boot = await api.call("GET", "/api/bootstrap", SELLER)
     assert boot["offers_waiting"] == 1 and "offer.state.answer_seller" in boot["texts"]
     _, mine = await api.call("GET", "/api/offers", SELLER)
     s = mine["items"][0]
-    assert mine["waiting"] == 1 and s["side"] == "seller" and s["can"] == {"answer": True, "withdraw": False}
+    assert mine["waiting"] == 1 and s["side"] == "seller" and s["can"] == {"answer": True, "withdraw": False, "again": False}
     assert f"user{BUYER}" not in json.dumps(mine) and "buyer_id" not in json.dumps(mine)  # nothing about the buyer
 
     for uid, path, body, code in (
@@ -235,6 +245,16 @@ async def test_offers_in_the_mini_app(h, api):
     _, third = await api.call("POST", f"/api/listings/{lid}/offer", OTHER, {"price": 1_000_000})
     _, no = await api.call("POST", f"/api/offers/{third['offer']['id']}/decline", SELLER)
     assert no["offer"]["status"] == "declined" and "Предложение цены отклонено" in h.to(OTHER)[-1].text
+    # a no is not the end: the buyer gets «another price» in the chat and in the app, the seller does not
+    assert has([h.to(OTHER)[-1]], "Предложить другую цену") and not has([h.to(SELLER)[-1]], "Предложить другую цену")
+    assert not no["offer"]["can"]["again"]                                   # the seller's view of it
+    _, seen = await api.call("GET", f"/api/offers/{third['offer']['id']}", OTHER)
+    assert seen["offer"]["can"] == {"answer": False, "withdraw": False, "again": True}
+    status, fourth = await api.call("POST", f"/api/listings/{lid}/offer", OTHER, {"price": 1_200_000})
+    assert status == 200 and fourth["offer"]["status"] == "open" and fourth["offer"]["id"] != third["offer"]["id"]
+    await h.repo.mark_sold(lid, SELLER)                                      # sold: nothing to offer a price for
+    _, seen = await api.call("GET", f"/api/offers/{third['offer']['id']}", OTHER)
+    assert not seen["offer"]["can"]["again"]
 
 
 # ------------------------------------------------------------------ statistics for the admins
