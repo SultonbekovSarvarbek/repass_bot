@@ -12,7 +12,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from ...clubs import CLUBS, FIT, club_name, is_fit
 from ...i18n import CITIES
 from ... import ocr
-from ...money import add_fee, fee_inside, fmt_money
+from ...money import add_fee, advised_own, fee_inside, fmt_money
 from ...ocr import MAX_SCREENSHOTS
 from ...price_watch import PriceWatcher
 from ...repo import LK, LS, Repo, RepoError, today_local
@@ -221,10 +221,8 @@ def _advice_part(ctx: Ctx, data: dict) -> str:
     a = _advice(ctx, data)
     if not a:
         return ""
-    text = "\n\n" + advice_text(ctx, a)
-    if _on_top(data):  # the advice is the price buyers see: what the seller gets out of it
-        text += ctx.t("advice.top_note", own=fmt_money(fee_inside(a.recommended, _percent(ctx, data)).net))
-    return text
+    # the commission on top: the advice is the sum to type, what the seller gets
+    return "\n\n" + advice_text(ctx, a, _percent(ctx, data) if _on_top(data) else None)
 
 
 def _advice_rows(ctx: Ctx, data: dict) -> list:
@@ -232,7 +230,8 @@ def _advice_rows(ctx: Ctx, data: dict) -> list:
     a = _advice(ctx, data)
     if not a:
         return []
-    return [[btn(ctx.t("advice.use_btn", price=fmt_money(a.recommended)), SellCb(action="advice", value=str(a.recommended)))]]
+    own = advised_own(a.recommended, _percent(ctx, data)) if _on_top(data) else a.recommended
+    return [[btn(ctx.t("advice.use_btn", price=fmt_money(own)), SellCb(action="advice", value=str(a.recommended)))]]
 
 
 async def advance(message: Message, state: FSMContext, ctx: Ctx, step: str) -> None:
@@ -630,25 +629,28 @@ async def on_price(message: Message, state: FSMContext, ctx: Ctx) -> None:
 @router.callback_query(SellForm.price, SellCb.filter(F.action == "advice"))
 async def on_price_advice(call: CallbackQuery, callback_data: SellCb, state: FSMContext, ctx: Ctx) -> None:
     """«✅ Set 4 030 000» under the price question: take the recommended price."""
-    a = _advice(ctx, await state.get_data())
+    data = await state.get_data()
+    a = _advice(ctx, data)
     if not a or callback_data.value != str(a.recommended):
         await call.answer(ctx.t("common.stale"), show_alert=True)
         return
     await call.answer()
     await call.message.edit_reply_markup(reply_markup=None)
-    await _set_price(call.message, state, ctx, a.recommended, public=True)
+    # the same sum the text advises to type: tapping the button and typing it give one price
+    await _set_price(call.message, state, ctx,
+                     advised_own(a.recommended, _percent(ctx, data)) if _on_top(data) else a.recommended)
 
 
-async def _set_price(message: Message, state: FSMContext, ctx: Ctx, price: int, public: bool = False) -> None:
+async def _set_price(message: Message, state: FSMContext, ctx: Ctx, price: int) -> None:
     """Whatever the seller asks: no suggested price, no limits against 1Fit. A new listing keeps the price
-    buyers see: the seller's own with the commission on top (``public``: the advised price already is one)."""
+    buyers see: the seller's own with the commission on top."""
     data = await state.get_data()
     if not _on_top(data):
         await draft_update(state, price=price)
         await message.answer(ctx.t("sell.price_set", price=fmt_money(price)))
     else:
         percent = _percent(ctx, data)
-        shown = price if public else add_fee(price, percent)
+        shown = add_fee(price, percent)
         await draft_update(state, price=shown)
         await message.answer(ctx.t("sell.price_set_top", price=fmt_money(shown), percent=percent,
                                    own=fmt_money(fee_inside(shown, percent).net)))

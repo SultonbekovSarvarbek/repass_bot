@@ -39,6 +39,12 @@ def fee_inside(price: int, percent: int) -> Commission:
     return Commission(price=price, percent=percent, commission=price - net, net=net)
 
 
+def advised_own(advised: int, percent: int) -> int:
+    """The price a seller is advised to name when the commission comes on top: a round sum that, with the
+    commission, is no more than the advised price buyers should see. 2 000 000 at 15% -> 1 739 000."""
+    return max(1000, fee_inside(advised, percent).net // 1000 * 1000)
+
+
 def split_price(price: int, percent: int, on_top: bool) -> Commission:
     """What Repass and the seller get out of ``price`` in a safe deal: the commission was put on top of the
     seller's price (listings made since the buyer pays it), or is taken out of it (older listings)."""

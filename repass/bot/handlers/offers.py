@@ -43,7 +43,8 @@ async def _edit(call: CallbackQuery, text: str, markup: InlineKeyboardMarkup | N
 
 async def _card(ctx: Ctx, offer: dict) -> tuple[str, InlineKeyboardMarkup | None]:
     listing = await ctx.repo.get_listing(offer["listing_id"])
-    return render(ctx, offer, listing, ctx.repo.side_of(offer, ctx.user_id), await ctx.repo.get_user(offer["seller_id"]))
+    return render(ctx, offer, listing, ctx.repo.side_of(offer, ctx.user_id),
+                  await ctx.repo.get_user(offer["seller_id"]), await ctx.repo.get_user(offer["buyer_id"]))
 
 
 async def render_list(ctx: Ctx) -> tuple[str, InlineKeyboardMarkup | None]:

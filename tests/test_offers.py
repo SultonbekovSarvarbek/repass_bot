@@ -121,12 +121,16 @@ async def test_bargain_in_the_chat(h):
     assert "не выше цены в объявлении" in texts(await h.send(BUYER, "2 500 000"))   # above the asking price: asked again
     sent = await h.send(BUYER, "1 500 000")
     assert "Предложение отправлено продавцу" in texts(sent) and has(sent, "Отозвать предложение")
+    # each side sees how to reach the other from the first price on: the buyer the listing's contacts ...
+    assert "Продавец: <b>Алишер</b>" in texts(sent) and has(sent, "Написать продавцу в Telegram")
     to_seller = h.to(SELLER)[-1]
     assert "Покупатель предложил свою цену" in to_seller.text and "<b>1\xa0500\xa0000 сум</b>" in to_seller.text
     assert "Объявление №1 · 1Fit · Ташкент" in to_seller.text and "Цена в объявлении: 2\xa0000\xa0000 сум" in to_seller.text
     assert [b.text for b in buttons_of(to_seller)] == [
-        "✅ Согласиться на 1\xa0500\xa0000 сум", "💬 Предложить свою цену", "❌ Отказать"]
-    assert f"user{BUYER}" not in to_seller.text and f"Name{BUYER}" not in to_seller.text  # nothing about the buyer
+        "✅ Согласиться на 1\xa0500\xa0000 сум", "💬 Предложить свою цену", "❌ Отказать", "✈️ Написать покупателю в Telegram"]
+    # ... and the seller the buyer's Telegram: no phone, the buyer gave none
+    assert f'🛒 Покупатель: <a href="tg://user?id={BUYER}">Name{BUYER}</a> @user{BUYER}' in to_seller.text
+    assert buttons_of(to_seller)[-1].url == f"https://t.me/user{BUYER}"
     # the admins hear of every step: who offered what, with both people to write to
     note = h.to(ADMIN)[-1]
     assert "Покупатель предложил цену" in note.text and "Предложенная цена: <b>1\xa0500\xa0000 сум</b>" in note.text
@@ -155,10 +159,10 @@ async def test_bargain_in_the_chat(h):
     assert "безопасную сделку через администратора Repass @s_sarvar" in texts(done) and has(done, "Поддержка Repass")
     to_seller = h.to(SELLER)[-1]
     assert "Покупатель согласился на вашу цену" in to_seller.text and "безопасную сделку через администратора Repass @s_sarvar" in to_seller.text
-    # the seller never learns who the buyer is, even once the price is agreed: the buyer writes first
-    assert f"user{BUYER}" not in to_seller.text and f"Name{BUYER}" not in to_seller.text and f"id={BUYER}" not in to_seller.text
-    # the operator, not the buyer; and the official group
-    assert [b.url for b in buttons_of(to_seller)] == ["https://t.me/s_sarvar", "https://t.me/repass_group"]
+    # the seller still reads who the buyer is, so either of them may write first
+    assert f'🛒 Покупатель: <a href="tg://user?id={BUYER}">Name{BUYER}</a> @user{BUYER}' in to_seller.text
+    # the buyer, the operator and the official group
+    assert [b.url for b in buttons_of(to_seller)] == [f"https://t.me/user{BUYER}", "https://t.me/s_sarvar", "https://t.me/repass_group"]
     note = h.to(ADMIN)[-1].text
     assert "Покупатель согласился на цену продавца" in note and "Согласованная цена: <b>1\xa0800\xa0000 сум</b>" in note
     assert len(h.to(ADMIN)) == 3  # one message a step
@@ -199,15 +203,18 @@ async def test_offers_in_the_mini_app(h, api):
     assert status == 200, made
     o = made["offer"]
     assert (o["side"], o["status"], o["state"], o["price"], o["asking"]) == ("buyer", "open", "wait_buyer", 1_500_000, PRICE)
-    assert o["can"] == {"answer": False, "withdraw": True, "again": False} and "seller" not in o
+    assert o["can"] == {"answer": False, "withdraw": True, "again": False}
+    # each side sees how to reach the other from the first price on
+    assert o["seller"] == {"name": "Алишер", "phone": "+998901112233", "username": "user1", "user_id": SELLER} and "buyer" not in o
     # the seller hears in the chat, with the buttons, and sees it in the app
-    assert "Покупатель предложил свою цену" in h.to(SELLER)[-1].text and len(buttons_of(h.to(SELLER)[-1])) == 3
+    assert "Покупатель предложил свою цену" in h.to(SELLER)[-1].text and len(buttons_of(h.to(SELLER)[-1])) == 4
     _, boot = await api.call("GET", "/api/bootstrap", SELLER)
     assert boot["offers_waiting"] == 1 and "offer.state.answer_seller" in boot["texts"]
     _, mine = await api.call("GET", "/api/offers", SELLER)
     s = mine["items"][0]
     assert mine["waiting"] == 1 and s["side"] == "seller" and s["can"] == {"answer": True, "withdraw": False, "again": False}
-    assert f"user{BUYER}" not in json.dumps(mine) and "buyer_id" not in json.dumps(mine)  # nothing about the buyer
+    assert s["buyer"] == {"name": f"Name{BUYER}", "username": f"user{BUYER}"} and "seller" not in s  # the buyer's Telegram, no more
+    assert "buyer_id" not in json.dumps(mine) and "phone" not in json.dumps(s["buyer"])
 
     for uid, path, body, code in (
             (BUYER, f"/api/listings/{lid}/offer", {"price": 1_600_000}, 409),   # one open offer per buyer
@@ -237,7 +244,7 @@ async def test_offers_in_the_mini_app(h, api):
     assert "Покупатель согласился на вашу цену" in h.to(SELLER)[-1].text
     _, seen = await api.call("GET", "/api/offers/1", SELLER)
     assert seen["offer"]["state"] == "agreed_seller" and "seller" not in seen["offer"]
-    assert "buyer" not in seen["offer"] and f"user{BUYER}" not in json.dumps(seen)  # not even once agreed
+    assert seen["offer"]["buyer"] == {"name": f"Name{BUYER}", "username": f"user{BUYER}"}  # and once agreed
     assert "buyer" not in ok["offer"]
     assert (await api.call("GET", "/api/catalog", OTHER))[1]["total"] == 1  # still on sale
 
@@ -251,6 +258,7 @@ async def test_offers_in_the_mini_app(h, api):
     # a no is not the end: the buyer gets «another price» in the chat and in the app, the seller does not
     assert has([h.to(OTHER)[-1]], "Предложить другую цену") and not has([h.to(SELLER)[-1]], "Предложить другую цену")
     assert not no["offer"]["can"]["again"]                                   # the seller's view of it
+    assert "buyer" not in no["offer"] and "Продавец: <b>" not in h.to(OTHER)[-1].text  # after a no: no contacts
     _, seen = await api.call("GET", f"/api/offers/{third['offer']['id']}", OTHER)
     assert seen["offer"]["can"] == {"answer": False, "withdraw": False, "again": True}
     status, fourth = await api.call("POST", f"/api/listings/{lid}/offer", OTHER, {"price": 1_200_000})

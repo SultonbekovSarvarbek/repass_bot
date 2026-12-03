@@ -625,10 +625,17 @@ function offerView(view, rev) {
           replace({ name: "offer", id: data.offer.id, offer: data.offer }); toast(T("app.offer.sent"));
         }, () => trackContact(l.id, "offer"),
         [[T("app.offer.asking"), money(o.asking) + " " + T("app.sum")]]) : null,
-      // agreed: the buyer reaches the seller by the same contacts the listing shows
+      // while they bargain and once agreed: the buyer reaches the seller by the same contacts the listing shows
       o.seller ? [h("h2", null, T("app.seller.title")), sellerCard(o.seller, l.id),
-                  safeBox(l.id, o.price, (S.deals || []).find((x) => x.listing.id === l.id && x.side === "buyer" && ["requested", "accepted", "paid"].includes(x.status)), null, l.fee_on_top),
+                  !agreed ? null : safeBox(l.id, o.price, (S.deals || []).find((x) => x.listing.id === l.id && x.side === "buyer" && ["requested", "accepted", "paid"].includes(x.status)), null, l.fee_on_top),
                   h("p", { class: "note" }, "🛡 " + T("app.seller.safety"))] : null,
+      // ... and the seller reads the buyer's Telegram, so either of them may write first
+      o.buyer ? [h("h2", null, T("app.offer.buyer")),
+        h("div", { class: "card rows" },
+          o.buyer.name ? h("div", null, h("span", { class: "k" }, T("app.offer.buyer")), h("span", { class: "v" }, o.buyer.name)) : null,
+          o.buyer.username ? h("div", { onclick: () => openTg(o.buyer.username), role: "link" }, h("span", { class: "k" }, "Telegram"), h("span", { class: "v" }, "@" + o.buyer.username)) : null),
+        o.buyer.username ? h("button", { class: "btn ghost", type: "button", onclick: () => openTg(o.buyer.username) }, T("app.seller.tg"))
+          : h("p", { class: "note" }, T("app.offer.buyer_wait"))] : null,
       h("h2", null, T("app.listing", { id: l.id })),
       clubTag(l), publicRows(l),
       l.description ? h("div", { class: "card text" }, l.description) : null,
@@ -1191,12 +1198,17 @@ function sellForm(d, onDone, onKind) {
     const show = fit() && !!advice;
     adviceCard.hidden = !show;
     if (!show) { drawAdviceCheck(); return; }
-    const use = h("button", { class: "btn small", type: "button", onclick: () => { setPrice(String(d.onTop ? ownOf(advice.recommended, percent()) : advice.recommended)); haptic("success"); } },
+    // The commission on top: the advice is the sum to type — what the seller gets, a round one — so typing
+    // the number on the card and pressing «Set» give the same price; buyers see it with the commission.
+    const own = d.onTop ? Math.max(1000, Math.floor(ownOf(advice.recommended, percent()) / 1000) * 1000) : advice.recommended;
+    const seen = d.onTop ? addFee(own, percent()) : advice.recommended;
+    const use = h("button", { class: "btn small", type: "button", onclick: () => { setPrice(String(own)); haptic("success"); } },
       T("app.advice.use"));
     adviceCard.replaceChildren(...[  // the DOM call would print absent parts as «null»: drop them
       h("div", { class: "label" }, "💡 " + T("app.advice.title")),
-      h("div", { class: "row" }, h("div", { class: "value num" }, money(advice.recommended) + " " + T("app.sum")), use),
-      h("p", null, T("app.advice.text", { total: money(advice.total), fit_total: money(advice.fit_total), left: d.end_date ? leftFor(realEnd()) : "", saving: advice.saving })),
+      h("div", { class: "row" }, h("div", { class: "value num" }, money(own) + " " + T("app.sum")), use),
+      d.onTop ? h("p", null, T("app.advice.top_note", { own: money(own), shown: money(seen), percent: percent() })) : null,
+      h("p", null, T("app.advice.text", { total: money(d.onTop ? seen : advice.total), fit_total: money(advice.fit_total), left: d.end_date ? leftFor(realEnd()) : "", saving: advice.saving })),
       h("p", { class: "hint" }, T("app.advice.own"))].filter(Boolean));
     drawAdviceCheck();
   };

@@ -2,8 +2,8 @@
 
 A buyer names a price for a listing; the seller agrees, says no or names another price; the buyer answers
 that the same way. Whoever answers — in the chat or in the Mini App — the other side gets a message from the
-bot with the buttons to answer right there. Once a price is agreed the two finish the deal themselves, by
-the seller's contacts from the listing: Repass only passes the answers on.
+bot with the buttons to answer right there. While they bargain and once a price is agreed each side sees
+how to reach the other: the buyer the seller's contacts from the listing, the seller the buyer's Telegram.
 """
 from __future__ import annotations
 
@@ -43,11 +43,21 @@ def listing_line(ctx: Ctx, listing: dict[str, Any]) -> str:
                  city=esc(ctx.i18n.city(ctx.lang, listing["city"])), left=left_text(ctx, listing["end_date"]))
 
 
+def buyer_line(ctx: Ctx, offer: dict[str, Any], buyer: dict[str, Any] | None) -> str:
+    """«🛒 Покупатель: Алишер @name»: the name opens the chat, also without a username (unless the buyer's
+    privacy settings hide it). Their Telegram only: a buyer gives no phone to offer a price."""
+    username = (buyer or {}).get("username")
+    name = esc((buyer or {}).get("tg_name") or ctx.t("offer.buyer_noname"))
+    link = f'<a href="tg://user?id={int(offer["buyer_id"])}">{name}</a>' + (f" @{esc(username)}" if username else "")
+    return ctx.t("offer.buyer", tg=link)
+
+
 def render(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], side: str,
-           seller: dict[str, Any] | None = None) -> tuple[str, InlineKeyboardMarkup | None]:
-    """The offer as one side reads it, with the buttons that side has now. ``seller``: their user row —
-    once a price is agreed the buyer gets the contacts from the listing. The seller never learns who the
-    buyer is: to them the buyer is only a price, and it is the buyer who writes first."""
+           seller: dict[str, Any] | None = None, buyer: dict[str, Any] | None = None,
+           ) -> tuple[str, InlineKeyboardMarkup | None]:
+    """The offer as one side reads it, with the buttons that side has now. ``seller``, ``buyer``: their
+    user rows — from the first price on, and once it is agreed, the buyer reads the contacts from the
+    listing and the seller the buyer's Telegram, so either may write first. Not after a no."""
     oid, key = offer["id"], state_key(offer, side)
     price = fmt_money(offer["price"])
     lines = [ctx.t("offer.title", id=oid), listing_line(ctx, listing), "",
@@ -61,17 +71,23 @@ def render(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], side: str,
                 [btn(ctx.t("offer.btn.decline"), OfferCb(a="dec", id=oid))]]
     elif key.startswith("wait") and side == BUYER:
         rows = [[btn(ctx.t("offer.btn.withdraw"), OfferCb(a="dec", id=oid))]]
-    elif key == "agreed_buyer":  # the same contacts every buyer sees on the listing
-        username = (seller or {}).get("username")
-        lines += ["", contacts_block(ctx, listing["seller_name"], listing["seller_phone"], username, listing["seller_id"])]
-        if tg_url(username):
-            rows = [[btn(ctx.t("card.tg_btn"), url=tg_url(username))]]
-        rows.append([btn(ctx.t("safe.btn.new"), SafeCb(a="new", id=listing["id"]))])  # at the agreed price
-        rows.append([btn(ctx.t("common.operator_btn"), url=ctx.cfg.support_url)])  # or write to the operator about it
     elif side == BUYER and offer["status"] in (OS.DECLINED, OS.CLOSED) and ctx.repo.is_available(listing):
         rows = [[btn(ctx.t("offer.btn.again"), OfferCb(a="bid", id=listing["id"]))]]  # a no is not the end
-    elif key == "agreed_seller":  # the safe deal goes through the operator: a button to write to them
-        rows = [[btn(ctx.t("common.operator_btn"), url=ctx.cfg.support_url)]]
+    if offer["status"] in (OS.OPEN, OS.AGREED):  # how to reach the other side, under the answer buttons
+        if side == BUYER:  # the same contacts every buyer sees on the listing
+            username = (seller or {}).get("username")
+            lines += ["", contacts_block(ctx, listing["seller_name"], listing["seller_phone"], username, listing["seller_id"])]
+            write = "card.tg_btn"
+        else:
+            username = (buyer or {}).get("username")
+            lines += ["", buyer_line(ctx, offer, buyer)]
+            write = "offer.btn.write_buyer"
+        if tg_url(username):
+            rows.append([btn(ctx.t(write), url=tg_url(username))])
+    if key == "agreed_buyer":
+        rows.append([btn(ctx.t("safe.btn.new"), SafeCb(a="new", id=listing["id"]))])  # at the agreed price
+    if offer["status"] == OS.AGREED:  # the safe deal goes through the operator: a button to write to them
+        rows.append([btn(ctx.t("common.operator_btn"), url=ctx.cfg.support_url)])
     if ctx.cfg.webapp_enabled and offer["status"] == OS.OPEN:
         rows.append([app_btn(ctx, ctx.t("offer.btn.app"), f"offer={oid}")])
     if offer["status"] == OS.AGREED:  # a deal is on: the official group, for both sides
@@ -92,7 +108,7 @@ async def announce(notifier: Notifier, ctx: Ctx, offer: dict[str, Any], event: s
         head = f"offer.n.{event}_{side}" if event in ("countered", "agreed") else f"offer.n.{event}"
 
         def build(c: Ctx, side: str = side, head: str = head):
-            text, markup = render(c, offer, listing, side, seller)
+            text, markup = render(c, offer, listing, side, seller, buyer)
             return c.t(head, id=offer["id"]) + "\n\n" + text, markup
         await notifier.user(ctx, offer[f"{side}_id"], build)
     await notifier.admins(ctx, lambda a: admin_note(a, offer, listing, seller, buyer, event, actor),
@@ -111,8 +127,7 @@ def _who(user_id: int, name: str | None, user: dict[str, Any] | None, phone: str
 def admin_note(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], seller: dict[str, Any] | None,
                buyer: dict[str, Any] | None, event: str, actor: str | None) -> tuple[str, InlineKeyboardMarkup]:
     """What the admins hear of every step: who did what (the buyer offered, the seller said yes, no or
-    named a price), the listing's price and the offered one, and both people to write to. Only the admins
-    see who the buyer is: the seller never does."""
+    named a price), the listing's price and the offered one, and both people to write to."""
     head = f"admin.n.offer_{event}_{actor}" if actor and event != "offered" else f"admin.n.offer_{event}"
     price = fmt_money(offer["price"])
     lines = [ctx.t(head, id=offer["id"]), listing_line(ctx, listing), "",

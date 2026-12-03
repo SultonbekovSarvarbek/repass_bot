@@ -16,7 +16,7 @@ from aiogram.types import (
 
 from ..clubs import club_name, is_fit
 from ..i18n import LANGS
-from ..money import fmt_money, round_k
+from ..money import add_fee, advised_own, fmt_money, round_k
 from ..pricing import Advice, advise
 from ..repo import LS, TZ, Repo, today_local
 from ..usage import installment_plan, remaining, span, with_bonus
@@ -197,11 +197,17 @@ def price_advice(ctx: Ctx, data: dict[str, Any]) -> Advice | None:
                   plan_days=data.get("tariff_days"))
 
 
-def advice_text(ctx: Ctx, a: Advice) -> str:
-    """«Recommended price … ≈ … per month, 1Fit … per month» for the price step."""
-    text = ctx.t("advice.block", price=fmt_money(a.recommended), left=span_text(ctx, a.days_left),
-                 total=fmt_money(round_k(a.recommended)), fit_total=fmt_money(round_k(a.fit_value)),
-                 saving=a.saving(a.recommended))
+def advice_text(ctx: Ctx, a: Advice, percent: int | None = None) -> str:
+    """«Recommended price … ≈ … per month, 1Fit … per month» for the price step. ``percent``: the commission
+    comes on top of what the seller types, so the advice is the sum to type — the same question the step
+    asks — and the text says what buyers will see with the commission."""
+    own = advised_own(a.recommended, percent) if percent is not None else a.recommended
+    shown = add_fee(own, percent) if percent is not None else a.recommended
+    text = ctx.t("advice.block", price=fmt_money(own), left=span_text(ctx, a.days_left),
+                 total=fmt_money(round_k(shown)), fit_total=fmt_money(round_k(a.fit_value)),
+                 saving=a.saving(shown))
+    if percent is not None:
+        text += ctx.t("advice.top_note", own=fmt_money(own), shown=fmt_money(shown), percent=percent)
     return text + ctx.t("advice.own")  # only a suggestion: any price of the seller's goes
 
 

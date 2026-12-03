@@ -139,10 +139,11 @@ def public_view(listing: dict[str, Any], fit_prices: dict[int, int] | None = Non
     return view
 
 
-def offer_view(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], seller: dict[str, Any] | None) -> dict[str, Any]:
+def offer_view(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], seller: dict[str, Any] | None,
+               buyer: dict[str, Any] | None = None) -> dict[str, Any]:
     """A price offer as one of its sides sees it: the listing, the prices, what happens now, what they may do.
-    Once a price is agreed the buyer gets the seller's contacts (the ones on the listing). The seller never
-    learns who the buyer is: the buyer writes first, or asks for a safe deal."""
+    While they bargain and once a price is agreed each side sees how to reach the other: the buyer the
+    seller's contacts (the ones on the listing), the seller the buyer's Telegram name. Not after a no."""
     side = Repo.side_of(offer, ctx.user_id)
     key = offer_msgs.state_key(offer, side)
     view = {
@@ -154,8 +155,11 @@ def offer_view(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], seller:
                 "again": side == BUYER and offer["status"] in (OS.DECLINED, OS.CLOSED)
                          and ctx.repo.is_available(listing)},             # a no is not the end: another price
     }
-    if key == "agreed_buyer":
-        view["seller"] = seller_view(listing, seller)
+    if offer["status"] in (OS.OPEN, OS.AGREED):
+        if side == BUYER:
+            view["seller"] = seller_view(listing, seller)
+        else:
+            view["buyer"] = {"name": (buyer or {}).get("tg_name") or "", "username": (buyer or {}).get("username")}
     return view
 
 
@@ -543,8 +547,8 @@ class WebApp:
 
     async def _offer_json(self, ctx: Ctx, offer: dict[str, Any]) -> web.Response:
         listing = await self.repo.get_listing(offer["listing_id"])
-        seller = await self.repo.get_user(offer["seller_id"])
-        return web.json_response({"offer": offer_view(ctx, offer, listing, seller),
+        seller, buyer = await self.repo.get_user(offer["seller_id"]), await self.repo.get_user(offer["buyer_id"])
+        return web.json_response({"offer": offer_view(ctx, offer, listing, seller, buyer),
                                   "waiting": await self._waiting(ctx)})
 
     def _price(self, ctx: Ctx, body: dict[str, Any]) -> int:
@@ -558,7 +562,7 @@ class WebApp:
         items = []
         for offer in await self.repo.user_offers(ctx.user_id):
             items.append(offer_view(ctx, offer, await self.repo.get_listing(offer["listing_id"]),
-                                    await self.repo.get_user(offer["seller_id"])))
+                                    await self.repo.get_user(offer["seller_id"]), await self.repo.get_user(offer["buyer_id"])))
         deals = [deal_view(ctx, d, await self.repo.get_listing(d["listing_id"])) for d in await self.repo.user_deals(ctx.user_id)]
         return web.json_response({"items": items, "deals": deals, "waiting": await self._waiting(ctx)})
 

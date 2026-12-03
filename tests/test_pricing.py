@@ -7,7 +7,7 @@ import pytest
 
 from repass import price_watch
 from repass.price_watch import PENDING_KEY, PriceError, PriceWatcher, next_run, parse_prices, parse_times
-from repass.money import fmt_money
+from repass.money import add_fee, advised_own, fmt_money
 from repass.pricing import DEFAULT_FIT_PRICES, advise
 from repass.repo import TZ, Repo, today_local
 
@@ -109,11 +109,23 @@ async def test_bot_suggests_a_price_and_the_seller_may_take_it(h):
     ask = texts(await walk_to_price(h))
     assert "Рекомендуемая цена" in ask and "1Fit" in ask and "или напишите свою" in ask and "нельзя" not in ask
     cb = h.button(SELLER, "Поставить")
+    use = [b.text for m in h.to(SELLER) for b in buttons_of(m) if "Поставить" in b.text][-1]
     assert cb == f"sl:advice:{a.recommended}"
-    # the advised price is the one buyers see: the commission (10% in the tests) is inside it
-    assert "Вы получите" in ask and "уже с комиссией Repass" in ask
-    assert f"Покупатели увидят: <b>{fmt_money(a.recommended)} сум" in texts(await h.click(SELLER, cb))
-    assert (await h.dp.storage.get_data(key=_key(h)))["draft"]["price"] == a.recommended
+    # the step asks what the seller wants to get, so the advice is that sum — a round one — and not the
+    # price buyers see: typed as it is or set with the button, the commission (10% in the tests) comes on
+    # top once and buyers see no more than the advised price
+    own = advised_own(a.recommended, 10)
+    shown = add_fee(own, 10)
+    assert own % 1000 == 0 and a.recommended - 1100 < shown <= a.recommended
+    assert f"Рекомендуемая цена: {fmt_money(own)} сум" in ask and use == f"✅ Поставить {fmt_money(own)} сум"
+    assert "получите вы" in ask and f"покупатель увидит {fmt_money(shown)} сум" in ask
+    done = texts(await h.click(SELLER, cb))
+    assert f"Покупатели увидят: <b>{fmt_money(shown)} сум" in done and f"Вы получите: <b>{fmt_money(own)} сум" in done
+    assert (await h.dp.storage.get_data(key=_key(h)))["draft"]["price"] == shown
+    # typing the advised number gives the very same price
+    await walk_to_price(h)
+    await h.send(SELLER, str(own))
+    assert (await h.dp.storage.get_data(key=_key(h)))["draft"]["price"] == shown
 
 
 async def test_bot_takes_any_price_the_seller_sets(h):
