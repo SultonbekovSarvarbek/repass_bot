@@ -286,3 +286,39 @@ async def test_safe_deal_in_the_mini_app(h, api):
     _, again = await api.call("POST", f"/api/listings/{lid}/deal", BUYER)
     _, no = await api.call("POST", f"/api/deals/{again['deal']['id']}/decline", SELLER)
     assert no["deal"]["status"] == "declined"
+
+
+# ------------------------------------------------------------------ statistics for the admins
+async def test_admin_sees_who_pressed_safe_deal(h, api):
+    from repass.bot.handlers.admin import render_contacts, render_safe_taps, render_stats
+    lid = await listing(h)
+    # BUYER presses the button in the chat and later sends a request; OTHER presses it in the Mini App and stops
+    await h.click(BUYER, f"sd:new:{lid}")
+    await h.click(BUYER, f"sd:new:{lid}")  # again within 10 minutes: the same press
+    await h.click(SELLER, f"sd:new:{lid}")  # the seller's own press is refused and not counted
+    assert (await api.call("POST", f"/api/listings/{lid}/contact", OTHER, {"action": "safe"}))[0] == 200
+    assert (await api.call("POST", f"/api/listings/{lid}/contact", ADMIN, {"action": "safe"}))[0] == 200
+    await agree(h, lid, price=1_500_000)
+    await h.repo.request_deal(lid, BUYER)
+    await h.click(BUYER, f"sd:new:{lid}")  # with a request sent the button only opens it: not a new press
+
+    stats = await h.repo.deal_stats(exclude=frozenset({ADMIN}))
+    assert (stats["s_today"], stats["s_7"], stats["s_30"], stats["s_all"]) == (2, 2, 2, 2)
+    assert (stats["s_people"], stats["s_no_deal"], stats["d_all"]) == (2, 1, 1)
+    assert (await h.repo.deal_stats())["s_people"] == 3  # the admin's own try, left out above
+    assert await h.repo.contact_counts(lid) == {"buyers": 3, "reached": 0}  # a press is not «reached the seller»
+    rows = {r["user_id"]: r for r in await h.repo.safe_tappers(exclude=frozenset({ADMIN}))}
+    assert set(rows) == {BUYER, OTHER} and (rows[BUYER]["deals"], rows[OTHER]["deals"]) == (1, 0)
+    assert rows[BUYER]["listings"] == str(lid) and rows[BUYER]["taps"] == 1
+
+    ctx = Ctx(h.repo, I18n(), h.cfg, {"id": ADMIN, "lang": "ru"})
+    text, markup = await render_stats(ctx)
+    assert "Нажатия на кнопку «Безопасная сделка через Repass»" in text and "• человек: 2" in text
+    assert "нажали, но заявку не отправили: 1 чел." in text and len(text) < 4096
+    assert any("Кто нажимал «Безопасная сделка» (2)" in b.text for row in markup.inline_keyboard for b in row)
+    who, _ = await render_safe_taps(ctx)
+    assert f'<a href="tg://user?id={BUYER}">Name{BUYER}</a> @user{BUYER} — 🛡 · №{lid}' in who
+    assert who.count("✅ заявку отправил") == 1 and who.count("— заявку не отправил") == 1
+    assert f"user{ADMIN}" not in who
+    assert "Кто нажимал «Безопасная сделка через Repass» (2)" in texts(await h.click(ADMIN, "ad:sdtaps:0:0:"))
+    assert f"@user{OTHER} — 🛡 ·" in (await render_contacts(ctx, await h.repo.get_listing(lid)))[0]

@@ -34,12 +34,12 @@ from ..config import Config
 from .. import ocr
 from ..payme import Payme
 from ..price_watch import PriceWatcher
-from ..money import fmt_money, round_k
+from ..money import add_fee, fmt_money, round_k
 from ..ocr import MAX_SCREENSHOTS
 from ..i18n import CITIES, LANGS, LEGACY_CITIES, I18n
 from ..repo import BUYER, DS, LK, LS, OS, SELLER, Repo, RepoError, today_local
 from ..pricing import DISCOUNT_PERCENT, LONG_DISCOUNT_PERCENT, advise
-from ..usage import card_end, remaining, usage
+from ..usage import card_end, installment_plan, remaining, usage
 from ..validators import (
     DESC_MAX,
     MAX_YEARS_AHEAD,
@@ -132,6 +132,10 @@ def public_view(listing: dict[str, Any], fit_prices: dict[int, int] | None = Non
     view["usage"] = usage(listing["start_date"], view["card_end_date"], today_local(), listing["tariff_days"])
     view["left"] = remaining(listing["end_date"], today_local())
     view["month_cost"] = month_cost(listing, fit_prices)
+    view["fee_on_top"] = bool(listing["fee_on_top"])  # the price has the commission of a safe deal in it
+    # the seller lets the buyer pay month by month: {months, monthly}, one payment for every month left
+    view["installment"] = installment_plan(listing["price"], listing["end_date"], today_local()) \
+        if listing["installment"] and listing["kind"] != LK.PROMO else None
     return view
 
 
@@ -179,6 +183,11 @@ def own_view(ctx: Ctx, listing: dict[str, Any]) -> dict[str, Any]:
         **public_view(listing, ctx.repo.fit_prices),
         # the seller's own answers, to edit them: never in the public view
         "promo_code": listing["promo_code"],
+        # what the seller gets in a safe deal: their own price when the commission is on top of it
+        "own_price": ctx.repo.split(listing).net,
+        "commission": ctx.repo.split(listing).commission,
+        "percent": ctx.repo.percent_for(listing["kind"]),
+        "installment_on": bool(listing["installment"]),  # their answer, also with too little time left to offer it
         "status": "expired" if expired else status,
         "reject_reason": listing["reject_reason"] if status == LS.REJECTED else None,
         "fee": listing["fee_amount"] or 0,
@@ -404,7 +413,10 @@ class WebApp:
         club = q.get("club", "")
         if club not in CLUBS:
             club = ""
-        rows, total = await self.repo.catalog(city or None, limit, offset, club=club or None)
+        pay = q.get("pay", "")  # how to pay: inst (month by month) | full (all at once only)
+        if pay not in Repo.PAY_FILTERS:
+            pay = ""
+        rows, total = await self.repo.catalog(city or None, limit, offset, club=club or None, pay=pay or None)
         cities = await self.repo.catalog_cities()
         clubs = await self.repo.catalog_clubs()
         return web.json_response({
@@ -412,6 +424,7 @@ class WebApp:
             "total": total,
             "city": city,
             "club": club,
+            "pay": pay,
             "cities": [{"code": code, "count": n} for code, n in cities],
             "clubs": [{"code": code, "count": n} for code, n in clubs],
         })
@@ -587,10 +600,11 @@ class WebApp:
         return await self._offer_json(ctx, offer)
 
     async def contact(self, request: web.Request) -> web.Response:
-        """A buyer tapped the seller's phone, Telegram, «Call» or «Offer my price»: the admin sees who and how often."""
+        """A buyer tapped the seller's phone, Telegram, «Call», «Offer my price» or «Safe deal through Repass»:
+        the admin sees who and how often."""
         ctx = request[CTX]
         action = (await self._json(request)).get("action")
-        if action not in ("call", "telegram", "copy", "offer"):
+        if action not in ("call", "telegram", "copy", "offer", "safe"):
             raise ApiError(400, "bad_request", "Bad request")
         listing_id = int(request.match_info["id"])
         if not self.repo.is_available(await self.repo.get_listing(listing_id)):
@@ -646,6 +660,10 @@ class WebApp:
         if kind not in LK.ALL or (kind == LK.PROMO and not existing and not self.cfg.promo_enabled):
             raise ApiError(400, "bad_kind", ctx.t("app.err.kind"), "kind")
         draft["kind"] = kind
+        # A new listing: the seller names their own price and the commission goes on top of it (the buyer
+        # pays it). One listed before that keeps the commission inside its price, also when it is edited.
+        draft["fee_on_top"] = bool(existing["fee_on_top"]) if existing else True
+        draft["installment"] = body.get("installment") is True and kind != LK.PROMO  # month by month
         if kind == LK.PROMO:
             draft["tariff"] = self._field(ctx, "tariff", parse_tariff, body.get("tariff"))  # what it gives
             draft["promo_code"] = self._field(ctx, "promo_code", parse_promo_code, body.get("promo_code"))
@@ -667,6 +685,8 @@ class WebApp:
             draft["price_auto"] = True
         else:
             draft["price"] = self._field(ctx, "price", parse_price, raw_price)
+            if draft["fee_on_top"]:  # the form sends the seller's own price: buyers see it with the commission
+                draft["price"] = add_fee(draft["price"], self.repo.percent_for(kind))
         # The seller's own price is taken as it is: no suggested price, no limits against 1Fit.
 
         # Up to 3 screenshots: {file_id, sig} for a new upload, "keep" for the ones already on the listing.

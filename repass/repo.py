@@ -14,6 +14,7 @@ from typing import Any
 import aiosqlite
 
 from .clubs import CLUBS, FIT, is_fit
+from .money import Commission, split_price
 from .pricing import DISCOUNT_PERCENT, advise, normalize_prices
 from .usage import with_bonus
 
@@ -149,7 +150,10 @@ CREATE TABLE IF NOT EXISTS listings (
     fee_paid_at               TEXT,               -- when the seller paid it
     fee_charge_id             TEXT,               -- Telegram's payment charge id: one payment, one listing
     deleted_at                TEXT,               -- the seller deleted it: hidden from them and the buyers, kept for the admins
-    terms_accepted_at         TEXT                -- when the seller ticked «I accept the offer and the commission»; NULL: listed before the tick
+    terms_accepted_at         TEXT,               -- when the seller ticked «I accept the offer and the commission»; NULL: listed before the tick
+    fee_on_top                INTEGER NOT NULL DEFAULT 0,  -- 1: ``price`` is the seller's own price + the commission, which the
+                                                           -- buyer pays; 0 (listed before that): the commission comes out of the price
+    installment               INTEGER NOT NULL DEFAULT 0   -- 1: the seller lets the buyer pay month by month; 0: all at once
 );
 CREATE INDEX IF NOT EXISTS ix_listings_catalog ON listings(status, end_date, city, published_at);
 CREATE INDEX IF NOT EXISTS ix_listings_seller ON listings(seller_id);
@@ -173,6 +177,7 @@ CREATE TABLE IF NOT EXISTS contact_events (
     listing_id  INTEGER NOT NULL,
     user_id     INTEGER NOT NULL,
     action      TEXT NOT NULL,                     -- view | call | telegram | copy | offer (pressed «Offer my price»)
+                                                   -- | safe (pressed «Safe deal through Repass»)
     created_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_contact_listing ON contact_events(listing_id, user_id);
@@ -413,6 +418,9 @@ class Repo:
                 await self.db.execute(f"ALTER TABLE listings ADD COLUMN {column} TEXT")
         if "deleted_at" not in columns:
             await self.db.execute("ALTER TABLE listings ADD COLUMN deleted_at TEXT")
+        for column in ("fee_on_top", "installment"):  # listings made before them: commission out of the price, paid at once
+            if column not in columns:
+                await self.db.execute(f"ALTER TABLE listings ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
         # Installment memberships cost monthly × payments left. Listings made before that rule get it once,
         # so the price, the catalog order and the nightly countdown agree (sold ones keep their history).
         if not await self._scalar("SELECT 1 FROM settings WHERE key='installment_price_v1'"):
@@ -520,8 +528,19 @@ class Repo:
                 and (self.promo_enabled or listing["kind"] != LK.PROMO))
 
     def percent_for(self, kind: str | None) -> int:
-        """The commission of a safe deal, the seller's: 15% for a membership, 30% for a promo code (the settings)."""
+        """The commission of a safe deal: 15% for a membership, 30% for a promo code (the settings)."""
         return self.promo_commission_percent if kind == LK.PROMO else self.commission_percent
+
+    def split(self, listing: dict[str, Any], price: int | None = None) -> Commission:
+        """What Repass and the seller get out of a price in a safe deal (the listing's own price by default):
+        the commission is inside a price that was listed with it on top, and taken out of an older one."""
+        return split_price(price or listing["price"], self.percent_for(listing.get("kind")), bool(listing.get("fee_on_top")))
+
+    @staticmethod
+    def _pay_fields(draft: dict[str, Any]) -> tuple[int, int]:
+        """fee_on_top, installment. Only a membership is paid month by month."""
+        return (int(bool(draft.get("fee_on_top"))),
+                int(bool(draft.get("installment")) and draft.get("kind") != LK.PROMO))
 
     @staticmethod
     def _check_draft(draft: dict[str, Any]) -> None:
@@ -620,7 +639,9 @@ class Repo:
     async def create_listing(self, seller_id: int, lang: str, draft: dict[str, Any], fee: int = 0,
                              accepted: bool = False) -> int:
         """``fee``: what the seller pays to place it; until then it waits as unpaid, unseen by the admins.
-        ``accepted``: the seller ticked «I accept the offer and the commission of a safe deal»."""
+        ``accepted``: the seller ticked «I accept the offer and the commission of a safe deal».
+        ``draft["fee_on_top"]``: the price already has the commission on top of the seller's own (the forms
+        do it for every new listing); ``draft["installment"]``: the buyer may pay month by month."""
         self._check_draft(draft)
         async with self.tx():
             ts = now_iso()
@@ -630,8 +651,8 @@ class Repo:
                        paid_in_full, monthly_payment, payments_left, price, price_negotiable,
                        description, screenshot_file_id, seller_name, seller_phone, commission_accepted_price,
                        commission_percent, price_auto, payments_as_of, screenshots, ocr, status, created_at, updated_at,
-                       fee_amount, bonus_days, club, long_discount)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)""",
+                       fee_amount, bonus_days, club, fee_on_top, installment, long_discount)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)""",
                 (
                     seller_id, lang, draft["city"], self._tariff(draft), self._end(draft), *self._kind_fields(draft),
                     draft["price"], int(bool(draft.get("price_negotiable"))),
@@ -639,7 +660,7 @@ class Repo:
                     draft["seller_name"], draft.get("seller_phone") or "", draft["price"],
                     self.percent_for(draft.get("kind")), *self._auto_fields(draft), *self._shots(draft)[1:],
                     LS.UNPAID if fee > 0 else LS.PENDING, ts, ts, fee if fee > 0 else None, self._bonus(draft),
-                    self._club(draft),
+                    self._club(draft), *self._pay_fields(draft),
                 ),
             )
             listing_id = cur.lastrowid
@@ -663,7 +684,7 @@ class Repo:
                        paid_in_full=?, monthly_payment=?, payments_left=?, price=?, price_negotiable=?, description=?,
                        screenshot_file_id=?, seller_name=?, seller_phone=?, commission_accepted_price=?, commission_percent=?,
                        price_auto=?, payments_as_of=?, screenshots=?, ocr=?, status=?, reject_reason=NULL, published_at=NULL, sale_reported_at=NULL, updated_at=?,
-                       bonus_days=?, club=?, long_discount=1
+                       bonus_days=?, club=?, installment=?, long_discount=1
                    WHERE id=?""",
                 (
                     lang, draft["city"], self._tariff(draft), self._end(draft), *self._kind_fields(draft), draft["price"],
@@ -671,7 +692,7 @@ class Repo:
                     draft.get("description") or "", self._shots(draft)[0],
                     draft["seller_name"], draft.get("seller_phone") or "", draft["price"],
                     self.percent_for(draft.get("kind")), *self._auto_fields(draft), *self._shots(draft)[1:],
-                    status, now_iso(), self._bonus(draft), self._club(draft), listing_id,
+                    status, now_iso(), self._bonus(draft), self._club(draft), self._pay_fields(draft)[1], listing_id,
                 ),
             )
             await self._log(listing_id, seller_id, "edited", price=draft["price"])
@@ -834,7 +855,8 @@ class Repo:
         return await self.get_listing(listing_id)
 
     # ---------------------------------------------------------- buyers reaching sellers
-    CONTACT_ACTIONS = ("view", "call", "telegram", "copy", "offer")  # offer: pressed «Offer my price»
+    # offer: pressed «Offer my price»; safe: pressed «Safe deal through Repass»
+    CONTACT_ACTIONS = ("view", "call", "telegram", "copy", "offer", "safe")
     CONTACT_REPEAT_SECONDS = 600  # the same tap again within 10 minutes is not a new contact
 
     async def log_contact(self, listing_id: int, user_id: int, action: str) -> bool:
@@ -859,7 +881,7 @@ class Repo:
             """SELECT e.user_id, u.username, u.tg_name, u.contact_name, u.contact_phone,
                       SUM(e.action='view') AS views, SUM(e.action='call') AS calls,
                       SUM(e.action='telegram') AS telegram, SUM(e.action='copy') AS copies,
-                      SUM(e.action='offer') AS offer_taps,
+                      SUM(e.action='offer') AS offer_taps, SUM(e.action='safe') AS safe_taps,
                       MIN(e.created_at) AS first_at, MAX(e.created_at) AS last_at
                FROM contact_events e LEFT JOIN users u ON u.id = e.user_id
                WHERE e.listing_id=? GROUP BY e.user_id ORDER BY last_at DESC LIMIT ?""", (listing_id, limit))
@@ -868,7 +890,7 @@ class Repo:
         """buyers: everyone who opened the contacts; reached: those who tapped the phone, Telegram or «Call»."""
         row = await self._one(
             """SELECT COUNT(DISTINCT user_id) AS buyers,
-                      COUNT(DISTINCT CASE WHEN action NOT IN ('view', 'offer') THEN user_id END) AS reached
+                      COUNT(DISTINCT CASE WHEN action NOT IN ('view', 'offer', 'safe') THEN user_id END) AS reached
                FROM contact_events WHERE listing_id=?""", (listing_id,))
         return {"buyers": row["buyers"] or 0, "reached": row["reached"] or 0}
 
@@ -1164,7 +1186,7 @@ class Repo:
     async def request_deal(self, listing_id: int, buyer_id: int) -> dict[str, Any]:
         """A buyer asks for a safe deal at the price the seller has agreed to («Offer my price»): without an
         agreed price there is nothing to ask for. The commission is fixed at today's rate and shown to the
-        seller, who still says yes or no to the deal itself: the commission is theirs."""
+        seller, who still says yes or no to the deal itself."""
         async with self.tx():
             listing = await self._on_sale(listing_id)
             if listing["seller_id"] == buyer_id:
@@ -1174,8 +1196,8 @@ class Repo:
             price = await self.deal_price(listing, buyer_id)
             if not price:
                 raise RepoError("no_price")
-            percent = self.percent_for(listing["kind"])
-            commission = (price * percent + 50) // 100
+            part = self.split(listing, price)  # on top of the seller's price, or out of it: as it was listed
+            percent, commission = part.percent, part.commission
             ts = now_iso()
             cur = await self.db.execute(
                 """INSERT INTO safe_deals(listing_id, buyer_id, seller_id, price, commission_percent, commission_amount,
@@ -1264,7 +1286,10 @@ class Repo:
                     closed.append(await self._set_deal(deal, None, DS.CANCELLED, close_reason="gone" if gone else "timeout"))
         return closed
 
-    async def deal_stats(self) -> dict[str, int]:
+    async def deal_stats(self, exclude: frozenset[int] = frozenset(), today: date | None = None) -> dict[str, int]:
+        """Safe deals for the admins' statistics, with the presses of «Safe deal through Repass»: how many
+        (today, 7 and 30 days), how many people, and how many of them never sent a request.
+        ``exclude``: the admins, who try the button themselves."""
         row = await self._one(
             """SELECT COUNT(*) AS d_all, COALESCE(SUM(status='requested'),0) AS d_requested,
                       COALESCE(SUM(status='accepted'),0) AS d_accepted, COALESCE(SUM(status='paid'),0) AS d_paid,
@@ -1272,7 +1297,33 @@ class Repo:
                       COALESCE(SUM(CASE WHEN status='done' THEN price END),0) AS d_turnover,
                       COALESCE(SUM(CASE WHEN status='done' THEN commission_amount END),0) AS d_commission
                FROM safe_deals""")
-        return dict(row)
+        today = today or today_local()
+        day = lambda n: (today - timedelta(days=n)).isoformat()  # noqa: E731
+        ex = tuple(exclude)
+        skip = f" AND user_id NOT IN ({','.join('?' * len(ex))})" if ex else ""
+
+        async def taps(since: str | None = None, what: str = "COUNT(*)") -> int:
+            where = "action='safe'" + (" AND date(created_at, '+5 hours')>=?" if since else "")  # Tashkent's days
+            return await self._scalar(f"SELECT {what} FROM contact_events WHERE {where}{skip}",
+                                      ((since,) if since else ()) + ex) or 0
+
+        no_deal = await self._scalar(
+            f"""SELECT COUNT(*) FROM (SELECT user_id FROM contact_events WHERE action='safe'{skip} GROUP BY user_id
+                    HAVING NOT EXISTS (SELECT 1 FROM safe_deals d WHERE d.buyer_id=contact_events.user_id))""", ex)
+        return {**dict(row), "s_today": await taps(day(0)), "s_7": await taps(day(6)), "s_30": await taps(day(29)),
+                "s_all": await taps(), "s_people": await taps(what="COUNT(DISTINCT user_id)"), "s_no_deal": no_deal or 0}
+
+    async def safe_tappers(self, exclude: frozenset[int] = frozenset(), limit: int = 30) -> list[dict[str, Any]]:
+        """Who pressed «Safe deal through Repass», the latest first: one row per person with how many times,
+        on which listings, when, and how many requests they sent in the end."""
+        ex = tuple(exclude)
+        skip = f" AND e.user_id NOT IN ({','.join('?' * len(ex))})" if ex else ""
+        return await self._all(
+            f"""SELECT e.user_id, u.username, u.tg_name, u.contact_name, u.contact_phone, COUNT(*) AS taps,
+                       GROUP_CONCAT(DISTINCT e.listing_id) AS listings, MAX(e.created_at) AS last_at,
+                       (SELECT COUNT(*) FROM safe_deals d WHERE d.buyer_id=e.user_id) AS deals
+                FROM contact_events e LEFT JOIN users u ON u.id = e.user_id
+                WHERE e.action='safe'{skip} GROUP BY e.user_id ORDER BY last_at DESC LIMIT ?""", (*ex, limit))
 
     # ---------------------------------------------------------------- catalog
     SOLD_SHOWN_DAYS = 30  # a sold listing stays in the catalog this long, marked «Sold», without contacts
@@ -1287,8 +1338,10 @@ class Repo:
                 and (listing["sale_reported_at"] or "") >= self._sold_since()
                 and (self.promo_enabled or listing["kind"] != LK.PROMO))
 
-    async def catalog(self, city: str | None, limit: int, offset: int,
-                      today: date | None = None, club: str | None = None) -> tuple[list[dict[str, Any]], int]:
+    PAY_FILTERS = ("inst", "full")  # the catalog's «how to pay» filter: month by month, or all at once only
+
+    async def catalog(self, city: str | None, limit: int, offset: int, today: date | None = None,
+                      club: str | None = None, pay: str | None = None) -> tuple[list[dict[str, Any]], int]:
         params: dict[str, Any] = {"st": LS.APPROVED, "today": (today or today_local()).isoformat(),
                                   "sold": LS.SOLD, "since": self._sold_since()}
         where = ("((status=:st AND end_date>=:today) OR (status=:sold AND sale_reported_at>=:since AND deleted_at IS NULL))"
@@ -1299,6 +1352,8 @@ class Repo:
         if club:
             where += " AND club=:club"
             params["club"] = club
+        if pay in self.PAY_FILTERS:
+            where += f" AND installment={1 if pay == 'inst' else 0}"
         total = await self._scalar(f"SELECT COUNT(*) FROM listings WHERE {where}", params)
         rows = await self._all(
             # Paid placements («✓ Checked») first, then the ones sold lately (buyers see deals happen here:

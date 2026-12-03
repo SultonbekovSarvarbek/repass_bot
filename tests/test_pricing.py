@@ -7,6 +7,7 @@ import pytest
 
 from repass import price_watch
 from repass.price_watch import PENDING_KEY, PriceError, PriceWatcher, next_run, parse_prices, parse_times
+from repass.money import fmt_money
 from repass.pricing import DEFAULT_FIT_PRICES, advise
 from repass.repo import TZ, Repo, today_local
 
@@ -109,7 +110,9 @@ async def test_bot_suggests_a_price_and_the_seller_may_take_it(h):
     assert "Рекомендуемая цена" in ask and "1Fit" in ask and "или напишите свою" in ask and "нельзя" not in ask
     cb = h.button(SELLER, "Поставить")
     assert cb == f"sl:advice:{a.recommended}"
-    assert "Цена: <b>" in texts(await h.click(SELLER, cb))
+    # the advised price is the one buyers see: the commission (10% in the tests) is inside it
+    assert "Вы получите" in ask and "уже с комиссией Repass" in ask
+    assert f"Покупатели увидят: <b>{fmt_money(a.recommended)} сум" in texts(await h.click(SELLER, cb))
     assert (await h.dp.storage.get_data(key=_key(h)))["draft"]["price"] == a.recommended
 
 
@@ -117,9 +120,9 @@ async def test_bot_takes_any_price_the_seller_sets(h):
     """No limits against 1Fit: dearer than 1Fit or very low, the seller's price goes as it is."""
     await walk_to_price(h)
     high = texts(await h.send(SELLER, "60 000 000"))
-    assert "Цена: <b>60\xa0000\xa0000 сум" in high and "не купят" not in high
+    assert "Вы получите: <b>60\xa0000\xa0000 сум" in high and "не купят" not in high
     data = await h.dp.storage.get_data(key=_key(h))
-    assert data["draft"]["price"] == 60_000_000
+    assert data["draft"]["price"] == 66_000_000  # what buyers see: the seller's price with the commission on top
 
 
 async def test_card_shows_the_whole_price_without_the_1fit_comparison(h):
@@ -129,7 +132,7 @@ async def test_card_shows_the_whole_price_without_the_1fit_comparison(h):
     await h.click(SELLER, "sl:skip:")
     await h.send(SELLER, "Алишер")
     preview = texts(await h.send(SELLER, contact="+998901112233"))
-    assert "💰 Цена: <b>2\xa0000\xa0000 сум</b>" in preview  # fully paid: the whole sum is the price
+    assert "💰 Цена: <b>2\xa0200\xa0000 сум</b>" in preview  # the whole sum buyers pay, the commission in it
     assert "В 1Fit те же" not in preview and "сэкономьте" not in preview  # no comparison with 1Fit on the card
     assert "в месяц" not in preview
 
@@ -154,7 +157,7 @@ async def test_api_advice_and_limit(h, api):  # noqa: F811
 
     # the seller's own price goes as it is, even dearer than 1Fit
     status, dear = await api.call("POST", "/api/listings", SELLER, draft(price="60 000 000"))
-    assert status == 201 and (await h.repo.get_listing(dear["id"]))["price"] == 60_000_000
+    assert status == 201 and (await h.repo.get_listing(dear["id"]))["price"] == 66_000_000
 
     status, made = await api.call("POST", "/api/listings", SELLER, draft())
     assert status == 201

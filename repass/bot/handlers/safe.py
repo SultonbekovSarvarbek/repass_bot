@@ -48,6 +48,7 @@ async def on_safe(call: CallbackQuery, callback_data: SafeCb, ctx: Ctx, notifier
             if mine:
                 await _edit(call, *await _card(ctx, mine))
                 return
+            await repo.log_contact(did, ctx.user_id, "safe")  # pressed the button: counted even if no request follows
             price = await repo.deal_price(listing, ctx.user_id)
             if not price:  # first a price the seller agrees to: «Offer my price», or the offer still waiting
                 waiting = await repo.open_offer(did, ctx.user_id)
@@ -56,8 +57,9 @@ async def on_safe(call: CallbackQuery, callback_data: SafeCb, ctx: Ctx, notifier
                 await _edit(call, ctx.t("safe.need_price", price=fmt_money(listing["price"])),
                             kb([step], [btn(ctx.t("common.back"), CardCb(id=did))]))
                 return
-            await _edit(call, ctx.t("safe.confirm", id=did, price=fmt_money(price),
-                                    percent=repo.percent_for(listing["kind"])),
+            # the commission: already inside a price listed with it on top, the seller's own on an older listing
+            await _edit(call, ctx.t("safe.confirm_top" if listing["fee_on_top"] else "safe.confirm", id=did,
+                                    price=fmt_money(price), percent=repo.percent_for(listing["kind"])),
                         kb([btn(ctx.t("safe.confirm_yes"), D("new!", did))], [btn(ctx.t("common.back"), CardCb(id=did))]))
         elif a == "new!":
             deal = await repo.request_deal(did, ctx.user_id)

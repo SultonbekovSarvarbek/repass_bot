@@ -27,6 +27,24 @@ def calc_commission(price: int, percent: int) -> Commission:
     return Commission(price=price, percent=percent, commission=commission, net=price - commission)
 
 
+def add_fee(own: int, percent: int) -> int:
+    """The price buyers see for a listing whose commission comes on top: the seller's own price + percent."""
+    return own + (own * percent + 50) // 100
+
+
+def fee_inside(price: int, percent: int) -> Commission:
+    """A price that already has the commission on top of the seller's own: 2 300 000 at 15% is 2 000 000
+    for the seller and 300 000 for Repass. The reverse of ``add_fee``, to the sum."""
+    net = (price * 100 + (100 + percent) // 2) // (100 + percent)
+    return Commission(price=price, percent=percent, commission=price - net, net=net)
+
+
+def split_price(price: int, percent: int, on_top: bool) -> Commission:
+    """What Repass and the seller get out of ``price`` in a safe deal: the commission was put on top of the
+    seller's price (listings made since the buyer pays it), or is taken out of it (older listings)."""
+    return fee_inside(price, percent) if on_top else calc_commission(price, percent)
+
+
 def round_k(amount: float) -> int:
     """465 287 -> 465 000: buyers read round sums, the last digits only get in the way."""
     return int(round(amount / 1000) * 1000)

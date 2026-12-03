@@ -19,7 +19,7 @@ from ..i18n import LANGS
 from ..money import fmt_money, round_k
 from ..pricing import Advice, advise
 from ..repo import LS, TZ, Repo, today_local
-from ..usage import remaining, span, with_bonus
+from ..usage import installment_plan, remaining, span, with_bonus
 from .callbacks import NOOP, LangCb
 from .context import Ctx
 
@@ -169,6 +169,10 @@ def listing_public(ctx: Ctx, data: dict[str, Any], listing_id: int | str = "—"
         text += ctx.t("card.negotiable")
     if data.get("fee_paid_at"):  # placement paid: Payme or confirmed by an admin
         text += ctx.t("card.verified")
+    plan = installment_plan(data.get("price") or 0, data["end_date"], today_local()) \
+        if data.get("installment") and not promo else None
+    if plan:  # the seller lets the buyer pay month by month: one payment for every month left
+        text += ctx.t("card.installment", months=plan["months"], monthly=fmt_money(plan["monthly"]))
     if not promo and data.get("bonus_days"):
         text += ctx.t("card.bonus", days=data["bonus_days"])
     if data.get("description"):

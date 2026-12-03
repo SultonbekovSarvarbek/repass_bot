@@ -40,7 +40,8 @@ async def create_listing(h, uid=SELLER, price="2 000 000"):
     await h.click(uid, "sl:freeze:no")
     await h.click(uid, "sl:bonus:0")
     calc = await h.send(uid, price)
-    assert "Нарх: <b>2\xa0000\xa0000 сўм" in texts(calc) and "комиссия" not in texts(calc).lower()
+    # the seller names what they want to get: buyers see it with the commission (10% in the tests) on top
+    assert "Сиз оласиз: <b>2\xa0000\xa0000 сўм" in texts(calc) and "Харидорлар кўради: <b>2\xa0200\xa0000 сўм" in texts(calc)
     await h.send(uid, "Қолган 7 ой, зал яқин")
     await h.send(uid, photo=True)
     await h.click(uid, "sl:shotsdone:")
@@ -48,7 +49,9 @@ async def create_listing(h, uid=SELLER, price="2 000 000"):
     preview = await h.send(uid, contact="+998901112233")
     pt = texts(preview)
     # a new listing: the offer and the commission of a safe deal are ticked before it is sent
-    assert "<b>10%</b> комиссияни сотувчи тўлайди" in pt and "Тўғридан-тўғри сотилганда комиссия йўқ" in pt
+    assert "Repass комиссияси <b>10%</b> нархингиз устига қўшилган" in pt and "уни харидор тўлайди" in pt
+    # what the platform takes in a safe deal and what is left for the seller, at the end of the form
+    assert "Repass комиссияси 10%: 200\xa0000 сўм" in pt and "сиз оласиз: <b>2\xa0000\xa0000 сўм</b>" in pt
     assert h.button(uid, "☐ Оферта ва 10% комиссияга розиман") == "sl:accept:"
     assert alerts(await h.click(uid, "sl:send:")) == ["Аввал оферта ва комиссияга розилигингизни белгиланг — «Юбориш» устидаги тугма."]
     await h.click(uid, "sl:accept:")
@@ -223,7 +226,7 @@ async def test_fee_paid_by_hand_through_the_operator(tmp_path):
         await h.click(ADMIN, "ad:appr:1:0:")
         await choose_lang(h, BUYER, "ru")
         lst = await h.send(BUYER, "🏋️ Все абонементы")
-        assert "№1 · 1Fit · 2\xa0000\xa0000 сум · ✔️" in [b.text for c in lst for b in buttons_of(c)]
+        assert "№1 · 1Fit · 2\xa0200\xa0000 сум · ✔️" in [b.text for c in lst for b in buttons_of(c)]
         assert "✔️ <b>Проверено</b>" in texts(await h.click(BUYER, "card:1:0:"))
     finally:
         await h.stop()
@@ -305,12 +308,12 @@ async def test_wizard_navigation_and_validation(h):
     await h.click(SELLER, "sl:edit:")
     await h.click(SELLER, "sl:field:price")
     changed = await h.send(SELLER, "2 500 000")
-    assert "Цена: <b>2\xa0500\xa0000 сум" in texts(changed)
+    assert "Вы получите: <b>2\xa0500\xa0000 сум" in texts(changed) and "Покупатели увидят: <b>2\xa0750\xa0000 сум" in texts(changed)
     assert "📤 Отправить" in str([c.reply_markup for c in changed])
     await h.click(SELLER, "sl:accept:")
     await h.click(SELLER, "sl:send:")
     listing = await h.repo.get_listing(1)
-    assert listing["price"] == 2_500_000 and listing["status"] == LS.PENDING
+    assert listing["price"] == 2_750_000 and listing["fee_on_top"] and listing["status"] == LS.PENDING
     assert listing["description"] == "" and listing["screenshot_file_id"] is None
     # main-menu buttons work from anywhere and cancel the wizard
     await h.send(SELLER, "➕ Продать абонемент")
@@ -419,12 +422,13 @@ async def test_installments_are_not_asked(h):
     await h.click(SELLER, "sl:skip:")
     await h.send(SELLER, "Алишер")
     preview = texts(await h.send(SELLER, contact="+998901112233"))
-    assert "💰 Цена: <b>3\xa0000\xa0000 сум</b>" in preview and "ассрочк" not in preview
+    assert "💰 Цена: <b>3\xa0300\xa0000 сум</b>" in preview and "вы получаете: <b>3\xa0000\xa0000 сум</b>" in preview
+    assert "ассрочк" not in preview  # the seller's own bank installment is not asked; paying month by month is a button
     await h.click(SELLER, "sl:accept:")
     await h.click(SELLER, "sl:send:")
     listing = (await h.repo.seller_listings(SELLER, 10, 0))[0][0]
     assert (listing["paid_in_full"], listing["monthly_payment"], listing["payments_left"]) == (1, None, None)
-    assert (listing["freeze_days"], listing["price"]) == (20, 3_000_000)
+    assert (listing["freeze_days"], listing["price"]) == (20, 3_300_000)
 
 
 async def test_the_1fit_tariff_is_not_asked(h):
@@ -447,7 +451,7 @@ async def test_back_through_the_membership_steps(h):
     assert "Шаг 4/8" in texts(await h.send(SELLER, END))
     assert "бонусные дни" in texts(await h.click(SELLER, "sl:freeze:no"))
     ask_price = texts(await h.click(SELLER, "sl:bonus:0"))
-    assert "Шаг 5/8" in ask_price and "больше он ничего не доплачивает" in ask_price
+    assert "Шаг 5/8" in ask_price and "Сколько вы хотите получить" in ask_price and "Комиссия Repass 10% добавится сверху" in ask_price
     assert "бонусные дни" in texts(await h.click(SELLER, "sl:back:"))  # back to the bonus days
     assert "Шаг 4/8" in texts(await h.click(SELLER, "sl:back:"))  # back to the freeze question
     assert "Шаг 3/8" in texts(await h.click(SELLER, "sl:back:"))  # then the end date
@@ -464,9 +468,9 @@ async def test_promo_code_wizard(h):
     assert "Шаг 4/8" in ask_code and "Сам промокод" in ask_code  # no start date, no payment question
     assert "одно слово" in texts(await h.send(SELLER, "два слова"))
     ask_price = texts(await h.send(SELLER, "FIT-2026"))
-    assert "Цена промокода" in ask_price and "%" not in ask_price
+    assert "получить за промокод" in ask_price and "Комиссия Repass 30%" in ask_price
     calc = texts(await h.send(SELLER, "100 000"))
-    assert "Цена: <b>100\xa0000 сум" in calc
+    assert "Вы получите: <b>100\xa0000 сум" in calc and "Покупатели увидят: <b>130\xa0000 сум" in calc
     assert "Шаг 5/8" in texts(await h.click(SELLER, "sl:back:"))  # from the description back to the price
     await h.send(SELLER, "100 000")
     await h.click(SELLER, "sl:skip:")
@@ -478,7 +482,7 @@ async def test_promo_code_wizard(h):
     await h.click(SELLER, "sl:accept:")
     await h.click(SELLER, "sl:send:")
     listing = (await h.repo.seller_listings(SELLER, 10, 0))[0][0]
-    assert (listing["kind"], listing["promo_code"], listing["price"]) == ("promo", "FIT-2026", 100_000)
+    assert (listing["kind"], listing["promo_code"], listing["price"]) == ("promo", "FIT-2026", 130_000)
 
 
 async def test_preview_says_what_the_seller_gives(h):
@@ -548,7 +552,7 @@ async def test_other_club_membership_has_no_1fit_questions(h):
     await h.click(SELLER, "sl:accept:")
     await h.click(SELLER, "sl:send:")
     listing = await h.repo.get_listing(1)
-    assert (listing["club"], listing["tariff_days"], listing["paid_in_full"], listing["price"]) == ("ufc", None, 1, 3_000_000)
+    assert (listing["club"], listing["tariff_days"], listing["paid_in_full"], listing["price"]) == ("ufc", None, 1, 3_300_000)
     await h.click(ADMIN, "ad:appr:1:0:")
 
     # buyers: the club on the list, a club filter that keeps the city
@@ -612,11 +616,11 @@ async def test_alert_buyer_hears_about_a_matching_listing(h):
     await choose_lang(h, other_club, "ru")
     await h.click(other_club, "al:price:ozone.tashkent-0")
 
-    await create_listing(h)  # Tashkent, 2 000 000
+    await create_listing(h)  # Tashkent, 2 000 000 for the seller: 2 200 000 for buyers
     calls = await h.click(ADMIN, "ad:appr:1:0:")
     hits = [c for c in calls if "Новый абонемент по вашему запросу" in texts([c]) or "янги абонемент" in texts([c])]
     assert [c.chat_id for c in hits] == [BUYER]
-    assert "Объявление №1" in texts(hits) and "2\xa0000\xa0000 сум" in texts(hits)
+    assert "Объявление №1" in texts(hits) and "2\xa0200\xa0000 сум" in texts(hits)
     assert h.button(BUYER, "Открыть объявление") == "card:1:0:"
     assert await h.repo.claim_alerts(1) == []  # published again after an edit: nobody hears twice
 

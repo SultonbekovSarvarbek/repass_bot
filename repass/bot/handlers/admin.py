@@ -46,7 +46,7 @@ def A(action: str, id: int = 0, page: int = 0, extra: str = "") -> AdmCb:  # noq
 
 
 # ------------------------------------------------------------------ rendering
-CONTACT_ICONS = (("calls", "📞"), ("telegram", "✈️"), ("copies", "📋"), ("offer_taps", "💬"))
+CONTACT_ICONS = (("calls", "📞"), ("telegram", "✈️"), ("copies", "📋"), ("offer_taps", "💬"), ("safe_taps", "🛡"))
 
 
 def buyer_link(row: dict) -> str:
@@ -338,15 +338,30 @@ async def render_stats(ctx: Ctx) -> tuple[str, InlineKeyboardMarkup]:
     visits = ctx.t("admin.stats.visits", **{k: x for k, x in v.items() if k not in ("days", "since")}, days=days,
                    since=fmt_date(v["since"]) if v["since"] else "—")
     offers = ctx.t("admin.stats.offers", **await ctx.repo.offer_stats(exclude=ctx.cfg.admin_ids))
-    d = await ctx.repo.deal_stats()
+    d = await ctx.repo.deal_stats(exclude=ctx.cfg.admin_ids)
     offers += "\n\n" + ctx.t("admin.stats.safe", **{**d, "d_turnover": fmt_money(d["d_turnover"]),
                                                     "d_commission": fmt_money(d["d_commission"])})
     _, nopay = await ctx.repo.fee_debtors(0, 0)
     return ctx.t("admin.stats", **{**s, "fees": fmt_money(s["fees"])}) + "\n\n" + offers + "\n\n" + visits, kb(
         [btn(ctx.t("admin.nopay.btn", n=nopay["listings"]), A("lst", extra=NOPAY))],
+        [btn(ctx.t("admin.safe_taps.btn", n=d["s_people"]), A("sdtaps"))],
         [btn(ctx.t("admin.stats.refresh"), A("stats"))],
         [btn(ctx.t("admin.btn.home"), A("home"))],
     )
+
+
+async def render_safe_taps(ctx: Ctx) -> tuple[str, InlineKeyboardMarkup]:
+    """Who pressed «Safe deal through Repass»: the people to write to, the latest first."""
+    rows = await ctx.repo.safe_tappers(exclude=ctx.cfg.admin_ids)
+    lines = [ctx.t("admin.safe_taps.title", n=len(rows))]
+    for r in rows:
+        listings = ", ".join(f"№{x}" for x in sorted(map(int, r["listings"].split(","))))
+        line = f"• {buyer_link(r)} — 🛡{r['taps'] if r['taps'] > 1 else ''} · {listings} · {fmt_dt(r['last_at'])}"
+        if r["contact_phone"]:
+            line += f" · {esc(r['contact_phone'])}"
+        lines.append(line + " · " + ctx.t("admin.safe_taps.sent" if r["deals"] else "admin.safe_taps.not_sent"))
+    lines.append(ctx.t("admin.safe_taps.legend" if rows else "admin.safe_taps.empty"))
+    return "\n".join(lines), kb([btn(ctx.t("admin.back"), A("stats")), btn(ctx.t("admin.btn.home"), A("home"))])
 
 
 def confirm_kb(ctx: Ctx, yes: AdmCb, no: AdmCb) -> InlineKeyboardMarkup:
@@ -421,6 +436,9 @@ async def on_admin(call: CallbackQuery, callback_data: AdmCb, state: FSMContext,
         elif a == "stats":
             await call.answer()
             await _show(call, *await render_stats(ctx))
+        elif a == "sdtaps":
+            await call.answer()
+            await _show(call, *await render_safe_taps(ctx))
         elif a == "sdl":
             await call.answer()
             await _show(call, *await render_deals(ctx, extra == "old", max(0, page)))

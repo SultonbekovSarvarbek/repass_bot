@@ -143,7 +143,8 @@ async def test_create_listing_goes_to_moderation_and_notifies_admin(h, api):
     assert listing["terms_accepted_at"]  # when it was ticked: kept with the listing, shown to the admins
     await h.repo.set_lang(ADMIN, "ru")
     assert "Оферта и комиссия приняты:" in texts(await h.click(ADMIN, f"ad:open:{data['id']}:0:"))
-    assert listing["status"] == LS.PENDING and listing["price"] == 2_000_000
+    # the form sends the seller's own price: buyers see it with the commission (10% in the tests) on top
+    assert listing["status"] == LS.PENDING and (listing["price"], listing["fee_on_top"]) == (2_200_000, 1)
     assert listing["seller_phone"] == "+998901112233" and listing["fee_amount"] is None  # payments are off
     assert f"№{data['id']}" in h.texts_to(ADMIN)
     assert h.button(ADMIN, "Открыть").startswith(f"ad:open:{data['id']}:")
@@ -208,7 +209,8 @@ async def test_catalog_shows_only_public_fields(h, api):
     for item in cat["items"]:
         assert set(item) == {"id", "city", "tariff", "end_date", "start_date", "usage", "price", "price_negotiable",
                              "description", "kind", "left",
-                             "month_cost", "tariff_days", "freeze_days", "bonus_days", "card_end_date", "sold", "club", "verified"}
+                             "month_cost", "tariff_days", "freeze_days", "bonus_days", "card_end_date", "sold", "club", "verified",
+                             "fee_on_top", "installment"}
         # The 1Fit tariff is not asked any more: whatever an old app sends is not stored.
         assert item["start_date"] is None and item["tariff_days"] is None
     _, only = await api.call("GET", "/api/catalog?city=samarkand", BUYER)
@@ -249,7 +251,7 @@ async def test_edit_sends_back_to_moderation(h, api):
     status, data = await api.call("PUT", f"/api/listings/{lid}", SELLER, draft(price="1 500 000"))
     assert status == 200
     listing = await h.repo.get_listing(lid)
-    assert (listing["status"], listing["price"], listing["published_at"]) == (LS.PENDING, 1_500_000, None)
+    assert (listing["status"], listing["price"], listing["published_at"]) == (LS.PENDING, 1_650_000, None)
     assert "повторной модерации" in h.texts_to(ADMIN)
     _, cat = await api.call("GET", "/api/catalog", BUYER)
     assert cat["total"] == 0
@@ -422,12 +424,12 @@ async def test_installments_are_not_asked_or_shown(h, api):
     inst = await publish(h, api, paid_in_full=False, monthly_payment=500_000, payments_left="9")
     stored = await h.repo.get_listing(inst)
     assert (stored["paid_in_full"], stored["monthly_payment"], stored["payments_left"]) == (1, None, None)
-    assert stored["price"] == 2_000_000
+    assert stored["price"] == 2_200_000 and not stored["installment"]
     plain = await publish(h, api, paid_in_full=None)  # and nothing sent is fine too
     assert (await h.repo.get_listing(plain))["paid_in_full"] == 1
     hidden = {"paid_in_full", "monthly_payment", "payments_left", "price_total"}
     _, card = await api.call("GET", f"/api/listings/{inst}", BUYER)
-    assert card["listing"]["price"] == 2_000_000 and not hidden & set(card["listing"])
+    assert card["listing"]["price"] == 2_200_000 and not hidden & set(card["listing"])
     _, mine = await api.call("GET", f"/api/listings/{inst}", SELLER)
     assert not hidden & set(mine["listing"])
     _, boot = await api.call("GET", "/api/bootstrap", SELLER)

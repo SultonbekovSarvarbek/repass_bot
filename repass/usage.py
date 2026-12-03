@@ -59,3 +59,19 @@ def usage(start_iso: str | None, end_iso: str, today: date, plan_days: int | Non
     else:
         unit, total, used = "d", total_days, used_days
     return {"used": used, "total": total, "unit": unit, "pct": round(used_days * 100 / total_days)}
+
+
+INSTALLMENT_MIN_MONTHS = 2  # with less time left there is nothing to spread
+
+
+def installment_months(end_iso: str, today: date) -> int:
+    """In how many monthly payments a membership can be paid: one for every month still left; 0 when
+    less than two months are left."""
+    left = remaining(end_iso, today)
+    return left["n"] if left["unit"] == "m" and left["n"] >= INSTALLMENT_MIN_MONTHS else 0
+
+
+def installment_plan(price: int, end_iso: str, today: date) -> dict[str, int] | None:
+    """«3 payments of 766 667»: the price spread evenly over the months left, each payment rounded up to a sum."""
+    months = installment_months(end_iso, today)
+    return {"months": months, "monthly": -(-price // months)} if months and price > 0 else None

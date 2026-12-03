@@ -12,11 +12,11 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from ...clubs import CLUBS, FIT, club_name, is_fit
 from ...i18n import CITIES
 from ... import ocr
-from ...money import fmt_money
+from ...money import add_fee, fee_inside, fmt_money
 from ...ocr import MAX_SCREENSHOTS
 from ...price_watch import PriceWatcher
 from ...repo import LK, LS, Repo, RepoError, today_local
-from ...usage import card_end, with_bonus
+from ...usage import card_end, installment_months, with_bonus
 from ...validators import (
     DESC_MAX,
     TARIFF_PLANS,
@@ -151,6 +151,8 @@ def prompt(ctx: Ctx, data: dict, step: str) -> str:
     key = PROMO_TEXTS.get(step) if _kind(data) == LK.PROMO else None
     if step == "price" and _kind(data) == LK.MEMBERSHIP and not is_fit(data.get("draft") or {}):
         key = "sell.ask_price_club"  # no price worked out for other clubs: the seller names it
+    if step == "price" and _on_top(data):  # the seller names what they want to get: the commission goes on top
+        return step_title(ctx, data, step) + ctx.t((key or "sell.ask_price") + "_top", percent=_percent(ctx, data))
     return step_title(ctx, data, step) + ctx.t(key or f"sell.ask_{step}", max=DESC_MAX)  # «до 500 символов»
 
 
@@ -217,7 +219,12 @@ def _advice(ctx: Ctx, data: dict):
 
 def _advice_part(ctx: Ctx, data: dict) -> str:
     a = _advice(ctx, data)
-    return "\n\n" + advice_text(ctx, a) if a else ""
+    if not a:
+        return ""
+    text = "\n\n" + advice_text(ctx, a)
+    if _on_top(data):  # the advice is the price buyers see: what the seller gets out of it
+        text += ctx.t("advice.top_note", own=fmt_money(fee_inside(a.recommended, _percent(ctx, data)).net))
+    return text
 
 
 def _advice_rows(ctx: Ctx, data: dict) -> list:
@@ -280,8 +287,14 @@ def preview_text(ctx: Ctx, data: dict, fee: int = 0) -> str:
     if _kind(data) == LK.MEMBERSHIP and d.get("end_date"):
         # «You give the buyer 52 days — until 13 January 2027»: what the price is for, in plain words
         parts.insert(2, ctx.t("sell.giving", left=left_text(ctx, shown["end_date"]), date=fmt_day(ctx, shown["end_date"])))
+    if _on_top(data) and d.get("price"):
+        # what the platform takes in a safe deal, and what is left for the seller
+        part = fee_inside(d["price"], _percent(ctx, data))
+        parts.append(ctx.t("sell.fee_block", price=fmt_money(part.price), percent=part.percent,
+                           commission=fmt_money(part.commission), own=fmt_money(part.net)))
     if data.get("mode") != "edit":  # a new listing: what the tick under the preview is about, with the documents
-        parts.append(ctx.t("sell.accept_note", percent=_percent(ctx, data)) + legal_links(ctx))
+        parts.append(ctx.t("sell.accept_note_top" if _on_top(data) else "sell.accept_note",
+                           percent=_percent(ctx, data)) + legal_links(ctx))
     return "\n\n".join(parts)
 
 
@@ -297,6 +310,18 @@ def _percent(ctx: Ctx, data: dict) -> int:
     return ctx.repo.percent_for((data.get("draft") or {}).get("kind"))
 
 
+def _on_top(data: dict) -> bool:
+    """The commission goes on top of the seller's own price and the buyer pays it: every new listing.
+    One listed before that keeps the commission inside its price, also when it is edited."""
+    return bool((data.get("draft") or {}).get("fee_on_top"))
+
+
+def _can_split(data: dict) -> bool:
+    """Month by month is offered for a membership with at least two months left."""
+    d = draft_shown(data.get("draft") or {})
+    return _kind(data) == LK.MEMBERSHIP and bool(d.get("end_date")) and installment_months(d["end_date"], today_local()) > 0
+
+
 def preview_kb(ctx: Ctx, data: dict, fee: int = 0) -> InlineKeyboardMarkup:
     negotiable = bool((data.get("draft") or {}).get("price_negotiable"))
     send = ctx.t("sell.send")  # always «to moderation»: the fee is paid on the next screen
@@ -304,8 +329,13 @@ def preview_kb(ctx: Ctx, data: dict, fee: int = 0) -> InlineKeyboardMarkup:
     if data.get("mode") != "edit":  # a new listing: the seller ticks the offer and the commission first
         accept = [btn(ctx.t("sell.accept_on" if data.get("terms_ok") else "sell.accept_off", percent=_percent(ctx, data)),
                       SellCb(action="accept"))]
+    pay = None
+    if _can_split(data):  # how the buyer may pay: all at once only, or month by month
+        split = bool((data.get("draft") or {}).get("installment"))
+        pay = [btn(ctx.t("sell.pay_inst" if split else "sell.pay_full"), SellCb(action="pay"))]
     return kb(
         [btn(ctx.t("sell.negotiable_on" if negotiable else "sell.negotiable_off"), SellCb(action="negotiable"))],
+        pay,
         accept,
         [btn(send, SellCb(action="send"))],
         [btn(ctx.t("sell.edit"), SellCb(action="edit")), btn(ctx.t("sell.cancel"), SellCb(action="cancel"))],
@@ -350,11 +380,12 @@ async def menu_sell(message: Message, state: FSMContext, ctx: Ctx, price_watcher
     await state.clear()
     price_watcher.refresh_soon()  # today's 1Fit prices are ready by the time the price is worked out
     if not ctx.cfg.promo_enabled:  # promo codes are hidden: only a membership can be sold
-        await state.set_data({"mode": "new", "draft": {"kind": LK.MEMBERSHIP}, "auto_price": ctx.cfg.auto_price})
+        await state.set_data({"mode": "new", "draft": {"kind": LK.MEMBERSHIP, "fee_on_top": True},
+                              "auto_price": ctx.cfg.auto_price})
         await message.answer(ctx.t("sell.intro_membership") + _fee_intro(ctx), reply_markup=main_menu(ctx))
         await ask(message, state, ctx, "club")
         return
-    await state.set_data({"mode": "new", "draft": {}, "auto_price": ctx.cfg.auto_price})
+    await state.set_data({"mode": "new", "draft": {"fee_on_top": True}, "auto_price": ctx.cfg.auto_price})
     await message.answer(ctx.t("sell.intro") + _fee_intro(ctx), reply_markup=main_menu(ctx))
     await ask(message, state, ctx, "kind")
 
@@ -364,7 +395,7 @@ async def start_edit(message: Message, state: FSMContext, ctx: Ctx, listing: dic
     draft = {k: listing[k] for k in (
         "city", "tariff", "end_date", "start_date", "price", "price_negotiable", "description", "screenshot_file_id",
         "seller_name", "seller_phone", "kind", "promo_code", "tariff_days", "freeze_days",
-        "club",
+        "club", "fee_on_top", "installment",
     )}
     draft["tariff_days"] = None  # the 1Fit tariff is not asked any more: it cannot be changed, so it does not hold the dates
     draft["has_freeze"] = bool(listing["freeze_days"])
@@ -605,13 +636,22 @@ async def on_price_advice(call: CallbackQuery, callback_data: SellCb, state: FSM
         return
     await call.answer()
     await call.message.edit_reply_markup(reply_markup=None)
-    await _set_price(call.message, state, ctx, a.recommended)
+    await _set_price(call.message, state, ctx, a.recommended, public=True)
 
 
-async def _set_price(message: Message, state: FSMContext, ctx: Ctx, price: int) -> None:
-    """Whatever the seller asks: no suggested price, no limits against 1Fit."""
-    await draft_update(state, price=price)
-    await message.answer(ctx.t("sell.price_set", price=fmt_money(price)))
+async def _set_price(message: Message, state: FSMContext, ctx: Ctx, price: int, public: bool = False) -> None:
+    """Whatever the seller asks: no suggested price, no limits against 1Fit. A new listing keeps the price
+    buyers see: the seller's own with the commission on top (``public``: the advised price already is one)."""
+    data = await state.get_data()
+    if not _on_top(data):
+        await draft_update(state, price=price)
+        await message.answer(ctx.t("sell.price_set", price=fmt_money(price)))
+    else:
+        percent = _percent(ctx, data)
+        shown = price if public else add_fee(price, percent)
+        await draft_update(state, price=shown)
+        await message.answer(ctx.t("sell.price_set_top", price=fmt_money(shown), percent=percent,
+                                   own=fmt_money(fee_inside(shown, percent).net)))
     await advance(message, state, ctx, "price")
 
 
@@ -792,6 +832,17 @@ async def on_negotiable(call: CallbackQuery, state: FSMContext, ctx: Ctx) -> Non
     """Fixed or negotiable price: shown to buyers next to the price."""
     data = await state.get_data()
     await draft_update(state, price_negotiable=not (data.get("draft") or {}).get("price_negotiable"))
+    data = await state.get_data()
+    fee = await fee_due(ctx, data)
+    await call.answer()
+    await call.message.edit_text(preview_text(ctx, data, fee), reply_markup=preview_kb(ctx, data, fee))
+
+
+@router.callback_query(SellForm.preview, SellCb.filter(F.action == "pay"))
+async def on_pay_mode(call: CallbackQuery, state: FSMContext, ctx: Ctx) -> None:
+    """All at once only, or month by month: buyers see it on the listing and filter the catalog by it."""
+    data = await state.get_data()
+    await draft_update(state, installment=_can_split(data) and not (data.get("draft") or {}).get("installment"))
     data = await state.get_data()
     fee = await fee_due(ctx, data)
     await call.answer()
