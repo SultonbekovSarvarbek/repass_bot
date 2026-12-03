@@ -119,7 +119,8 @@ def seller_view(listing: dict[str, Any], seller: dict[str, Any] | None) -> dict[
 def public_view(listing: dict[str, Any], fit_prices: dict[int, int] | None = None) -> dict[str, Any]:
     """What a buyer sees in the list — the contacts come with the listing itself, the screenshot never."""
     view = {k: listing[k] for k in ("id", "city", "tariff", "end_date", "start_date", "price", "description")}
-    view["price_negotiable"] = bool(listing["price_negotiable"])
+    # «negotiable» is said only of listings made before the commission went on top: new ones say how to pay
+    view["price_negotiable"] = bool(listing["price_negotiable"]) and not listing["fee_on_top"]
     view["kind"] = listing["kind"]  # the promo code itself is never public
     view["club"] = listing["club"] or FIT  # whose membership: 1fit, ozone, embassy, ufc
     view["verified"] = bool(listing["fee_paid_at"])  # the listing fee is paid: shown as «✓ Checked»
@@ -667,6 +668,8 @@ class WebApp:
         # A new listing: the seller names their own price and the commission goes on top of it (the buyer
         # pays it). One listed before that keeps the commission inside its price, also when it is edited.
         draft["fee_on_top"] = bool(existing["fee_on_top"]) if existing else True
+        if draft["fee_on_top"]:  # «negotiable» is no longer asked: only a listing made before that keeps it
+            draft["price_negotiable"] = False
         draft["installment"] = body.get("installment") is True and kind != LK.PROMO  # month by month
         if kind == LK.PROMO:
             draft["tariff"] = self._field(ctx, "tariff", parse_tariff, body.get("tariff"))  # what it gives

@@ -322,7 +322,6 @@ def _can_split(data: dict) -> bool:
 
 
 def preview_kb(ctx: Ctx, data: dict, fee: int = 0) -> InlineKeyboardMarkup:
-    negotiable = bool((data.get("draft") or {}).get("price_negotiable"))
     send = ctx.t("sell.send")  # always «to moderation»: the fee is paid on the next screen
     accept = None
     if data.get("mode") != "edit":  # a new listing: the seller ticks the offer and the commission first
@@ -332,8 +331,12 @@ def preview_kb(ctx: Ctx, data: dict, fee: int = 0) -> InlineKeyboardMarkup:
     if _can_split(data):  # how the buyer may pay: all at once only, or month by month
         split = bool((data.get("draft") or {}).get("installment"))
         pay = [btn(ctx.t("sell.pay_inst" if split else "sell.pay_full"), SellCb(action="pay"))]
+    negotiable = None
+    if not _on_top(data):  # a listing made before the commission went on top keeps «negotiable / fixed»
+        on = bool((data.get("draft") or {}).get("price_negotiable"))
+        negotiable = [btn(ctx.t("sell.negotiable_on" if on else "sell.negotiable_off"), SellCb(action="negotiable"))]
     return kb(
-        [btn(ctx.t("sell.negotiable_on" if negotiable else "sell.negotiable_off"), SellCb(action="negotiable"))],
+        negotiable,
         pay,
         accept,
         [btn(send, SellCb(action="send"))],
@@ -831,8 +834,12 @@ async def on_phone(message: Message, state: FSMContext, ctx: Ctx) -> None:
 # ------------------------------------------------------------------ preview actions
 @router.callback_query(SellForm.preview, SellCb.filter(F.action == "negotiable"))
 async def on_negotiable(call: CallbackQuery, state: FSMContext, ctx: Ctx) -> None:
-    """Fixed or negotiable price: shown to buyers next to the price."""
+    """Fixed or negotiable price, shown to buyers next to the price: only on a listing made before the
+    commission went on top. New ones say how to pay instead."""
     data = await state.get_data()
+    if _on_top(data):
+        await call.answer(ctx.t("common.stale"), show_alert=True)
+        return
     await draft_update(state, price_negotiable=not (data.get("draft") or {}).get("price_negotiable"))
     data = await state.get_data()
     fee = await fee_due(ctx, data)

@@ -64,9 +64,7 @@ async def create_listing(h, uid=SELLER, price="2 000 000"):
     end = today_local() + timedelta(days=200)
     month = "январь феврал март апрел май июн июл август сентябр октябр ноябр декабр".split()[end.month - 1]
     assert f"Амал қилиш муддати: {end.day} {month} {end.year} гача" in pt  # words, not 07.05.2027
-    toggled = texts(await h.click(uid, "sl:negotiable:"))
-    assert "сўм</b> · <i>келишилади</i>" in toggled
-    await h.click(uid, "sl:negotiable:")  # back to a fixed price
+    assert not any("келишилади" in b.text for m in h.to(uid) for b in buttons_of(m))  # a new listing: no «negotiable» switch
     return await h.click(uid, "sl:send:")
 
 

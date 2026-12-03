@@ -118,16 +118,21 @@ async def test_catalog_is_sorted_cheapest_first(h, api):
     assert [x["id"] for x in cat["items"]] == [low, mid, high]
 
 
-async def test_negotiable_price_is_saved_and_shown(h, api):
-    fixed = await publish(h, api)
-    negotiable = await publish(h, api, price_negotiable=True)
-    assert (await h.repo.get_listing(fixed))["price_negotiable"] == 0
-    assert (await h.repo.get_listing(negotiable))["price_negotiable"] == 1
+async def test_only_old_listings_are_negotiable_or_fixed(h, api):
+    """A new listing says how to pay instead: whatever the app sends, «negotiable» is not saved. One made
+    before the commission went on top keeps it — shown to buyers, switched on and off when it is edited."""
+    new = await publish(h, api, price_negotiable=True)
+    old = await publish(h, api)
+    await h.repo.db.execute("UPDATE listings SET fee_on_top=0, price_negotiable=1 WHERE id=?", (old,))
+    await h.repo.db.commit()
+    assert (await h.repo.get_listing(new))["price_negotiable"] == 0
     _, cat = await api.call("GET", "/api/catalog", BUYER)
-    assert {x["id"]: x["price_negotiable"] for x in cat["items"]} == {fixed: False, negotiable: True}
+    assert {x["id"]: (x["price_negotiable"], x["fee_on_top"]) for x in cat["items"]} == {new: (False, True), old: (True, False)}
+    status, _ = await api.call("PUT", f"/api/listings/{old}", SELLER, draft(price_negotiable=True))
+    assert status == 200 and (await h.repo.get_listing(old))["price_negotiable"] == 1
     # Only a real JSON true counts; the flag can be switched off on edit
-    status, _ = await api.call("PUT", f"/api/listings/{negotiable}", SELLER, draft(price_negotiable="yes"))
-    assert status == 200 and (await h.repo.get_listing(negotiable))["price_negotiable"] == 0
+    status, _ = await api.call("PUT", f"/api/listings/{old}", SELLER, draft(price_negotiable="yes"))
+    assert status == 200 and (await h.repo.get_listing(old))["price_negotiable"] == 0
 
 
 async def test_create_listing_goes_to_moderation_and_notifies_admin(h, api):

@@ -144,7 +144,7 @@ p { margin: 0; }
 .item .price small { display: block; font: 400 12px/1.3 var(--body); letter-spacing: 0; color: var(--hint); margin-top: 2px; }
 .badge { display: inline-block; font-size: 12.5px; padding: 3px 9px; border-radius: 999px; background: var(--page); margin-top: 6px; }
 .hero { position: relative; }
-.hero /* price type: negotiable stands out in lime, fixed stays quiet */
+.hero /* how to pay: month by month stands out in lime, paid in full stays quiet (old listings: negotiable / fixed) */
 .badge.ptype { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 12px; letter-spacing: 0.01em; padding: 4px 10px 4px 8px; }
 .badge.ptype::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .badge.deal { background: var(--green); color: var(--ink); }
@@ -810,15 +810,21 @@ function listingRow(l, onclick, extra) {
       clubTag(l),
       h("div", { class: "title" }, isPromo(l) ? l.tariff : leftText(l, "app.left_title")),
       h("div", { class: "sub" }, city(l.city) + " · " + T("app.until", { date: dmy(l.end_date) })),
-      extra || (l.sold ? soldBadge() : [promoBadge(l), priceBadge(l), instBadge(l)])),  // «Negotiable» / «Fixed price» right in the list
+      extra || (l.sold ? soldBadge() : [promoBadge(l), payBadge(l)])),  // how to pay, right in the list: «By the month from …» / «Paid in full»
     h("div", { class: "price num" }, money(l.price), h("small", null, T("app.sum"))));
 }
 const soldBadge = () => h("span", { class: "badge sold" }, "✅ " + T("app.sold_badge"));
-const priceBadge = (l) => h("span", { class: "badge ptype " + (l.price_negotiable ? "deal" : "fixed") },
-  T(l.price_negotiable ? "app.badge.negotiable" : "app.badge.fixed"));
+// How to pay, on every membership: «Рассрочка от 766 667 в мес.» when the seller lets the buyer pay month by
+// month (it stands out), «Полная оплата» otherwise. New listings only (the commission on top of the seller's
+// price): one listed before that keeps what it had — «Negotiable» / «Fixed price».
 const isPromo = (l) => l.kind === "promo";
-// The seller lets the buyer pay month by month: «📆 от 766 667 сум/мес» next to the price type.
-const instBadge = (l) => l.installment ? [" ", h("span", { class: "badge ptype inst" }, "📆 " + T("app.badge.inst", { monthly: money(l.installment.monthly) }))] : null;
+const oldBadge = (l) => [h("span", { class: "badge ptype " + (l.price_negotiable ? "deal" : "fixed") },
+  T(l.price_negotiable ? "app.badge.negotiable" : "app.badge.fixed")),
+  l.installment ? [" ", h("span", { class: "badge ptype inst" }, "📆 " + T("app.badge.inst", { monthly: money(l.installment.monthly) }))] : null];
+const payBadge = (l) => !l.fee_on_top ? oldBadge(l) : isPromo(l) ? null : h("span", { class: "badge ptype " + (l.installment ? "deal" : "fixed") },
+  l.installment ? T("app.badge.inst", { monthly: money(l.installment.monthly) }) : T("app.badge.full"));
+// «сум · договорная»: next to the price of a listing made before the commission went on top
+const sumLabel = (l) => T("app.sum") + (l.price_negotiable ? " · " + T("app.negotiable") : "");
 const instNote = (l) => l.installment ? h("div", { class: "callout" },
   h("div", { style: "font-weight:600" }, "📆 " + T("app.inst.title")),
   h("div", { class: "num", style: "margin-top:4px" }, T("app.inst.plan", { months: l.installment.months, monthly: money(l.installment.monthly) })),
@@ -879,7 +885,6 @@ const promoBadge = (l) => isPromo(l) ? [h("span", { class: "badge ptype inst" },
 // «5 380 000 сум за 10 мес. вместо 6 330 000»: the whole sum for the days left, next to 1Fit.
 // A price far too low for the whole term («485 000 for 9 months») is flagged, never shown as a −92% bargain.
 const suspicious = (l) => !!(l.month_cost && l.month_cost.suspicious);
-const sumLabel = (l) => T("app.sum") + (l.price_negotiable ? " · " + T("app.negotiable") : "");
 
 async function fetchCatalog(reset) {
   const c = S.cat;
@@ -990,7 +995,7 @@ function priceHero(l) {
   return h("div", { class: "card hero" },
     h("div", { class: "label" }, T("app.f.price")),
     h("div", { class: "value num" }, money(l.price) + " ", h("small", null, T("app.sum"))),
-    promoBadge(l), priceBadge(l));
+    promoBadge(l), payBadge(l));
 }
 
 function listingView(view, rev) {
@@ -1223,15 +1228,16 @@ function sellForm(d, onDone, onKind) {
       } catch (e) { /* no advice is fine: the form still works */ }
     }, 250);
   };
-  const negotiable = h("input", { type: "checkbox", checked: d.negotiable });
-  negotiable.addEventListener("change", () => { d.negotiable = negotiable.checked; });
-  const negotiableRow = h("label", { class: "check" }, negotiable, h("span", null, T("app.sell.negotiable")));
   // A new listing: the seller ticks «I accept the offer and the commission of a safe deal» before sending.
   const accept = h("input", { type: "checkbox", checked: !!d.accept });
   const acceptFee = h("span");
   const acceptRow = h("label", { class: "check" }, accept, h("span", null, T("app.sell.accept"), " ",
     docLink("offer", "app.legal.offer_link"), " " + T("app.legal.and") + " ", docLink("terms", "app.legal.terms_link"), ". ", acceptFee));
   accept.addEventListener("change", () => { d.accept = accept.checked; acceptRow.classList.remove("invalid"); });
+  // «Negotiable price»: only when a listing made before the commission went on top is edited
+  const negotiable = h("input", { type: "checkbox", checked: d.negotiable });
+  negotiable.addEventListener("change", () => { d.negotiable = negotiable.checked; });
+  const negotiableRow = d.onTop ? null : h("label", { class: "check" }, negotiable, h("span", null, T("app.sell.negotiable")));
   const drawAccept = () => { acceptFee.textContent = T(d.onTop ? "app.sell.accept_commission_top" : "app.sell.accept_commission",
     { percent: d.kind === "promo" ? B.vars.promo_commission : B.vars.commission }); };
 
@@ -1367,7 +1373,7 @@ function sellForm(d, onDone, onKind) {
         membership ? T("app.confirm.giving_v", { left: leftFor(realEnd()), date: dmy(realEnd()) }) : dmy(d.end_date), membership] : null,
       membership ? ["❄️ " + T("app.f.freeze_short"), d.freeze ? T("app.freeze_row", { days: d.freezeDays }) : T("app.confirm.none")] : null,
       fit() && Number(d.bonus) ? ["🎁 " + T("app.f.bonus_short"), T("app.bonus_row", { days: d.bonus })] : null,
-      [T(d.onTop ? "app.sell.fee_shown" : "app.f.price"), money(shownPrice()) + " " + T("app.sum") + (d.negotiable ? " · " + T("app.negotiable") : ""), true],
+      [T(d.onTop ? "app.sell.fee_shown" : "app.f.price"), money(shownPrice()) + " " + T("app.sum") + (!d.onTop && d.negotiable ? " · " + T("app.negotiable") : ""), true],
       d.onTop ? [T("app.sell.fee_commission", { percent: percent() }), money(shownPrice() - ownPrice()) + " " + T("app.sum")] : null,
       d.onTop ? [T("app.sell.fee_own"), money(ownPrice()) + " " + T("app.sum"), true] : null,
       membership ? ["💳 " + T("app.sell.pay_mode"), d.installment && plan()
@@ -1392,7 +1398,7 @@ function sellForm(d, onDone, onKind) {
     const body = { city: d.city, tariff: d.kind === "promo" ? d.tariff : null, tariff_days: null,
                    club: d.kind === "membership" ? d.club : null,
                    freeze_days: d.kind === "membership" && d.freeze ? d.freezeDays : 0, end_date: d.end_date,
-                   bonus_days: fit() ? d.bonus || 0 : 0, start_date: null, price: d.price, price_negotiable: d.negotiable, installment: d.kind === "membership" && !!d.installment && !!plan(),
+                   bonus_days: fit() ? d.bonus || 0 : 0, start_date: null, price: d.price, price_negotiable: !d.onTop && !!d.negotiable, installment: d.kind === "membership" && !!d.installment && !!plan(),
                    kind: d.kind, promo_code: d.kind === "promo" ? d.code : null,
                    description: d.description, name: d.name, phone: d.phone, screenshots: d.shots, accept: !!d.accept };
     const send = () => (d.id ? api("PUT", "listings/" + d.id, body) : api("POST", "listings", body));

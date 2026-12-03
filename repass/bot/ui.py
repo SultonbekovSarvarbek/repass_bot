@@ -165,7 +165,7 @@ def listing_public(ctx: Ctx, data: dict[str, Any], listing_id: int | str = "—"
         date=fmt_day(ctx, data["end_date"]),
         price=fmt_money(data.get("price") or 0),
     )
-    if data.get("price_negotiable"):
+    if data.get("price_negotiable") and not data.get("fee_on_top"):  # only listings made before the commission went on top
         text += ctx.t("card.negotiable")
     if data.get("fee_paid_at"):  # placement paid: Payme or confirmed by an admin
         text += ctx.t("card.verified")

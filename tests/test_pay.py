@@ -74,7 +74,7 @@ async def test_seller_offers_installments_in_the_chat_and_buyers_filter_by_them(
     assert "покупатель видит и платит: <b>2\xa0200\xa0000 сум</b>" in preview
     assert "комиссия Repass 10% при «Безопасной сделке»: 200\xa0000 сум" in preview
     assert "вы получаете: <b>2\xa0000\xa0000 сум</b>" in preview and "рассрочку" not in preview
-    assert h.button(SELLER, "Оплата: только сразу") == "sl:pay:"
+    assert h.button(SELLER, "Оплата: только полная") == "sl:pay:"
     split = texts(await h.click(SELLER, "sl:pay:"))
     # one payment for every month left, the commission in it: 2 200 000 over 7 months
     assert "Можно в рассрочку: <b>314\xa0286 сум</b> в месяц, 7 мес." in split
@@ -95,7 +95,7 @@ async def test_seller_offers_installments_in_the_chat_and_buyers_filter_by_them(
     assert "<b>314\xa0286 сум</b> в месяц, 7 мес." in texts(await h.click(BUYER, "card:1:0:..inst"))
     rest = await h.click(BUYER, "cat:0:..full")
     assert "Найдено: 1" in texts(rest) and h.button(BUYER, f"№{full} · 1Fit") == f"card:{full}:0:..full"
-    assert h.button(BUYER, "Оплата: только сразу") == "cat:0:"  # and round to every listing again
+    assert h.button(BUYER, "Оплата: только полная") == "cat:0:"  # and round to every listing again
     # the filter stays when a club or a city is picked
     assert "cat:0:tashkent..inst" in str([getattr(c, "reply_markup", None) for c in await h.click(BUYER, "cty:..inst")])
     assert "Найдено: 1" in texts(await h.click(BUYER, "cat:0:tashkent.1fit.inst"))
