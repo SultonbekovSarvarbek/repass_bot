@@ -610,6 +610,16 @@ function offerView(view, rev) {
         h("div", { class: "value num" }, money(o.price) + " ", h("small", null, T("app.sum")))),
       h("div", { class: "card rows" },
         h("div", null, h("span", { class: "k" }, T("app.offer.asking")), h("span", { class: "v num" }, money(o.asking) + " " + T("app.sum")))),
+      // agreed: the commission of that price in sums — a safe deal (the percent), or month by month (a fixed sum at once)
+      o.fees && (o.fees.safe || o.fees.inst) ? [h("h2", null, T("app.offer.fees")), h("div", { class: "card rows" },
+        o.fees.safe ? [
+          h("div", { class: "strong" }, h("span", { class: "k" }, "🛡 " + T("app.offer.fee_safe")), h("span", { class: "v num" }, money(o.fees.safe.price) + " " + T("app.sum"))),
+          h("div", null, h("span", { class: "k" }, T("app.sell.fee_commission", { percent: o.fees.safe.percent })), h("span", { class: "v num" }, money(o.fees.safe.commission) + " " + T("app.sum"))),
+          h("div", null, h("span", { class: "k" }, T("app.offer.fee_net")), h("span", { class: "v num" }, money(o.fees.safe.net) + " " + T("app.sum")))] : null,
+        o.fees.inst ? [
+          h("div", { class: "strong" }, h("span", { class: "k" }, "📆 " + T("app.offer.fee_inst")), h("span", { class: "v num" }, money(o.fees.inst.total) + " " + T("app.sum"))),
+          o.fees.inst.fee ? h("div", null, h("span", { class: "k" }, T("app.offer.fee_inst_now")), h("span", { class: "v num" }, money(o.fees.inst.fee) + " " + T("app.sum"))) : null,
+          h("div", null, h("span", { class: "k" }, T("app.offer.fee_inst_then")), h("span", { class: "v num" }, T("app.inst.plan", { months: o.fees.inst.months, monthly: money(o.fees.inst.monthly) })))] : null)] : null,
       o.can.answer ? [act("btn", T("app.offer.accept", v), T("app.offer.accept_q", v), "accept"),
                       priceForm(T("app.offer.counter"), T("app.offer.counter_send"), money(o.asking), null,
                         async (digits) => update(await post("counter", { price: digits }), T("app.offer.countered")), null,
@@ -828,6 +838,8 @@ const sumLabel = (l) => T("app.sum") + (l.price_negotiable ? " · " + T("app.neg
 const instNote = (l) => l.installment ? h("div", { class: "callout" },
   h("div", { style: "font-weight:600" }, "📆 " + T("app.inst.title")),
   h("div", { class: "num", style: "margin-top:4px" }, T("app.inst.plan", { months: l.installment.months, monthly: money(l.installment.monthly) })),
+  // a fixed commission instead of the percent, paid to Repass at once: then the payments to the seller
+  l.installment.fee ? h("div", { class: "num", style: "margin-top:4px" }, T("app.inst.total", { total: money(l.installment.total), fee: money(l.installment.fee), months: l.installment.months })) : null,
   h("div", { style: "margin-top:4px" }, T("app.inst.note"))) : null;
 // The commission of a safe deal and the price with it on top: the same sums the server works out.
 const addFee = (own, percent) => own + Math.floor((own * percent + 50) / 100);
@@ -1141,7 +1153,10 @@ function sellForm(d, onDone, onKind) {
   const ownPrice = () => { const p = Number(d.price) || 0; return d.onTop && autoPrice() ? ownOf(p, percent()) : p; };
   const feeBox = h("div", { class: "card rows", hidden: true });
   // How the buyer may pay: all at once only, or month by month — one payment for every month left.
-  const plan = () => (d.kind === "membership" ? instPlan(shownPrice(), realEnd()) : null);
+  // Paid month by month the commission is a fixed sum, not the percent: the buyer pays it to Repass at
+  // once, then the seller's own price — one payment for every month left.
+  const instTotal = () => (d.onTop ? (ownPrice() ? ownPrice() + B.vars.installment_fee : 0) : shownPrice());
+  const plan = () => (d.kind === "membership" ? instPlan(d.onTop ? ownPrice() : shownPrice(), realEnd()) : null);
   const paySeg = h("div", { class: "seg", role: "group", "aria-label": T("app.sell.pay_mode") },
     [[false, "app.sell.pay_full"], [true, "app.sell.pay_inst"]].map(([on, key]) => h("button", { type: "button", "data-on": String(on), onclick: () => {
       d.installment = on; drawFee();
@@ -1159,7 +1174,9 @@ function sellForm(d, onDone, onKind) {
     }
     payWrap.hidden = d.kind !== "membership" || !d.end_date || !instPlan(1, realEnd());
     paySeg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(String(!!d.installment) === b.dataset.on)));
-    payHint.textContent = d.installment && p ? T("app.sell.pay_inst_hint", { months: p.months, monthly: money(p.monthly) }) : T(d.installment ? "app.sell.pay_inst_wait" : "app.sell.pay_full_hint");
+    payHint.textContent = d.installment && p ? T("app.sell.pay_inst_hint", { months: p.months, monthly: money(p.monthly) })
+      + (d.onTop ? " " + T("app.sell.pay_inst_fee", { fee: money(B.vars.installment_fee), percent: percent(), total: money(instTotal()), own: money(ownPrice()) }) : "")
+      : T(d.installment ? "app.sell.pay_inst_wait" : "app.sell.pay_full_hint");
   };
   price.addEventListener("input", () => setPrice(price.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 9)));
 
@@ -1564,6 +1581,8 @@ function mineView(view) {
         l.fee_on_top ? h("div", null, h("span", { class: "k" }, T("app.sell.fee_commission", { percent: l.percent })), h("span", { class: "v num" }, money(l.commission) + " " + T("app.sum"))) : null,
         l.fee_on_top ? h("div", null, h("span", { class: "k" }, T("app.sell.fee_own")), h("span", { class: "v num" }, money(l.own_price) + " " + T("app.sum"))) : null,
         l.installment ? h("div", null, h("span", { class: "k" }, "📆 " + T("app.inst.title")), h("span", { class: "v num" }, T("app.inst.plan", { months: l.installment.months, monthly: money(l.installment.monthly) }))) : null),
+      // the seller reads what the buyer does: the fixed commission of an installment goes to Repass at once
+      l.installment && l.installment.fee ? h("p", { class: "note" }, "📆 " + T("app.inst.total", { total: money(l.installment.total), fee: money(l.installment.fee), months: l.installment.months })) : null,
       h("h2", null, "📢 " + T("app.my.contacts")),
       h("div", { class: "card rows" },
         h("div", null, h("span", { class: "k" }, l.seller_name), h("span", { class: "v num" }, l.seller_phone)),

@@ -2,7 +2,7 @@
 from datetime import date, timedelta
 
 from repass.money import add_fee, calc_commission, fee_inside, split_price
-from repass.repo import DS, today_local
+from repass.repo import DS, Repo, today_local
 from repass.usage import installment_plan
 
 from .harness import texts
@@ -21,6 +21,24 @@ def test_commission_on_top_is_the_reverse_of_adding_it():
             assert fee_inside(add_fee(own, percent), percent).net == own
     assert split_price(2_300_000, 15, on_top=True).net == 2_000_000
     assert split_price(2_000_000, 15, on_top=False) == calc_commission(2_000_000, 15)  # listed before: out of the price
+
+
+async def test_paid_month_by_month_the_commission_is_a_fixed_sum(tmp_path):
+    """At once: the percent, already in the price. Month by month: 200 000 instead, paid to Repass at once,
+    and then the seller's own price over the months left. Listings made before that keep their price."""
+    repo = Repo(tmp_path / "inst.db", 15)
+    today = date(2026, 12, 1)
+    end = (today + timedelta(days=200)).isoformat()
+    for own, total in ((1_000_000, 1_200_000), (3_000_000, 3_200_000)):
+        listing = {"kind": "membership", "installment": 1, "fee_on_top": 1, "price": add_fee(own, 15), "end_date": end}
+        plan = repo.installment(listing, today)
+        assert plan == {"months": 7, "monthly": -(-own // 7), "total": total, "fee": 200_000}
+        assert repo.split(listing).net == own  # paid at once: the percent, as before
+        old = repo.installment({**listing, "fee_on_top": 0}, today)
+        assert (old["total"], old["fee"], old["monthly"]) == (add_fee(own, 15), 0, -(-add_fee(own, 15) // 7))
+        assert repo.installment({**listing, "installment": 0}, today) is None
+        assert repo.installment({**listing, "kind": "promo"}, today) is None
+    assert Repo(tmp_path / "x.db", 15, installment_fee=150_000).installment(listing, today)["total"] == 3_150_000
 
 
 def test_monthly_payment_is_the_price_over_the_months_left():
@@ -77,7 +95,12 @@ async def test_seller_offers_installments_in_the_chat_and_buyers_filter_by_them(
     assert h.button(SELLER, "Оплата: только полная") == "sl:pay:"
     split = texts(await h.click(SELLER, "sl:pay:"))
     # one payment for every month left, the commission in it: 2 200 000 over 7 months
-    assert "Можно в рассрочку: <b>314\xa0286 сум</b> в месяц, 7 мес." in split
+    # the commission of an installment is a fixed 200 000, paid to Repass at once; then the seller's own
+    # 2 000 000 over 7 months. The seller reads it here, the buyer on the card
+    inst = "сразу <b>200\xa0000 сум</b> — комиссия Repass, затем продавцу <b>285\xa0715 сум</b> в месяц, 7 мес. Всего 2\xa0200\xa0000 сум"
+    assert inst in split
+    assert "Если покупатель платит в рассрочку" in split and "платит Repass комиссию: <b>200\xa0000 сум</b> — вместо 10%" in split
+    assert "вам платит по месяцам: 285\xa0715 сум × 7 мес." in split and "покупатель платит всего: 2\xa0200\xa0000 сум" in split
     assert h.button(SELLER, "Оплата: можно в рассрочку") == "sl:pay:"
     await h.click(SELLER, "sl:accept:")
     await h.click(SELLER, "sl:send:")
@@ -92,7 +115,7 @@ async def test_seller_offers_installments_in_the_chat_and_buyers_filter_by_them(
     only = await h.click(BUYER, "cat:0:..inst")
     assert "Найдено: 1" in texts(only) and "Оплата: в рассрочку" in texts(only)
     assert h.button(BUYER, "№1 · 1Fit") == "card:1:0:..inst" and h.button(BUYER, "Оплата: в рассрочку") == "cat:0:..full"
-    assert "<b>314\xa0286 сум</b> в месяц, 7 мес." in texts(await h.click(BUYER, "card:1:0:..inst"))
+    assert inst in texts(await h.click(BUYER, "card:1:0:..inst"))
     rest = await h.click(BUYER, "cat:0:..full")
     assert "Найдено: 1" in texts(rest) and h.button(BUYER, f"№{full} · 1Fit") == f"card:{full}:0:..full"
     assert h.button(BUYER, "Оплата: только полная") == "cat:0:"  # and round to every listing again
@@ -111,7 +134,7 @@ async def test_installments_and_own_price_in_the_mini_app(h, api):
     _, mine = await api.call("GET", f"/api/listings/{lid}", SELLER)
     own = mine["listing"]
     assert (own["price"], own["own_price"], own["commission"], own["percent"]) == (2_200_000, 2_000_000, 200_000, 10)
-    assert own["installment_on"] and own["installment"] == {"months": 7, "monthly": 314_286}
+    assert own["installment_on"] and own["installment"] == {"months": 7, "monthly": 285_715, "total": 2_200_000, "fee": 200_000}
     await h.repo.approve(lid, ADMIN)
     _, plain = await api.call("POST", "/api/listings", SELLER, draft(end_date=END, city="samarkand"))
     await h.repo.approve(plain["id"], ADMIN)
@@ -120,7 +143,7 @@ async def test_installments_and_own_price_in_the_mini_app(h, api):
     assert not (await h.repo.get_listing(promo["id"]))["installment"]
 
     _, card = await api.call("GET", f"/api/listings/{lid}", BUYER)
-    assert card["listing"]["installment"] == {"months": 7, "monthly": 314_286} and card["listing"]["fee_on_top"]
+    assert card["listing"]["installment"] == {"months": 7, "monthly": 285_715, "total": 2_200_000, "fee": 200_000} and card["listing"]["fee_on_top"]
     assert "own_price" not in card["listing"] and "commission" not in card["listing"]
     _, every = await api.call("GET", "/api/catalog", BUYER)
     assert every["total"] == 2 and every["pay"] == ""

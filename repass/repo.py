@@ -14,9 +14,9 @@ from typing import Any
 import aiosqlite
 
 from .clubs import CLUBS, FIT, is_fit
-from .money import Commission, split_price
+from .money import INSTALLMENT_FEE, Commission, fee_inside, split_price
 from .pricing import DISCOUNT_PERCENT, advise, normalize_prices
-from .usage import with_bonus
+from .usage import installment_plan, with_bonus
 
 # Uzbekistan has no DST: UTC+5 all year round.
 TZ = timezone(timedelta(hours=5))
@@ -343,8 +343,9 @@ def _row(row: aiosqlite.Row | None) -> dict[str, Any] | None:
 
 class Repo:
     def __init__(self, db_path: str | Path, commission_percent: int = 15, promo_commission_percent: int = 30,
-                 promo_enabled: bool = True):
+                 promo_enabled: bool = True, installment_fee: int = INSTALLMENT_FEE):
         self.db_path = str(db_path)
+        self.installment_fee = installment_fee  # сум: the commission of a membership paid month by month
         self.commission_percent = commission_percent
         self.promo_commission_percent = promo_commission_percent
         self.promo_enabled = promo_enabled  # off: promo code listings are hidden from the catalog and not for sale
@@ -535,6 +536,35 @@ class Repo:
         """What Repass and the seller get out of a price in a safe deal (the listing's own price by default):
         the commission is inside a price that was listed with it on top, and taken out of an older one."""
         return split_price(price or listing["price"], self.percent_for(listing.get("kind")), bool(listing.get("fee_on_top")))
+
+    def installment(self, listing: dict[str, Any], today: date | None = None,
+                    price: int | None = None) -> dict[str, int] | None:
+        """How a membership is paid month by month, when its seller lets it: ``{months, monthly, total, fee}``.
+        Paid at once the commission is the percent, already in the price. Paid month by month it is a fixed
+        sum instead: the buyer pays Repass the ``fee`` at once, before anything else, and then the seller
+        their own price — one ``monthly`` payment for every month left. The ``total`` is both together, so
+        it is not the listing's price. A listing made before the commission went on top keeps its price
+        as it is, spread over the months (``fee`` 0). ``price``: another price than the listing's — the one
+        a buyer and the seller agreed on. None: not offered, a promo code, under two months left."""
+        if not listing.get("installment") or listing.get("kind") == LK.PROMO or not listing.get("end_date"):
+            return None
+        spread, fee = price or listing.get("price") or 0, 0
+        if listing.get("fee_on_top") and spread > 0:
+            fee = self.installment_fee
+            spread = fee_inside(spread, self.percent_for(listing.get("kind"))).net  # the seller's own price
+        plan = installment_plan(spread, listing["end_date"], today or today_local())
+        return {**plan, "total": spread + fee, "fee": fee} if plan else None
+
+    def deal_fees(self, listing: dict[str, Any], price: int, side: str) -> dict[str, Any]:
+        """The commission of a price two people agreed on, in sums, as ``side`` may read it: ``safe`` — a safe
+        deal, paid at once: the percent (``{price, percent, commission, net, on_top}``); ``inst`` — month by
+        month, when the listing offers it: the fixed sum at once (see ``installment``). The commission of a
+        listing made before it went on top is the seller's: the buyer of one does not read it."""
+        part = self.split(listing, price)
+        on_top = bool(listing.get("fee_on_top"))
+        safe = {"price": part.price, "percent": part.percent, "commission": part.commission, "net": part.net,
+                "on_top": on_top} if on_top or side == SELLER else None
+        return {"safe": safe, "inst": self.installment(listing, price=price)}
 
     @staticmethod
     def _pay_fields(draft: dict[str, Any]) -> tuple[int, int]:

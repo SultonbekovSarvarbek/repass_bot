@@ -39,7 +39,7 @@ from ..ocr import MAX_SCREENSHOTS
 from ..i18n import CITIES, LANGS, LEGACY_CITIES, I18n
 from ..repo import BUYER, DS, LK, LS, OS, SELLER, Repo, RepoError, today_local
 from ..pricing import DISCOUNT_PERCENT, LONG_DISCOUNT_PERCENT, advise
-from ..usage import card_end, installment_plan, remaining, usage
+from ..usage import card_end, remaining, usage
 from ..validators import (
     DESC_MAX,
     MAX_YEARS_AHEAD,
@@ -116,8 +116,9 @@ def seller_view(listing: dict[str, Any], seller: dict[str, Any] | None) -> dict[
             "username": (seller or {}).get("username"), "user_id": listing["seller_id"]}
 
 
-def public_view(listing: dict[str, Any], fit_prices: dict[int, int] | None = None) -> dict[str, Any]:
+def public_view(listing: dict[str, Any], repo: Repo) -> dict[str, Any]:
     """What a buyer sees in the list — the contacts come with the listing itself, the screenshot never."""
+    fit_prices = repo.fit_prices
     view = {k: listing[k] for k in ("id", "city", "tariff", "end_date", "start_date", "price", "description")}
     # «negotiable» is said only of listings made before the commission went on top: new ones say how to pay
     view["price_negotiable"] = bool(listing["price_negotiable"]) and not listing["fee_on_top"]
@@ -134,9 +135,9 @@ def public_view(listing: dict[str, Any], fit_prices: dict[int, int] | None = Non
     view["left"] = remaining(listing["end_date"], today_local())
     view["month_cost"] = month_cost(listing, fit_prices)
     view["fee_on_top"] = bool(listing["fee_on_top"])  # the price has the commission of a safe deal in it
-    # the seller lets the buyer pay month by month: {months, monthly}, one payment for every month left
-    view["installment"] = installment_plan(listing["price"], listing["end_date"], today_local()) \
-        if listing["installment"] and listing["kind"] != LK.PROMO else None
+    # the seller lets the buyer pay month by month: {months, monthly, total, fee}, one payment for every month
+    # left; the total has the fixed commission of an installment in it, not the percent
+    view["installment"] = repo.installment(listing)
     return view
 
 
@@ -149,13 +150,15 @@ def offer_view(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], seller:
     key = offer_msgs.state_key(offer, side)
     view = {
         "id": offer["id"], "side": side, "status": offer["status"], "state": key, "price": offer["price"],
-        "asking": listing["price"], "listing": public_view(listing, ctx.repo.fit_prices),
+        "asking": listing["price"], "listing": public_view(listing, ctx.repo),
         "waiting": Repo.waits_for(offer, side),
         "can": {"answer": key.startswith("answer"),                       # agree, another price, or no
                 "withdraw": key == "wait_buyer",                          # the buyer takes the offer back
                 "again": side == BUYER and offer["status"] in (OS.DECLINED, OS.CLOSED)
                          and ctx.repo.is_available(listing)},             # a no is not the end: another price
     }
+    if offer["status"] == OS.AGREED:  # the commission of the agreed price, in sums: at once or month by month
+        view["fees"] = ctx.repo.deal_fees(listing, offer["price"], side)
     if offer["status"] in (OS.OPEN, OS.AGREED):
         if side == BUYER:
             view["seller"] = seller_view(listing, seller)
@@ -170,7 +173,7 @@ def deal_view(ctx: Ctx, deal: dict[str, Any], listing: dict[str, Any]) -> dict[s
     status = deal["status"]
     view = {
         "id": deal["id"], "side": side, "status": status, "state": safe_msgs.state_key(deal, side),
-        "price": deal["price"], "listing": public_view(listing, ctx.repo.fit_prices),
+        "price": deal["price"], "listing": public_view(listing, ctx.repo),
         "waiting": status == DS.REQUESTED and side == SELLER,
         "can": {"answer": status == DS.REQUESTED and side == SELLER,       # yes or no
                 "quit": status in (DS.REQUESTED, DS.ACCEPTED) and not (status == DS.REQUESTED and side == SELLER)},
@@ -185,7 +188,7 @@ def own_view(ctx: Ctx, listing: dict[str, Any]) -> dict[str, Any]:
     expired = status == LS.APPROVED and Repo.is_expired(listing)
     unpaid = status == LS.UNPAID and Repo.fee_due(listing)
     return {
-        **public_view(listing, ctx.repo.fit_prices),
+        **public_view(listing, ctx.repo),
         # the seller's own answers, to edit them: never in the public view
         "promo_code": listing["promo_code"],
         # what the seller gets in a safe deal: their own price when the commission is on top of it
@@ -338,7 +341,8 @@ class WebApp:
                   "LEGAL_BANK": c.legal_bank, "LEGAL_ACCOUNT": c.legal_account, "LEGAL_MFO": c.legal_mfo,
                   "LEGAL_PHONE": c.legal_phone, "LEGAL_EMAIL": c.legal_email, "EFFECTIVE_DATE": c.legal_date,
                   "FEE": fmt_money(c.listing_fee), "OPERATOR": c.operator,
-                  "COMMISSION": str(c.commission_percent)}
+                  "COMMISSION": str(c.commission_percent),
+                  "INSTALLMENT_FEE": fmt_money(c.installment_fee)}
         for key, value in values.items():
             if not value:  # a requisite not given: its own line goes, a mention inside a sentence is marked
                 body = re.sub(r"<p>[^<]*\{\{" + key + r"\}\}[^<]*</p>\n?", "", body)
@@ -375,7 +379,8 @@ class WebApp:
                      "discount": DISCOUNT_PERCENT, "long_discount": LONG_DISCOUNT_PERCENT, "shot_required": self.cfg.screenshot_required,
                      "ocr": self.ocr_on, "clubs": [{"code": k, "name": v} for k, v in CLUBS.items()],
                      "pay_manual": self.cfg.fee_manual and self.cfg.fee_enabled,
-                     "commission": self.cfg.commission_percent, "promo_commission": self.cfg.promo_commission_percent},
+                     "commission": self.cfg.commission_percent, "promo_commission": self.cfg.promo_commission_percent,
+                     "installment_fee": self.cfg.installment_fee},
             "offers_waiting": await self._waiting(ctx),  # the dot on the «My» tab
             "support_url": self.cfg.support_url,
             "group_url": self.cfg.group_url,  # the official Telegram group; empty: not shown
@@ -425,7 +430,7 @@ class WebApp:
         cities = await self.repo.catalog_cities()
         clubs = await self.repo.catalog_clubs()
         return web.json_response({
-            "items": [public_view(r, self.repo.fit_prices) for r in rows],
+            "items": [public_view(r, self.repo) for r in rows],
             "total": total,
             "city": city,
             "club": club,
@@ -478,10 +483,10 @@ class WebApp:
         if listing and listing["seller_id"] == ctx.user_id and not listing["deleted_at"]:
             return web.json_response({"listing": own_view(ctx, listing), "own": True})
         if self.repo.is_sold_shown(listing):  # still in the list as «Sold»: the seller is no longer reachable
-            return web.json_response({"listing": public_view(listing, self.repo.fit_prices), "own": False})
+            return web.json_response({"listing": public_view(listing, self.repo), "own": False})
         if not self.repo.is_available(listing):
             raise ApiError(404, "not_available", ctx.t("common.not_available"))
-        view = public_view(listing, self.repo.fit_prices)
+        view = public_view(listing, self.repo)
         seller = await self.repo.get_user(listing["seller_id"])
         view["seller"] = seller_view(listing, seller)
         await self.repo.log_contact(listing_id, ctx.user_id, "view")  # the card shows the contacts

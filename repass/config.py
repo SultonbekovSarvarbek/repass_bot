@@ -24,6 +24,7 @@ class Config:
     webapp_host: str = "127.0.0.1"
     webapp_port: int = 8080
     promo_commission_percent: int = 30  # for a promo code
+    installment_fee: int = 200_000  # сум: the commission of a membership paid month by month, instead of the percent
     promo_enabled: bool = False  # selling 1Fit promo codes: hidden until it is clear which codes are worth selling
     auto_price: bool = False  # a membership's price is the recommended one, not typed by the seller
     screenshot_required: bool = False  # the seller must attach a screenshot of the membership (on in production)
@@ -125,6 +126,7 @@ def load_config() -> Config:
         webapp_host=os.getenv("WEBAPP_HOST", "127.0.0.1").strip() or "127.0.0.1",
         webapp_port=int(os.getenv("WEBAPP_PORT", "8080")),
         promo_commission_percent=int(os.getenv("PROMO_COMMISSION_PERCENT", "30")),
+        installment_fee=int(os.getenv("INSTALLMENT_FEE", "200000")),
         promo_enabled=os.getenv("PROMO_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"),
         auto_price=os.getenv("AUTO_PRICE", "0").strip().lower() in ("1", "true", "yes", "on"),
         screenshot_required=os.getenv("SCREENSHOT_REQUIRED", "1").strip().lower() not in ("0", "false", "no", "off"),

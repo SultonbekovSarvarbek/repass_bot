@@ -291,6 +291,11 @@ def preview_text(ctx: Ctx, data: dict, fee: int = 0) -> str:
         part = fee_inside(d["price"], _percent(ctx, data))
         parts.append(ctx.t("sell.fee_block", price=fmt_money(part.price), percent=part.percent,
                            commission=fmt_money(part.commission), own=fmt_money(part.net)))
+        plan = ctx.repo.installment(shown)
+        if plan:  # paid month by month: a fixed commission instead of the percent, so another total
+            parts.append(ctx.t("sell.fee_block_inst", fee=fmt_money(plan["fee"]), percent=part.percent,
+                               total=fmt_money(plan["total"]), monthly=fmt_money(plan["monthly"]),
+                               months=plan["months"], own=fmt_money(part.net)))
     if data.get("mode") != "edit":  # a new listing: what the tick under the preview is about, with the documents
         parts.append(ctx.t("sell.accept_note_top" if _on_top(data) else "sell.accept_note",
                            percent=_percent(ctx, data)) + legal_links(ctx))

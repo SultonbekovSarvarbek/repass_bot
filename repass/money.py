@@ -27,6 +27,10 @@ def calc_commission(price: int, percent: int) -> Commission:
     return Commission(price=price, percent=percent, commission=commission, net=price - commission)
 
 
+# Paid month by month, a membership costs the seller's own price plus this sum instead of the percent.
+INSTALLMENT_FEE = 200_000
+
+
 def add_fee(own: int, percent: int) -> int:
     """The price buyers see for a listing whose commission comes on top: the seller's own price + percent."""
     return own + (own * percent + 50) // 100

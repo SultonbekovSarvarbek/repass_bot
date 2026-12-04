@@ -10,7 +10,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from repass.bot.context import Ctx
 from repass.bot.offers import announce_swept
 from repass.i18n import I18n
-from repass.repo import LS, OS, Repo, RepoError
+from repass.repo import LS, OS, Repo, RepoError, today_local
 from repass.webapp.server import create_webapp
 
 from .harness import Harness, alerts, buttons_of, texts
@@ -194,6 +194,36 @@ async def test_seller_says_no_in_the_chat(h):
     # a menu button pressed while a price is awaited still works
     await h.click(BUYER, f"of:bid:{lid}")
     assert "Найдено: 1" in texts(await h.send(BUYER, "🏋️ Все абонементы"))
+
+
+async def test_an_agreed_price_says_the_commission_in_sums(h, api):
+    """Both sides read what Repass takes out of the price they agreed on: the percent in a safe deal, and —
+    when the listing may be paid month by month — the fixed 200 000 at once. In the chat and in the app."""
+    end = (today_local() + timedelta(days=200)).isoformat()
+    lid = await h.repo.create_listing(SELLER, "ru", {**repo_draft(), "city": "tashkent", "price": 2_200_000,
+                                                     "end_date": end, "fee_on_top": True, "installment": True})
+    await h.repo.approve(lid, ADMIN)
+    plain = await listing(h)  # made before the commission went on top, paid at once only
+    offer = await h.repo.make_offer(lid, BUYER, 1_650_000)
+    done = await h.click(SELLER, f"of:acc:{offer['id']}")
+    safe = "покупатель платит 1\xa0650\xa0000 сум. Из них комиссия Repass 10% — <b>150\xa0000 сум</b>, продавец получает 1\xa0500\xa0000 сум"
+    inst = "сразу <b>200\xa0000 сум</b> — комиссия Repass, затем продавцу 214\xa0286 сум × 7 мес. Всего 1\xa0700\xa0000 сум"
+    for text in (texts(done), h.to(BUYER)[-1].text):  # the seller where they pressed, the buyer in a message
+        assert safe in text and inst in text
+    for uid in (BUYER, SELLER):
+        _, seen = await api.call("GET", f"/api/offers/{offer['id']}", uid)
+        assert seen["offer"]["fees"] == {
+            "safe": {"price": 1_650_000, "percent": 10, "commission": 150_000, "net": 1_500_000, "on_top": True},
+            "inst": {"months": 7, "monthly": 214_286, "total": 1_700_000, "fee": 200_000}}
+    # an old listing: the commission is the seller's, so only the seller reads it; no installment
+    old = await h.repo.make_offer(plain, BUYER, 1_000_000)
+    done = texts(await h.click(SELLER, f"of:acc:{old['id']}"))
+    assert "комиссия Repass 10% — <b>100\xa0000 сум</b>, её платит продавец. Вы получите 900\xa0000 сум" in done
+    assert "Рассрочка" not in done and "комиссия Repass 10%" not in h.to(BUYER)[-1].text
+    _, seen = await api.call("GET", f"/api/offers/{old['id']}", BUYER)
+    assert seen["offer"]["fees"] == {"safe": None, "inst": None}
+    _, open_ = await api.call("POST", f"/api/listings/{lid}/offer", OTHER, {"price": 1_500_000})
+    assert "fees" not in open_["offer"]  # nothing agreed yet
 
 
 # ------------------------------------------------------------------ the Mini App

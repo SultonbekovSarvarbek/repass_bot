@@ -52,6 +52,21 @@ def buyer_line(ctx: Ctx, offer: dict[str, Any], buyer: dict[str, Any] | None) ->
     return ctx.t("offer.buyer", tg=link)
 
 
+def fee_lines(ctx: Ctx, listing: dict[str, Any], price: int, side: str) -> list[str]:
+    """What Repass takes out of an agreed price, in sums, for both sides to read: the percent in a safe deal;
+    the fixed sum at once when the listing may be paid month by month."""
+    fees = ctx.repo.deal_fees(listing, price, side)
+    safe, inst = fees["safe"], fees["inst"]
+    lines = []
+    if safe:
+        lines.append(ctx.t("offer.fee.safe_top" if safe["on_top"] else "offer.fee.safe_old", price=fmt_money(safe["price"]),
+                           percent=safe["percent"], commission=fmt_money(safe["commission"]), net=fmt_money(safe["net"])))
+    if inst:
+        lines.append(ctx.t("offer.fee.inst" if inst["fee"] else "offer.fee.inst_old", fee=fmt_money(inst["fee"]),
+                           monthly=fmt_money(inst["monthly"]), months=inst["months"], total=fmt_money(inst["total"])))
+    return [""] + lines if lines else []
+
+
 def render(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], side: str,
            seller: dict[str, Any] | None = None, buyer: dict[str, Any] | None = None,
            ) -> tuple[str, InlineKeyboardMarkup | None]:
@@ -64,6 +79,8 @@ def render(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], side: str,
              ctx.t("offer.asking", price=fmt_money(listing["price"])),
              ctx.t("offer.agreed_price" if offer["status"] == OS.AGREED else "offer.offered", price=price),
              "", ctx.t(f"offer.state.{key}", price=price, operator=ctx.cfg.operator)]
+    if offer["status"] == OS.AGREED:  # the commission of the agreed price, in sums: paid at once or month by month
+        lines += fee_lines(ctx, listing, offer["price"], side)
     rows = []
     if key.startswith("answer"):
         rows = [[btn(ctx.t("offer.btn.accept", price=price), OfferCb(a="acc", id=oid))],
