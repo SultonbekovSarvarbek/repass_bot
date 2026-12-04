@@ -672,7 +672,8 @@ class WebApp:
         draft["kind"] = kind
         # A new listing: the seller names their own price and the commission goes on top of it (the buyer
         # pays it). One listed before that keeps the commission inside its price, also when it is edited.
-        draft["fee_on_top"] = bool(existing["fee_on_top"]) if existing else True
+        # Without a commission (the percent is 0) there is nothing to put on top: the price is the seller's.
+        draft["fee_on_top"] = bool(existing["fee_on_top"]) if existing else self.repo.percent_for(kind) > 0
         if draft["fee_on_top"]:  # «negotiable» is no longer asked: only a listing made before that keeps it
             draft["price_negotiable"] = False
         draft["installment"] = body.get("installment") is True and kind != LK.PROMO  # month by month
@@ -843,7 +844,7 @@ class WebApp:
         body = await self._json(request)
         draft = self._draft(ctx, body)
         if body.get("accept") is not True:  # the tick «I accept the offer and the commission of a safe deal»
-            raise ApiError(400, "accept", ctx.t("app.err.accept"), "accept")
+            raise ApiError(400, "accept", ctx.t("app.err.accept" if self.repo.percent_for(draft.get("kind")) else "app.err.accept_free"), "accept")
         await self._add_reads(ctx, draft)
         fee = self.cfg.listing_fee if self.cfg.fee_enabled else 0
         listing_id = await self.repo.create_listing(ctx.user_id, ctx.lang, draft, fee=fee, accepted=True)

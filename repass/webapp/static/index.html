@@ -611,7 +611,7 @@ function offerView(view, rev) {
       h("div", { class: "card rows" },
         h("div", null, h("span", { class: "k" }, T("app.offer.asking")), h("span", { class: "v num" }, money(o.asking) + " " + T("app.sum")))),
       // agreed: the commission of that price in sums — a safe deal (the percent), or month by month (a fixed sum at once)
-      o.fees && (o.fees.safe || o.fees.inst) ? [h("h2", null, T("app.offer.fees")), h("div", { class: "card rows" },
+      o.fees && (o.fees.safe || (o.fees.inst && o.fees.inst.fee)) ? [h("h2", null, T("app.offer.fees")), h("div", { class: "card rows" },
         o.fees.safe ? [
           h("div", { class: "strong" }, h("span", { class: "k" }, "🛡 " + T("app.offer.fee_safe")), h("span", { class: "v num" }, money(o.fees.safe.price) + " " + T("app.sum"))),
           h("div", null, h("span", { class: "k" }, T("app.sell.fee_commission", { percent: o.fees.safe.percent })), h("span", { class: "v num" }, money(o.fees.safe.commission) + " " + T("app.sum"))),
@@ -718,7 +718,7 @@ function dealView(view, rev) {
       h("div", { class: "card hero" },
         h("div", { class: "label" }, T("app.safe.price")),
         h("div", { class: "value num" }, money(d.price) + " ", h("small", null, T("app.sum")))),
-      seller ? h("div", { class: "card rows" },
+      seller && d.commission ? h("div", { class: "card rows" },
         h("div", null, h("span", { class: "k" }, T("app.safe.commission", v)), h("span", { class: "v num" }, money(d.commission) + " " + T("app.sum"))),
         h("div", { class: "strong" }, h("span", { class: "k" }, T("app.safe.net")), h("span", { class: "v num" }, money(d.net) + " " + T("app.sum")))) : null,
       d.can.answer ? [act("btn", T("app.safe.accept"), T("app.safe.accept_q", v), "accept"),
@@ -726,7 +726,7 @@ function dealView(view, rev) {
       live && d.status !== "requested" ? operatorBtn(true) : null,
       d.can.quit ? act("btn danger", T("app.safe.quit"), T("app.safe.quit_q"), "quit") : null,
       h("h2", null, T("app.safe.how")),
-      h("div", { class: "card" }, h("ol", { class: "steps" }, ["1", "2", "3", "4"].map((i) => h("li", null, T("app.safe.step." + i, v))))),
+      h("div", { class: "card" }, h("ol", { class: "steps" }, ["1", "2", "3", B.vars.commission ? "4" : "4_free"].map((i) => h("li", null, T("app.safe.step." + i, v))))),
       h("p", { class: "note", style: "margin-top:0" }, T("app.safe.refund")),
       h("h2", null, T("app.listing", { id: l.id })),
       clubTag(l), publicRows(l),
@@ -1064,7 +1064,7 @@ function newDraft(l) {
         freeze: !!l.freeze_days, freezeDays: l.freeze_days ? String(l.freeze_days) : "",
         name: l.seller_name, phone: l.seller_phone, shots: l.screenshot_count ? ["keep"] : [], keptShots: l.screenshot_count || 0,  // earlier screenshots stay attached
         fee: l.fee_due ? l.fee : 0 }  // paid once, edited for free
-    : { id: null, city: "", tariff: "", end_date: "", bonus: "", start_date: "", price: "", onTop: true, installment: false, negotiable: false, description: "", kind: B.vars.promo_enabled ? null : "membership", club: null, code: "", plan: null, freeze: false, freezeDays: "", name: B.user.name, phone: B.user.phone, shots: [], keptShots: 0, fee: B.vars.fee };
+    : { id: null, city: "", tariff: "", end_date: "", bonus: "", start_date: "", price: "", onTop: B.vars.commission > 0, installment: false, negotiable: false, description: "", kind: B.vars.promo_enabled ? null : "membership", club: null, code: "", plan: null, freeze: false, freezeDays: "", name: B.user.name, phone: B.user.phone, shots: [], keptShots: 0, fee: B.vars.fee };
 }
 
 function sellForm(d, onDone, onKind) {
@@ -1255,8 +1255,9 @@ function sellForm(d, onDone, onKind) {
   const negotiable = h("input", { type: "checkbox", checked: d.negotiable });
   negotiable.addEventListener("change", () => { d.negotiable = negotiable.checked; });
   const negotiableRow = d.onTop ? null : h("label", { class: "check" }, negotiable, h("span", null, T("app.sell.negotiable")));
-  const drawAccept = () => { acceptFee.textContent = T(d.onTop ? "app.sell.accept_commission_top" : "app.sell.accept_commission",
-    { percent: d.kind === "promo" ? B.vars.promo_commission : B.vars.commission }); };
+  // no commission: the tick is about the offer and the agreement only
+  const drawAccept = () => { acceptFee.textContent = !percent() ? "" : T(d.onTop ? "app.sell.accept_commission_top" : "app.sell.accept_commission",
+    { percent: percent() }); };
 
   const counter = h("span", { class: "counter num" });
   const desc = bind(h("textarea", { maxLength: L.desc_max, placeholder: T("app.sell.desc_ph"), value: d.description }), "description");
@@ -1408,7 +1409,7 @@ function sellForm(d, onDone, onKind) {
     if (d.kind === "membership" && !d.club) { showFieldError(fields, { field: "club", message: T("app.err.club") }); return; }
     if (d.kind === "membership" && d.freeze && !Number(d.freezeDays)) { showFieldError(fields, { field: "freeze_days", message: T("app.err.freeze_days") }); return; }
     if (B.vars.shot_required && !shotCount()) { shotRow.classList.add("invalid"); showFieldError(fields, { field: "screenshot", message: T("app.err.shot_required") }); return; }
-    if (!d.id && !d.accept) { showFieldError(fields, { field: "accept", message: T("app.err.accept") }); return; }
+    if (!d.id && !d.accept) { showFieldError(fields, { field: "accept", message: T(percent() ? "app.err.accept" : "app.err.accept_free") }); return; }
     if (!(await confirmSheet(T("app.confirm.title"), summaryRows().filter(Boolean),
       T("app.confirm.ok"), T("app.confirm.back")))) return;
     submit.disabled = true;

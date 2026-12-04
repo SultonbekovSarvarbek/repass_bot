@@ -1,13 +1,19 @@
 """The commission on top of the seller's price (the buyer pays it) and memberships sold month by month."""
 from datetime import date, timedelta
 
+import pytest
+from aiogram.fsm.storage.base import StorageKey
+from aiohttp.test_utils import TestClient, TestServer
+
+from repass.i18n import I18n
+from repass.webapp.server import create_webapp
 from repass.money import add_fee, calc_commission, fee_inside, split_price
 from repass.repo import DS, Repo, today_local
 from repass.usage import installment_plan
 
-from .harness import texts
+from .harness import Harness, texts
 from .test_safe import ADMIN, BUYER, OTHER, SELLER, agree, api, h  # noqa: F401 — fixtures shared with the safe deals
-from .test_webapp import draft, repo_draft
+from .test_webapp import Api, draft, repo_draft
 
 END = (today_local() + timedelta(days=200)).isoformat()  # 7 months left
 
@@ -165,3 +171,100 @@ async def test_installments_and_own_price_in_the_mini_app(h, api):
     assert status == 200 and (kept["price"], kept["fee_on_top"]) == (1_000_000, 0)
     boot = (await api.call("GET", "/api/bootstrap", SELLER))[1]["texts"]
     assert {"app.sell.fee_own", "app.catalog.pay_inst", "app.inst.plan", "app.safe.hint_top"} <= set(boot)
+
+
+# ------------------------------------------------------------------ no commission (what runs in production)
+@pytest.fixture
+async def free(tmp_path):
+    harness = await Harness(tmp_path / "free.db", commission=0).start()
+    for uid in (SELLER, BUYER, OTHER, ADMIN):
+        await harness.repo.touch_user(uid, f"user{uid}", f"Name{uid}")
+        await harness.repo.set_lang(uid, "ru")
+    yield harness
+    await harness.stop()
+
+
+@pytest.fixture
+async def free_api(free):
+    app = create_webapp(free.repo, I18n(), free.cfg, free.bot, free.dp["notifier"])
+    async with TestClient(TestServer(app)) as client:
+        yield Api(client, free.cfg.bot_token)
+
+
+async def test_without_a_commission_the_price_is_the_sellers(free, free_api):
+    """The percent is 0 and so is the sum of an installment: buyers see the price the seller typed, nobody
+    reads a word about a commission, and a safe deal is free."""
+    h, api = free, free_api
+    await h.repo.touch_user(ADMIN, "boss", "Boss")
+    status, made = await api.call("POST", "/api/listings", SELLER, draft(end_date=END, installment=True))
+    assert status == 201, made
+    lid = made["id"]
+    listing = await h.repo.get_listing(lid)
+    assert (listing["price"], listing["fee_on_top"], listing["installment"]) == (2_000_000, 0, 1)
+    await h.repo.approve(lid, ADMIN)
+    _, boot = await api.call("GET", "/api/bootstrap", SELLER)
+    assert (boot["vars"]["commission"], boot["vars"]["installment_fee"]) == (0, 0)
+    _, card = await api.call("GET", f"/api/listings/{lid}", BUYER)
+    # month by month: the price over the months left, nothing at once
+    assert card["listing"]["installment"] == {"months": 7, "monthly": 285_715, "total": 2_000_000, "fee": 0}
+    shown = texts(await h.click(BUYER, f"card:{lid}:0:"))
+    assert "<b>285\xa0715 сум</b> в месяц, 7 мес. — всего 2\xa0000\xa0000 сум" in shown and "омисси" not in shown
+    status, _ = await api.call("POST", "/api/listings", SELLER, draft(accept=False))
+    assert status == 400 and "комисси" not in (await api.call("POST", "/api/listings", SELLER, draft(accept=False)))[1]["message"]
+
+    # an agreed price: no commission line, the installment as it is
+    offer = await h.repo.make_offer(lid, BUYER, 1_400_000)
+    done = texts(await h.click(SELLER, f"of:acc:{offer['id']}"))
+    assert "Рассрочка</b>: 200\xa0000 сум × 7 мес." in done and "омисси" not in done
+    assert "омисси" not in h.to(BUYER)[-1].text
+    _, seen = await api.call("GET", f"/api/offers/{offer['id']}", SELLER)
+    assert seen["offer"]["fees"]["safe"] is None and seen["offer"]["fees"]["inst"]["fee"] == 0
+    # a safe deal: free, the seller gets the whole price
+    confirm = texts(await h.click(BUYER, f"sd:new:{lid}"))
+    assert "Комиссии нет: безопасная сделка бесплатна" in confirm
+    await h.click(BUYER, f"sd:new!:{lid}")
+    deal = (await h.repo.user_deals(SELLER))[0]
+    assert (deal["price"], deal["commission_amount"], deal["seller_amount"]) == (1_400_000, 0, 1_400_000)
+    assert "омисси" not in h.to(SELLER)[-1].text
+
+
+async def test_the_seller_reads_nothing_about_a_commission_in_the_chat(free):
+    h = free
+    await h.send(SELLER, "/start")
+    await h.click(SELLER, "lang:ru")
+    await h.send(SELLER, "➕ Продать абонемент")
+    said = []
+    for step in ("sl:kind:membership", "sl:club:1fit", "sl:city:tashkent"):
+        said += await h.click(SELLER, step)
+    said += await h.send(SELLER, (today_local() + timedelta(days=200)).strftime("%d.%m.%Y"))
+    said += await h.click(SELLER, "sl:freeze:no")
+    ask = texts(await h.click(SELLER, "sl:bonus:0"))
+    assert "Цена продажи в сумах" in ask and "омисси" not in ask  # the price buyers pay, nothing on top
+    assert (await h.dp.storage.get_data(key=StorageKey(bot_id=h.bot.id, chat_id=SELLER, user_id=SELLER)))["draft"]["fee_on_top"] is False
+    said = await h.send(SELLER, "2 000 000")
+    assert "омисси" not in texts(said) and (await h.dp.storage.get_data(key=StorageKey(bot_id=h.bot.id, chat_id=SELLER, user_id=SELLER)))["draft"]["price"] == 2_000_000
+
+
+async def test_prices_with_the_commission_on_top_go_back_to_the_sellers_once(tmp_path):
+    """Listings made while 15% went on top of the seller's price: with the commission off the price is the
+    seller's again — once, sold ones keep their history, and nothing changes while a commission is on."""
+    path = tmp_path / "back.db"
+    repo = Repo(path, 15)
+    await repo.connect()
+    await repo.touch_user(1, "seller", "Seller")
+    ids = []
+    for own, top in ((2_000_000, 1), (1_739_000, 1), (1_500_000, 0), (3_000_000, 1)):
+        ids.append(await repo.create_listing(1, "ru", {**repo_draft(), "city": "tashkent", "price": add_fee(own, 15) if top else own,
+                                                       "fee_on_top": bool(top)}))
+    await repo.approve(ids[3], ADMIN)
+    await repo.mark_sold(ids[3], 1)
+    await repo.close()
+    for percent, prices in ((15, [2_300_000, 1_999_850, 1_500_000, 3_450_000]),   # a commission: as they were
+                            (0, [2_000_000, 1_739_000, 1_500_000, 3_450_000]),    # none: the seller's own
+                            (0, [2_000_000, 1_739_000, 1_500_000, 3_450_000])):   # ... and only once
+        repo = Repo(path, percent)
+        await repo.connect()
+        rows = [await repo.get_listing(i) for i in ids]
+        assert [r["price"] for r in rows] == prices
+        assert [r["fee_on_top"] for r in rows] == ([1, 1, 0, 1] if percent else [0, 0, 0, 1])
+        await repo.close()

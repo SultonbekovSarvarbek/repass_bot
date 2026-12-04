@@ -58,7 +58,9 @@ async def on_safe(call: CallbackQuery, callback_data: SafeCb, ctx: Ctx, notifier
                             kb([step], [btn(ctx.t("common.back"), CardCb(id=did))]))
                 return
             # the commission: already inside a price listed with it on top, the seller's own on an older listing
-            await _edit(call, ctx.t("safe.confirm_top" if listing["fee_on_top"] else "safe.confirm", id=did,
+            confirm = "safe.confirm_free" if not repo.percent_for(listing["kind"]) else \
+                "safe.confirm_top" if listing["fee_on_top"] else "safe.confirm"  # no commission: free for both
+            await _edit(call, ctx.t(confirm, id=did,
                                     price=fmt_money(price), percent=repo.percent_for(listing["kind"])),
                         kb([btn(ctx.t("safe.confirm_yes"), D("new!", did))], [btn(ctx.t("common.back"), CardCb(id=did))]))
         elif a == "new!":

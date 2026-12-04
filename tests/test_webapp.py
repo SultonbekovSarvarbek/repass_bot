@@ -147,7 +147,7 @@ async def test_create_listing_goes_to_moderation_and_notifies_admin(h, api):
     listing = await h.repo.get_listing(data["id"])
     assert listing["terms_accepted_at"]  # when it was ticked: kept with the listing, shown to the admins
     await h.repo.set_lang(ADMIN, "ru")
-    assert "Оферта и комиссия приняты:" in texts(await h.click(ADMIN, f"ad:open:{data['id']}:0:"))
+    assert "Оферта принята:" in texts(await h.click(ADMIN, f"ad:open:{data['id']}:0:"))
     # the form sends the seller's own price: buyers see it with the commission (10% in the tests) on top
     assert listing["status"] == LS.PENDING and (listing["price"], listing["fee_on_top"]) == (2_200_000, 1)
     assert listing["seller_phone"] == "+998901112233" and listing["fee_amount"] is None  # payments are off
@@ -677,11 +677,12 @@ async def test_documents_and_logos_are_public(h, api):
     assert res.status == 200 and "Публичная оферта" in text and "@s_sarvar" in text and "{{" not in text
     assert "ИНН:" not in text and "МФО:" not in text  # requisites not given: their lines are left out
     assert 'href="terms?lang=ru"' in text
-    # the commission of a safe deal, at the rate from the settings; none on a direct sale
-    assert "комиссию — 10% от цены, по которой продан абонемент" in text and "напрямую, без Безопасной сделки, комиссия не взимается" in text
+    # no commission: not in a safe deal, not on a direct sale
+    assert "Исполнитель комиссию не взимает" in text and "напрямую, без Безопасной сделки, комиссия также не взимается" in text
+    assert "%" not in text.split("4.9.")[1].split("4.12.")[0]
     res = await api.client.get("/terms?lang=uz")
     text = await res.text()
-    assert res.status == 200 and "{{" not in text and "сотув нархининг 10%ини" in text
+    assert res.status == 200 and "{{" not in text and "Хизмат комиссия олмайди" in text
     res = await api.client.get("/clubs/ufc.png")
     assert res.status == 200 and res.content_type == "image/png"
     res = await api.client.get("/clubs/1fit.svg")

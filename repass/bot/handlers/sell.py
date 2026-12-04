@@ -297,8 +297,9 @@ def preview_text(ctx: Ctx, data: dict, fee: int = 0) -> str:
                                total=fmt_money(plan["total"]), monthly=fmt_money(plan["monthly"]),
                                months=plan["months"], own=fmt_money(part.net)))
     if data.get("mode") != "edit":  # a new listing: what the tick under the preview is about, with the documents
-        parts.append(ctx.t("sell.accept_note_top" if _on_top(data) else "sell.accept_note",
-                           percent=_percent(ctx, data)) + legal_links(ctx))
+        note = "sell.accept_note_free" if not _percent(ctx, data) else \
+            "sell.accept_note_top" if _on_top(data) else "sell.accept_note"  # no commission: only the offer
+        parts.append(ctx.t(note, percent=_percent(ctx, data)) + legal_links(ctx))
     return "\n\n".join(parts)
 
 
@@ -330,8 +331,9 @@ def preview_kb(ctx: Ctx, data: dict, fee: int = 0) -> InlineKeyboardMarkup:
     send = ctx.t("sell.send")  # always «to moderation»: the fee is paid on the next screen
     accept = None
     if data.get("mode") != "edit":  # a new listing: the seller ticks the offer and the commission first
-        accept = [btn(ctx.t("sell.accept_on" if data.get("terms_ok") else "sell.accept_off", percent=_percent(ctx, data)),
-                      SellCb(action="accept"))]
+        free = "" if _percent(ctx, data) else "_free"  # no commission: the tick is about the offer only
+        accept = [btn(ctx.t(("sell.accept_on" if data.get("terms_ok") else "sell.accept_off") + free,
+                            percent=_percent(ctx, data)), SellCb(action="accept"))]
     pay = None
     if _can_split(data):  # how the buyer may pay: all at once only, or month by month
         split = bool((data.get("draft") or {}).get("installment"))
@@ -387,12 +389,12 @@ async def menu_sell(message: Message, state: FSMContext, ctx: Ctx, price_watcher
     await state.clear()
     price_watcher.refresh_soon()  # today's 1Fit prices are ready by the time the price is worked out
     if not ctx.cfg.promo_enabled:  # promo codes are hidden: only a membership can be sold
-        await state.set_data({"mode": "new", "draft": {"kind": LK.MEMBERSHIP, "fee_on_top": True},
+        await state.set_data({"mode": "new", "draft": {"kind": LK.MEMBERSHIP, "fee_on_top": ctx.cfg.commission_percent > 0},
                               "auto_price": ctx.cfg.auto_price})
         await message.answer(ctx.t("sell.intro_membership") + _fee_intro(ctx), reply_markup=main_menu(ctx))
         await ask(message, state, ctx, "club")
         return
-    await state.set_data({"mode": "new", "draft": {"fee_on_top": True}, "auto_price": ctx.cfg.auto_price})
+    await state.set_data({"mode": "new", "draft": {"fee_on_top": ctx.cfg.commission_percent > 0}, "auto_price": ctx.cfg.auto_price})
     await message.answer(ctx.t("sell.intro") + _fee_intro(ctx), reply_markup=main_menu(ctx))
     await ask(message, state, ctx, "kind")
 
@@ -934,7 +936,7 @@ async def on_send(call: CallbackQuery, state: FSMContext, ctx: Ctx, notifier: No
         await ask(call.message, state, ctx, "kind")
         return
     if data.get("mode") != "edit" and not data.get("terms_ok"):
-        await call.answer(ctx.t("sell.accept_need"), show_alert=True)
+        await call.answer(ctx.t("sell.accept_need" if _percent(ctx, data) else "sell.accept_need_free"), show_alert=True)
         return
     # An automatic price keeps following the days left after listing (Repo.reprice, every day).
     draft["price_auto"] = bool(data.get("auto_price")) and draft.get("kind") != LK.PROMO and is_fit(draft)

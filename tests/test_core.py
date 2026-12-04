@@ -374,11 +374,13 @@ async def test_old_listings_get_the_rate_they_were_accepted_at(tmp_path):
         await r.close()
 
 
-def test_default_membership_rate_is_15(monkeypatch):
+def test_there_is_no_commission_whatever_the_settings_say(monkeypatch):
     from repass.config import load_config
-    monkeypatch.delenv("COMMISSION_PERCENT", raising=False)
     monkeypatch.setattr("repass.config.load_dotenv", lambda *a, **k: None)
-    assert load_config().commission_percent == 15
+    for name, value in (("COMMISSION_PERCENT", "15"), ("PROMO_COMMISSION_PERCENT", "30"), ("INSTALLMENT_FEE", "200000")):
+        monkeypatch.setenv(name, value)
+    cfg = load_config()
+    assert (cfg.commission_percent, cfg.promo_commission_percent, cfg.installment_fee) == (0, 0, 0)
 
 
 async def test_old_installment_listings_become_plain_memberships(tmp_path):

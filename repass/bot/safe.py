@@ -40,7 +40,7 @@ def money(deal: dict[str, Any]) -> dict[str, Any]:
 def render(ctx: Ctx, deal: dict[str, Any], listing: dict[str, Any], side: str) -> tuple[str, InlineKeyboardMarkup | None]:
     did, v = deal["id"], money(deal)
     lines = [ctx.t("safe.title", id=did), listing_line(ctx, listing), "", ctx.t("safe.price", **v)]
-    if side == SELLER:  # the commission is the seller's: the buyer pays the price and nothing else
+    if side == SELLER and deal["commission_amount"]:  # the seller's commission, when there is one
         lines.append(ctx.t("safe.net", **v))
     lines += ["", ctx.t(f"safe.state.{state_key(deal, side)}", **v)]
     rows = []

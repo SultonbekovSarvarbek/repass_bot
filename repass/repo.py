@@ -430,6 +430,15 @@ class Repo:
                 " AND monthly_payment > 0 AND payments_left > 0 AND status NOT IN ('sold', 'reserved')")
             await self.db.execute("INSERT INTO settings(key, value, updated_at) VALUES ('installment_price_v1', 'true', ?)",
                                   (now_iso(),))
+        # No commission any more (the percent is 0): a listing whose price had it on top goes back to the
+        # seller's own price, once, and is a plain listing from then on. They were listed at 15% (a promo
+        # code at 30%); the sums are the reverse of money.add_fee. Sold ones keep their history.
+        if not self.commission_percent and not await self._scalar("SELECT 1 FROM settings WHERE key='commission_off_v1'"):
+            await self.db.execute(
+                "UPDATE listings SET price = CASE WHEN kind='promo' THEN (price * 100 + 65) / 130"
+                " ELSE (price * 100 + 57) / 115 END, fee_on_top=0 WHERE fee_on_top=1 AND status != 'sold'")
+            await self.db.execute("INSERT INTO settings(key, value, updated_at) VALUES ('commission_off_v1', 'true', ?)",
+                                  (now_iso(),))
         # Installments are no longer asked or shown: the bank has paid 1Fit in full and the payments stay the
         # seller's. Old installment listings keep their price and become plain memberships.
         await self.db.execute(
@@ -563,7 +572,7 @@ class Repo:
         part = self.split(listing, price)
         on_top = bool(listing.get("fee_on_top"))
         safe = {"price": part.price, "percent": part.percent, "commission": part.commission, "net": part.net,
-                "on_top": on_top} if on_top or side == SELLER else None
+                "on_top": on_top} if part.commission and (on_top or side == SELLER) else None  # none: nothing to say
         return {"safe": safe, "inst": self.installment(listing, price=price)}
 
     @staticmethod

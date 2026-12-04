@@ -16,6 +16,8 @@ class Config:
     admin_ids: frozenset[int]
     support_username: str
     db_path: Path
+    # Repass takes no commission: load_config() sets all three below to 0 whatever .env says. The code that
+    # counts and shows a commission stays for the day it is charged again (the tests run it at 10%).
     commission_percent: int  # for a membership
     page_size: int
     welcome_image: Path
@@ -118,15 +120,15 @@ def load_config() -> Config:
         admin_ids=_parse_ids(os.getenv("ADMIN_IDS", "")),
         support_username=os.getenv("SUPPORT_USERNAME", "s_sarvar").strip().lstrip("@"),
         db_path=db_path,
-        commission_percent=int(os.getenv("COMMISSION_PERCENT", "15")),
+        commission_percent=0,  # no commission: COMMISSION_PERCENT is not read
         page_size=int(os.getenv("PAGE_SIZE", "5")),
         welcome_image=BASE_DIR / "assets" / "repass-description-640x360.png",
         logo=BASE_DIR / "assets" / "repass-logo.png",
         webapp_url=os.getenv("WEBAPP_URL", "").strip(),
         webapp_host=os.getenv("WEBAPP_HOST", "127.0.0.1").strip() or "127.0.0.1",
         webapp_port=int(os.getenv("WEBAPP_PORT", "8080")),
-        promo_commission_percent=int(os.getenv("PROMO_COMMISSION_PERCENT", "30")),
-        installment_fee=int(os.getenv("INSTALLMENT_FEE", "200000")),
+        promo_commission_percent=0,  # nor PROMO_COMMISSION_PERCENT
+        installment_fee=0,           # nor INSTALLMENT_FEE
         promo_enabled=os.getenv("PROMO_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"),
         auto_price=os.getenv("AUTO_PRICE", "0").strip().lower() in ("1", "true", "yes", "on"),
         screenshot_required=os.getenv("SCREENSHOT_REQUIRED", "1").strip().lower() not in ("0", "false", "no", "off"),
