@@ -110,12 +110,12 @@ async def test_bootstrap_language_and_switch(h, api):
 
 
 # ------------------------------------------------------------------ selling
-async def test_catalog_is_sorted_cheapest_first(h, api):
+async def test_catalog_is_sorted_newest_first(h, api):
     mid = await publish(h, api, price="2 000 000", accepted_price=2_000_000)
     high = await publish(h, api, price="3 500 000", accepted_price=3_500_000)
     low = await publish(h, api, price="1 500 000", accepted_price=1_500_000)
     _, cat = await api.call("GET", "/api/catalog", BUYER)
-    assert [x["id"] for x in cat["items"]] == [low, mid, high]
+    assert [x["id"] for x in cat["items"]] == [low, high, mid]  # whatever the price: a paid raise puts one first
 
 
 async def test_only_old_listings_are_negotiable_or_fixed(h, api):
@@ -215,7 +215,7 @@ async def test_catalog_shows_only_public_fields(h, api):
         assert set(item) == {"id", "city", "tariff", "end_date", "start_date", "usage", "price", "price_negotiable",
                              "description", "kind", "left",
                              "month_cost", "tariff_days", "freeze_days", "bonus_days", "card_end_date", "sold", "club", "verified",
-                             "fee_on_top", "installment"}
+                             "fee_on_top", "installment", "top", "vip"}
         # The 1Fit tariff is not asked any more: whatever an old app sends is not stored.
         assert item["start_date"] is None and item["tariff_days"] is None
     _, only = await api.call("GET", "/api/catalog?city=samarkand", BUYER)
@@ -689,15 +689,15 @@ async def test_documents_and_logos_are_public(h, api):
     assert res.status == 200 and res.content_type == "image/svg+xml"
 
 
-async def test_free_listing_paid_later_gets_the_badge_and_rises(h, api):
+async def test_free_listing_paid_later_gets_the_badge(h, api):
     """A listing placed for free is already in the catalog; the seller pays the operator, an admin presses
-    «Payment received»: it stays published, gets «✓ Checked» and goes above the free ones."""
+    «Payment received»: it stays published and gets «✓ Checked» (its place is what the paid TOP sells)."""
     from tests.harness import texts
 
     cheap = await publish(h, api, price="1 500 000", accepted_price=1_500_000)
     dear = await publish(h, api, price="3 500 000", accepted_price=3_500_000)
     _, cat = await api.call("GET", "/api/catalog", BUYER)
-    assert [(i["id"], i["verified"]) for i in cat["items"]] == [(cheap, False), (dear, False)]
+    assert [(i["id"], i["verified"]) for i in cat["items"]] == [(dear, False), (cheap, False)]
 
     object.__setattr__(h.cfg, "listing_fee", 30_000)  # the fee was switched on after they were placed
     await h.repo.touch_user(ADMIN, "admin", "Admin")

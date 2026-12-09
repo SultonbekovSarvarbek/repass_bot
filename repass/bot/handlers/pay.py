@@ -8,6 +8,7 @@ from aiogram.types import CallbackQuery, Message, PreCheckoutQuery
 
 from ...money import fmt_money
 from ...repo import RepoError
+from .. import boosts
 from ..callbacks import MyCb
 from ..context import Ctx
 from ..notify import Notifier
@@ -22,6 +23,15 @@ router = Router(name="pay")
 @router.pre_checkout_query()
 async def on_pre_checkout(query: PreCheckoutQuery, ctx: Ctx) -> None:
     """Telegram waits up to 10 seconds for this answer; «no» means the seller is not charged."""
+    order_id = boosts.parse_payload(query.invoice_payload)
+    if order_id is not None:  # promotion of a listing
+        problem = "not_found" if query.currency != CURRENCY else \
+            await ctx.repo.boost_problem(order_id, ctx.user_id, from_subunits(query.total_amount))
+        if problem:
+            await query.answer(ok=False, error_message=ctx.t(f"boost.err.{problem}"))
+        else:
+            await query.answer(ok=True)
+        return
     listing_id = parse_payload(query.invoice_payload)
     problem = "not_found" if listing_id is None or query.currency != CURRENCY else \
         await ctx.repo.fee_problem(listing_id, ctx.user_id, from_subunits(query.total_amount))
@@ -34,6 +44,17 @@ async def on_pre_checkout(query: PreCheckoutQuery, ctx: Ctx) -> None:
 @router.message(F.successful_payment)
 async def on_paid(message: Message, ctx: Ctx, notifier: Notifier) -> None:
     sp = message.successful_payment
+    order_id = boosts.parse_payload(sp.invoice_payload)
+    if order_id is not None:  # promotion of a listing
+        try:
+            order, listing, first = await ctx.repo.pay_boost(order_id, sp.telegram_payment_charge_id)
+        except RepoError:
+            log.error("payment for a missing promotion order %s (charge %s)", order_id, sp.telegram_payment_charge_id)
+            await message.answer(ctx.t("pay.err.lost"), reply_markup=main_menu(ctx))
+            return
+        if first:
+            await boosts.announce_paid(notifier, ctx, order, listing)
+        return
     listing_id = parse_payload(sp.invoice_payload)
     if listing_id is None:
         log.error("payment with an unknown payload: %s (charge %s)", sp.invoice_payload, sp.telegram_payment_charge_id)

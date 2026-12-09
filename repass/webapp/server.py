@@ -26,6 +26,9 @@ from ..clubs import CLUBS, FIT, is_fit
 from ..bot.callbacks import AdmCb
 from ..bot.context import Ctx
 from ..bot.notify import Notifier
+from .. import boost
+from ..boost import BoostError
+from ..bot import boosts
 from ..bot import offers as offer_msgs
 from ..bot import safe as safe_msgs
 from ..bot.payments import announce_awaiting, announce_paid, announce_refunded, fee_invoice_link
@@ -124,6 +127,9 @@ def public_view(listing: dict[str, Any], repo: Repo) -> dict[str, Any]:
     view["price_negotiable"] = bool(listing["price_negotiable"]) and not listing["fee_on_top"]
     view["kind"] = listing["kind"]  # the promo code itself is never public
     view["club"] = listing["club"] or FIT  # whose membership: 1fit, ozone, embassy, ufc
+    state = Repo.boost_state(listing)  # paid promotion: the «TOP» and «VIP» badges
+    view["top"] = bool(state["top_until"]) and listing["status"] != LS.SOLD
+    view["vip"] = bool(state["vip_until"]) and listing["status"] != LS.SOLD
     view["verified"] = bool(listing["fee_paid_at"])  # the listing fee is paid: shown as «✓ Checked»
     view["sold"] = listing["status"] == LS.SOLD  # shown a month with the «Sold» badge, never with contacts
     view["tariff_days"] = listing["tariff_days"]  # 180 / 365 / 730, None on old listings
@@ -201,6 +207,8 @@ def own_view(ctx: Ctx, listing: dict[str, Any]) -> dict[str, Any]:
         "fee": listing["fee_amount"] or 0,
         "fee_due": Repo.fee_due(listing),  # an edit sends it back unpaid until it is paid
         "can_pay": unpaid and ctx.cfg.can_take_fee,
+        "can_boost": ctx.repo.can_boost(listing),  # in the catalog: the seller may pay to have it seen more
+        "boost": Repo.boost_state(listing),        # what is on now: top_until, vip_until, bumps_left
         "seller_name": listing["seller_name"],
         "seller_phone": listing["seller_phone"],
         "has_screenshot": bool(listing["screenshot_file_id"]),
@@ -226,6 +234,9 @@ class WebApp:
             repo, cfg, receipt_title=lambda lid: f'{i18n.t("ru", "pay.label")} №{lid}',
             on_paid=lambda listing, first, amount: announce_paid(notifier, system, listing, first, amount),
             on_refunded=lambda listing, amount: announce_refunded(notifier, system, listing, amount),
+            boost_title=lambda lid: f'{i18n.t("ru", "boost.inv_label")} №{lid}',
+            on_boost_paid=lambda order, listing: boosts.announce_paid(notifier, system, order, listing),
+            on_boost_refunded=lambda order, listing: boosts.announce_refunded(notifier, system, order, listing),
         )
 
     # ------------------------------------------------------------------ plumbing
@@ -246,6 +257,7 @@ class WebApp:
         r.add_get(r"/api/listings/{id:\d+}", self.listing)
         r.add_put(r"/api/listings/{id:\d+}", self.update)
         r.add_post(r"/api/listings/{id:\d+}/invoice", self.invoice)
+        r.add_post(r"/api/listings/{id:\d+}/boost", self.boost)
         r.add_post(r"/api/listings/{id:\d+}/withdraw", self.withdraw)
         r.add_post(r"/api/listings/{id:\d+}/sold", self.sold)
         r.add_post(r"/api/listings/{id:\d+}/delete", self.delete)
@@ -380,7 +392,8 @@ class WebApp:
                      "ocr": self.ocr_on, "clubs": [{"code": k, "name": v} for k, v in CLUBS.items()],
                      "pay_manual": self.cfg.fee_manual and self.cfg.fee_enabled,
                      "commission": self.cfg.commission_percent, "promo_commission": self.cfg.promo_commission_percent,
-                     "installment_fee": self.cfg.installment_fee},
+                     "installment_fee": self.cfg.installment_fee,
+                     "boost": boost.price_list(), "pay_mode": self.cfg.pay_mode},
             "offers_waiting": await self._waiting(ctx),  # the dot on the «My» tab
             "support_url": self.cfg.support_url,
             "group_url": self.cfg.group_url,  # the official Telegram group; empty: not shown
@@ -431,6 +444,8 @@ class WebApp:
         clubs = await self.repo.catalog_clubs()
         return web.json_response({
             "items": [public_view(r, self.repo) for r in rows],
+            # the VIP block above the list: whatever the filter, with the first page only
+            "vip": [public_view(r, self.repo) for r in await self.repo.catalog_vip()] if offset == 0 else [],
             "total": total,
             "city": city,
             "club": club,
@@ -882,6 +897,27 @@ class WebApp:
         if not url:
             raise ApiError(502, "invoice", ctx.t("common.error"))
         return web.json_response({"invoice_url": url})
+
+    async def boost(self, request: web.Request) -> web.Response:
+        """The seller orders promotion for a listing of theirs: ``{items: [codes]}`` — one pack, or separate
+        services. Answers how to pay: ``mode`` payme | telegram (with ``url``) | manual (the operator)."""
+        ctx = request[CTX]
+        listing_id = int(request.match_info["id"])
+        await self._own(ctx, listing_id)
+        body = await self._json(request)
+        try:
+            order = await self.repo.create_boost(listing_id, ctx.user_id, body.get("items"))
+        except BoostError:
+            raise ApiError(400, "bad_request", ctx.t("app.boost.pick")) from None
+        except RepoError as e:
+            raise ApiError(409, e.code, ctx.t("boost.err.not_available")) from None
+        try:
+            link = await boosts.pay_link(self.bot, ctx, order)
+        except Exception as e:  # noqa: BLE001 — Telegram would not make an invoice
+            log.warning("could not make an invoice for promotion order %s: %s", order["id"], e)
+            raise ApiError(502, "invoice", ctx.t("common.error")) from None
+        await boosts.announce_ordered(self.notifier, ctx, order)
+        return web.json_response({"order": order["id"], "amount": order["amount"], **link})
 
     async def _own(self, ctx: Ctx, listing_id: int) -> dict[str, Any]:
         listing = await self.repo.seller_listing(listing_id, ctx.user_id)

@@ -18,7 +18,8 @@ from ...repo import DS, LS, Repo, RepoError
 from ...usage import card_end
 from ...validators import clean_text
 from ..alerts import announce_listing
-from ..callbacks import AdmCb, FitPriceCb
+from ..boosts import state_lines
+from ..callbacks import AdmCb, BoostCb, FitPriceCb
 from ..context import Ctx
 from ..offers import listing_line
 from ..safe import announce as announce_safe, money as deal_money
@@ -285,6 +286,7 @@ async def render_card(ctx: Ctx, listing: dict, back: str = "") -> tuple[str, Inl
         extra = [ctx.t("admin.card.fee_unpaid", fee=fmt_money(listing["fee_amount"]))]
     else:
         extra = [ctx.t("admin.card.fee_free")]
+    extra += state_lines(ctx, listing)  # paid promotion that is on now
     if listing["terms_accepted_at"]:
         extra.append(ctx.t("admin.card.terms", date=fmt_dt(listing["terms_accepted_at"])))
     if listing["promo_code"]:
@@ -482,7 +484,9 @@ async def _listing_action(call: CallbackQuery, ctx: Ctx, state: FSMContext, noti
         listing = await repo.approve(lid, ctx.user_id, clear_description=(a == "apprnd"))
         await call.answer(ctx.t("admin.approved_ok", id=lid))
         await _show(call, *await render_card(ctx, listing))
-        await notifier.user(ctx, listing["seller_id"], lambda u: (u.t("notify.approved", id=lid), None))
+        # published: the seller may pay to have it seen more («Promote»)
+        await notifier.user(ctx, listing["seller_id"], lambda u: (
+            u.t("notify.approved", id=lid), kb([btn(u.t("boost.open_btn"), BoostCb(a="menu", id=lid))])))
         await announce_listing(notifier, ctx, listing)  # buyers who asked to hear about one like it
     elif a == "rej":
         if listing["status"] != LS.PENDING:

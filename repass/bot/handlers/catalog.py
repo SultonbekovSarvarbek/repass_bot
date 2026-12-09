@@ -69,10 +69,15 @@ async def render_catalog(ctx: Ctx, page: int, flt: str) -> tuple[str, InlineKeyb
         return text, markup
 
     lines = [ctx.t("catalog.title"), ctx.t("catalog.count", count=total), *filters, "", ctx.t("catalog.hint")]
-    item_rows = [
+    # The VIP block: above the first page, whatever the filter.
+    vip_rows = [[btn(ctx.t("catalog.vip") + ctx.t("catalog.item", id=r["id"], club=club_name(r["club"]),
+                                                 city=ctx.i18n.city(ctx.lang, r["city"]), price=fmt_money(r["price"])),
+                     CardCb(id=r["id"], page=page, city=flt))] for r in await ctx.repo.catalog_vip()] if page == 0 else []
+    item_rows = vip_rows + [
         [btn(
-            ctx.t("catalog.item", id=r["id"], club=club_name(r["club"]), city=ctx.i18n.city(ctx.lang, r["city"]),
-                  price=fmt_money(r["price"]))
+            (ctx.t("catalog.top") if Repo.boost_state(r)["top_until"] and r["status"] != "sold" else "")
+            + ctx.t("catalog.item", id=r["id"], club=club_name(r["club"]), city=ctx.i18n.city(ctx.lang, r["city"]),
+                    price=fmt_money(r["price"]))
             + (ctx.t("catalog.inst") if r["installment"] and r["status"] != "sold" else "")
             + (ctx.t("catalog.verified") if r["fee_paid_at"] and r["status"] != "sold" else "")
             + (ctx.t("catalog.promo") if r["kind"] == "promo" else "")

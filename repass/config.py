@@ -81,6 +81,14 @@ class Config:
         return self.fee_manual or self.payments_on
 
     @property
+    def pay_mode(self) -> str:
+        """How a seller pays for promotion: ``payme`` (its checkout page), ``telegram`` (an invoice), or
+        ``manual`` — to the operator, an admin confirms the money; also when nothing else is set up."""
+        if self.fee_manual or not self.payments_on:
+            return "manual"
+        return "payme" if self.payme_enabled else "telegram"
+
+    @property
     def webapp_enabled(self) -> bool:
         return self.webapp_url.startswith("https://")
 
@@ -137,7 +145,7 @@ def load_config() -> Config:
         fit_watch_times=os.getenv("FIT_WATCH_TIMES", "").strip() or Config.fit_watch_times,
         instagram_url=os.getenv("INSTAGRAM_URL", Config.instagram_url).strip(),
         group_username=os.getenv("GROUP_USERNAME", Config.group_username).strip().lstrip("@"),
-        listing_fee=int(os.getenv("LISTING_FEE", "30000") or 0),
+        listing_fee=0,  # placing a listing is free: LISTING_FEE is not read. Sellers pay for promotion (boost.py)
         payment_token=os.getenv("PAYMENT_PROVIDER_TOKEN", "").strip(),
         payme_merchant_id=os.getenv("PAYME_MERCHANT_ID", "").strip(),
         payme_key=os.getenv("PAYME_KEY", "").strip(),

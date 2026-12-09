@@ -13,6 +13,7 @@ from typing import Any
 
 import aiosqlite
 
+from . import boost
 from .clubs import CLUBS, FIT, is_fit
 from .money import INSTALLMENT_FEE, Commission, fee_inside, split_price
 from .pricing import DISCOUNT_PERCENT, advise, normalize_prices
@@ -153,7 +154,13 @@ CREATE TABLE IF NOT EXISTS listings (
     terms_accepted_at         TEXT,               -- when the seller ticked «I accept the offer and the commission»; NULL: listed before the tick
     fee_on_top                INTEGER NOT NULL DEFAULT 0,  -- 1: ``price`` is the seller's own price + the commission, which the
                                                            -- buyer pays; 0 (listed before that): the commission comes out of the price
-    installment               INTEGER NOT NULL DEFAULT 0   -- 1: the seller lets the buyer pay month by month; 0: all at once
+    installment               INTEGER NOT NULL DEFAULT 0,  -- 1: the seller lets the buyer pay month by month; 0: all at once
+    -- paid promotion (boost.py); the times are UTC, like created_at
+    top_until                 TEXT,               -- above the ordinary listings, with the «TOP» badge, until then
+    vip_until                 TEXT,               -- in the VIP block above the catalog until then
+    bumps_left                INTEGER NOT NULL DEFAULT 0,  -- raises still to come, one a day
+    bump_at                   TEXT,               -- when the next one is due
+    sort_at                   TEXT                -- the last raise: the listing is ordered as if published then
 );
 CREATE INDEX IF NOT EXISTS ix_listings_catalog ON listings(status, end_date, city, published_at);
 CREATE INDEX IF NOT EXISTS ix_listings_seller ON listings(seller_id);
@@ -169,6 +176,20 @@ CREATE TABLE IF NOT EXISTS fee_payments (
     paid_at             TEXT NOT NULL,
     refunded_at         TEXT                       -- Payme cancelled a performed payment (money returned)
 );
+
+-- Promotion a seller ordered for a listing: a pack or separate services (boost.py). Paid: its effect is on.
+CREATE TABLE IF NOT EXISTS boost_orders (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    listing_id  INTEGER NOT NULL REFERENCES listings(id),
+    user_id     INTEGER NOT NULL,
+    items       TEXT NOT NULL,                     -- JSON list of boost.ITEMS codes
+    amount      INTEGER NOT NULL,                  -- сум
+    status      TEXT NOT NULL,                     -- pending | paid | refunded
+    charge_id   TEXT UNIQUE,                       -- the payment that paid it: never counted twice
+    created_at  TEXT NOT NULL,
+    paid_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_boost_listing ON boost_orders(listing_id, status);
 
 -- Buyers reaching a seller: opening the listing's contacts, tapping the phone, Telegram or «Call».
 -- Lets the admin ask the buyers themselves whether a deal happened (sellers may not report a sale).
@@ -343,8 +364,9 @@ def _row(row: aiosqlite.Row | None) -> dict[str, Any] | None:
 
 class Repo:
     def __init__(self, db_path: str | Path, commission_percent: int = 15, promo_commission_percent: int = 30,
-                 promo_enabled: bool = True, installment_fee: int = INSTALLMENT_FEE):
+                 promo_enabled: bool = True, installment_fee: int = INSTALLMENT_FEE, free_placement: bool = False):
         self.db_path = str(db_path)
+        self.free_placement = free_placement  # placing a listing costs nothing: nothing waits for a fee
         self.installment_fee = installment_fee  # сум: the commission of a membership paid month by month
         self.commission_percent = commission_percent
         self.promo_commission_percent = promo_commission_percent
@@ -374,6 +396,10 @@ class Repo:
             columns = {r[1] for r in await cur.fetchall()}
         if "price_negotiable" not in columns:
             await self.db.execute("ALTER TABLE listings ADD COLUMN price_negotiable INTEGER NOT NULL DEFAULT 0")
+        for column, kind in (("top_until", "TEXT"), ("vip_until", "TEXT"), ("bumps_left", "INTEGER NOT NULL DEFAULT 0"),
+                             ("bump_at", "TEXT"), ("sort_at", "TEXT")):  # paid promotion
+            if column not in columns:
+                await self.db.execute(f"ALTER TABLE listings ADD COLUMN {column} {kind}")
         if "start_date" not in columns:
             await self.db.execute("ALTER TABLE listings ADD COLUMN start_date TEXT")
         for column in ("paid_in_full", "monthly_payment", "payments_left"):
@@ -438,6 +464,14 @@ class Repo:
                 "UPDATE listings SET price = CASE WHEN kind='promo' THEN (price * 100 + 65) / 130"
                 " ELSE (price * 100 + 57) / 115 END, fee_on_top=0 WHERE fee_on_top=1 AND status != 'sold'")
             await self.db.execute("INSERT INTO settings(key, value, updated_at) VALUES ('commission_off_v1', 'true', ?)",
+                                  (now_iso(),))
+        # Placing a listing is free now: the ones that waited for the seller to pay the fee go to moderation,
+        # once, and owe nothing. (A fee already paid stays on the listing: its «Checked» badge.)
+        if self.free_placement and not await self._scalar("SELECT 1 FROM settings WHERE key='free_placement_v1'"):
+            await self.db.execute("UPDATE listings SET status=?, fee_amount=NULL, updated_at=? WHERE status=?",
+                                  (LS.PENDING, now_iso(), LS.UNPAID))
+            await self.db.execute("UPDATE listings SET fee_amount=NULL WHERE fee_paid_at IS NULL AND fee_amount IS NOT NULL")
+            await self.db.execute("INSERT INTO settings(key, value, updated_at) VALUES ('free_placement_v1', 'true', ?)",
                                   (now_iso(),))
         # Installments are no longer asked or shown: the bank has paid 1Fit in full and the payments stay the
         # seller's. Old installment listings keep their price and become plain memberships.
@@ -892,6 +926,132 @@ class Repo:
                                   (LS.UNPAID, listing_id, LS.PENDING, LS.APPROVED))
         await self._log(listing_id, None, "fee_refunded", charge_id=charge_id)
         return await self.get_listing(listing_id)
+
+    # ------------------------------------------------------------ paid promotion
+    BOOST_PENDING, BOOST_PAID, BOOST_REFUNDED = "pending", "paid", "refunded"
+
+    def can_boost(self, listing: dict[str, Any] | None) -> bool:
+        """Promotion is for a listing buyers see: in the catalog and not ended."""
+        return bool(listing) and listing["status"] == LS.APPROVED and not self.is_expired(listing)
+
+    @staticmethod
+    def boost_state(listing: dict[str, Any], now: str | None = None) -> dict[str, Any]:
+        """What is on now: ``top_until`` / ``vip_until`` (None once over) and the raises still to come."""
+        now = now or now_iso()
+        live = lambda value: value if value and value > now else None  # noqa: E731
+        return {"top_until": live(listing.get("top_until")), "vip_until": live(listing.get("vip_until")),
+                "bumps_left": listing.get("bumps_left") or 0}
+
+    @staticmethod
+    def _boost_row(row: dict[str, Any] | None) -> dict[str, Any] | None:
+        return {**row, "items": json.loads(row["items"])} if row else None
+
+    async def boost_order(self, order_id: int) -> dict[str, Any] | None:
+        return self._boost_row(await self._one("SELECT * FROM boost_orders WHERE id=?", (order_id,)))
+
+    async def create_boost(self, listing_id: int, user_id: int, items: list[str]) -> dict[str, Any]:
+        """The seller picked a pack or services for their listing: an order that waits for the money."""
+        codes = boost.parse(items)
+        async with self.tx():
+            listing = await self.seller_listing(listing_id, user_id)
+            if not listing:
+                raise RepoError("not_found")
+            if not self.can_boost(listing):
+                raise RepoError("not_available")
+            cur = await self.db.execute(
+                "INSERT INTO boost_orders(listing_id, user_id, items, amount, status, created_at) VALUES (?,?,?,?,?,?)",
+                (listing_id, user_id, json.dumps(codes), boost.total(codes), self.BOOST_PENDING, now_iso()))
+            await self._log(listing_id, user_id, "boost_ordered", order=cur.lastrowid, items=codes)
+            return await self.boost_order(cur.lastrowid)
+
+    async def boost_problem(self, order_id: int, user_id: int | None = None, amount: int | None = None) -> str | None:
+        """Why this order cannot be paid now (None: it can). Checked before the money is taken."""
+        order = await self.boost_order(order_id)
+        if not order or (user_id is not None and order["user_id"] != user_id):
+            return "not_found"
+        if order["status"] != self.BOOST_PENDING:
+            return "already"
+        if amount is not None and amount != order["amount"]:
+            return "stale"
+        if not self.can_boost(await self.get_listing(order["listing_id"])):
+            return "not_available"
+        return None
+
+    async def pay_boost(self, order_id: int, charge_id: str, actor_id: int | None = None,
+                        ) -> tuple[dict[str, Any], dict[str, Any], bool]:
+        """The money came in: the order is paid and its effect goes on. Returns (order, listing, first time);
+        the same payment reported twice changes nothing."""
+        async with self.tx():
+            return await self._pay_boost(order_id, charge_id, actor_id)
+
+    async def _pay_boost(self, order_id: int, charge_id: str, actor_id: int | None = None,
+                         ) -> tuple[dict[str, Any], dict[str, Any], bool]:
+        """Inside a transaction (Payme's handlers hold one of their own)."""
+        order = await self.boost_order(order_id)
+        if not order:
+            raise RepoError("not_found")
+        if order["status"] != self.BOOST_PENDING:
+            return order, await self.get_listing(order["listing_id"]), False
+        await self.db.execute("UPDATE boost_orders SET status=?, charge_id=?, paid_at=? WHERE id=?",
+                              (self.BOOST_PAID, charge_id, now_iso(), order_id))
+        await self._apply_boost(order["listing_id"], order["items"])
+        await self._log(order["listing_id"], actor_id or order["user_id"], "boost_paid", order=order_id,
+                        amount=order["amount"], charge_id=charge_id)
+        return await self.boost_order(order_id), await self.get_listing(order["listing_id"]), True
+
+    async def refund_boost(self, charge_id: str) -> dict[str, Any] | None:
+        """Inside a transaction: the payment was returned. The order is marked; what it already gave is the
+        admins' to take back (they hear about it)."""
+        order = self._boost_row(await self._one("SELECT * FROM boost_orders WHERE charge_id=?", (charge_id,)))
+        if order and order["status"] == self.BOOST_PAID:
+            await self.db.execute("UPDATE boost_orders SET status=? WHERE id=?", (self.BOOST_REFUNDED, order["id"]))
+            await self._log(order["listing_id"], None, "boost_refunded", order=order["id"], charge_id=charge_id)
+            return await self.boost_order(order["id"])
+        return None
+
+    async def _apply_boost(self, listing_id: int, codes: list[str]) -> None:
+        """Inside a transaction. Days are added to what is still running; the first raise happens now
+        unless one is already scheduled."""
+        listing = await self.get_listing(listing_id)
+        now = datetime.now(timezone.utc)
+        stamp = lambda moment: moment.isoformat(timespec="seconds")  # noqa: E731
+        eff = boost.effects(codes)
+
+        def extend(current: str | None, days: int) -> str | None:
+            if not days:
+                return current
+            start = max(now, datetime.fromisoformat(current)) if current else now
+            return stamp(start + timedelta(days=days))
+
+        bumps, bump_at, sort_at = (listing["bumps_left"] or 0) + eff["bumps"], listing["bump_at"], listing["sort_at"]
+        if eff["bumps"] and (not bump_at or bump_at <= stamp(now)):
+            bumps, sort_at = bumps - 1, stamp(now)
+            bump_at = stamp(now + timedelta(hours=boost.BUMP_EVERY_HOURS)) if bumps else None
+        await self.db.execute(
+            "UPDATE listings SET top_until=?, vip_until=?, bumps_left=?, bump_at=?, sort_at=? WHERE id=?",
+            (extend(listing["top_until"], eff["top_days"]), extend(listing["vip_until"], eff["vip_days"]),
+             bumps, bump_at, sort_at, listing_id))
+
+    async def bump_due(self, now: datetime | None = None) -> int:
+        """The raises that are due: each listing goes to the first place among the ordinary ones, as if it
+        were published now. One that is out of the catalog keeps its raises for when it is back."""
+        now = now or datetime.now(timezone.utc)
+        ts = now.isoformat(timespec="seconds")
+        nxt = (now + timedelta(hours=boost.BUMP_EVERY_HOURS)).isoformat(timespec="seconds")
+        async with self.tx():
+            cur = await self.db.execute(
+                """UPDATE listings SET sort_at=?, bumps_left=bumps_left-1,
+                       bump_at=CASE WHEN bumps_left > 1 THEN ? ELSE NULL END
+                   WHERE bumps_left > 0 AND bump_at IS NOT NULL AND bump_at <= ? AND status=?""",
+                (ts, nxt, ts, LS.APPROVED))
+            return cur.rowcount
+
+    async def catalog_vip(self, today: date | None = None, limit: int = boost.VIP_SHOWN) -> list[dict[str, Any]]:
+        """The VIP block above the catalog: on sale, paid for, whatever the filter; the latest paid first."""
+        return await self._all(
+            "SELECT * FROM listings WHERE status=? AND end_date>=? AND vip_until>?" + self._kind_filter()
+            + " ORDER BY vip_until DESC, id DESC LIMIT ?",
+            (LS.APPROVED, (today or today_local()).isoformat(), now_iso(), limit))
 
     # ---------------------------------------------------------- buyers reaching sellers
     # offer: pressed «Offer my price»; safe: pressed «Safe deal through Repass»
@@ -1382,7 +1542,7 @@ class Repo:
     async def catalog(self, city: str | None, limit: int, offset: int, today: date | None = None,
                       club: str | None = None, pay: str | None = None) -> tuple[list[dict[str, Any]], int]:
         params: dict[str, Any] = {"st": LS.APPROVED, "today": (today or today_local()).isoformat(),
-                                  "sold": LS.SOLD, "since": self._sold_since()}
+                                  "sold": LS.SOLD, "since": self._sold_since(), "now": now_iso()}
         where = ("((status=:st AND end_date>=:today) OR (status=:sold AND sale_reported_at>=:since AND deleted_at IS NULL))"
                  + self._kind_filter())
         if city:
@@ -1393,14 +1553,16 @@ class Repo:
             params["club"] = club
         if pay in self.PAY_FILTERS:
             where += f" AND installment={1 if pay == 'inst' else 0}"
-        total = await self._scalar(f"SELECT COUNT(*) FROM listings WHERE {where}", params)
+        total = await self._scalar(
+            f"SELECT COUNT(*) FROM listings WHERE {where}", {k: v for k, v in params.items() if k != "now"})
         rows = await self._all(
-            # Paid placements («✓ Checked») first, then the ones sold lately (buyers see deals happen here:
-            # at the very end nobody reached them), then the free ones. On sale: the cheapest first;
-            # sold: the latest sale first.
+            # The ones in the paid TOP first, then the ones sold lately (buyers see deals happen here: at the
+            # very end nobody reached them), then the ordinary ones. On sale: the latest first — a paid raise
+            # counts as publishing it again; sold: the latest sale first.
             f"SELECT * FROM listings WHERE {where}"
-            " ORDER BY CASE WHEN status=:sold THEN 1 WHEN fee_paid_at IS NULL THEN 2 ELSE 0 END,"
-            " CASE WHEN status=:sold THEN sale_reported_at END DESC, price ASC, published_at DESC, id DESC"
+            " ORDER BY CASE WHEN status=:sold THEN 1 WHEN top_until > :now THEN 0 ELSE 2 END,"
+            " CASE WHEN status=:sold THEN sale_reported_at END DESC,"
+            " MAX(COALESCE(sort_at, ''), COALESCE(published_at, '')) DESC, id DESC"
             " LIMIT :lim OFFSET :off",
             {**params, "lim": limit, "off": offset},
         )

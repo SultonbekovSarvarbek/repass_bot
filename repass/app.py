@@ -123,6 +123,9 @@ async def sweep_offers(repo: Repo, i18n: I18n, cfg: Config, notifier: Notifier) 
             closed = await announce_swept(notifier, system) + await announce_swept_deals(notifier, system)
             if closed:
                 log.info("closed %d stale offers and deal requests", closed)
+            raised = await repo.bump_due()  # paid raises: a listing goes up once a day
+            if raised:
+                log.info("raised %d listings", raised)
         except Exception:  # noqa: BLE001 — a failed run must not stop the next one
             log.exception("offer sweep failed")
         await asyncio.sleep(SWEEP_EVERY)
@@ -144,7 +147,7 @@ async def run() -> None:
             log.warning("image not found: %s (the bot works without it)", path)
 
     repo = Repo(cfg.db_path, cfg.commission_percent, cfg.promo_commission_percent, promo_enabled=cfg.promo_enabled,
-                installment_fee=cfg.installment_fee)
+                installment_fee=cfg.installment_fee, free_placement=cfg.listing_fee == 0)
     await repo.connect()
     i18n = I18n()
     bot = Bot(cfg.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML, link_preview_is_disabled=True))

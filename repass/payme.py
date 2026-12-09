@@ -30,6 +30,8 @@ SUBUNITS = 100            # 1 сум = 100 tiyin
 TIMEOUT_MS = 12 * 3600 * 1000  # a created transaction not performed within 12 hours is cancelled
 CHECKOUT = "https://checkout.paycom.uz"
 CHECKOUT_TEST = "https://checkout.test.paycom.uz"
+# One account field names what is paid: a listing (its fee) by its id, a promotion order by its id + this.
+BOOST_BASE = 1_000_000_000
 KEY_SETTING = "payme_key"  # a key Payme set with ChangePassword overrides the one in .env…
 
 # Transaction states and cancel reasons (as Payme numbers them)
@@ -89,13 +91,23 @@ def checkout_url(cfg: Config, listing_id: int, amount: int, lang: str = "ru", re
 
 Paid = Callable[[dict[str, Any], bool, int], Awaitable[None]]      # listing, first time, amount in сум
 Refunded = Callable[[dict[str, Any], int], Awaitable[None]]         # listing, amount in сум
+BoostDone = Callable[[dict[str, Any], dict[str, Any]], Awaitable[None]]  # order, listing
+
+
+def boost_account(order_id: int) -> int:
+    """The account number of a promotion order on Payme's checkout page."""
+    return BOOST_BASE + order_id
 
 
 class Payme:
     def __init__(self, repo: Repo, cfg: Config, receipt_title: Callable[[int], str],
-                 on_paid: Paid | None = None, on_refunded: Refunded | None = None):
+                 on_paid: Paid | None = None, on_refunded: Refunded | None = None,
+                 boost_title: Callable[[int], str] | None = None,
+                 on_boost_paid: BoostDone | None = None, on_boost_refunded: BoostDone | None = None):
         self.repo, self.cfg, self.receipt_title = repo, cfg, receipt_title
         self.on_paid, self.on_refunded = on_paid, on_refunded
+        self.boost_title = boost_title or receipt_title
+        self.on_boost_paid, self.on_boost_refunded = on_boost_paid, on_boost_refunded
 
     # ------------------------------------------------------------------ entry
     async def handle(self, raw: bytes, authorization: str | None) -> dict[str, Any]:
@@ -167,7 +179,8 @@ class Payme:
         return value
 
     async def _payable(self, params: dict[str, Any]) -> dict[str, Any]:
-        """The listing named by the account, if its fee may be paid with this amount."""
+        """What the account names, if it may be paid with this amount: ``{account, amount (сум), title}``
+        of a listing's fee or of a promotion order."""
         amount = self._int(params, "amount")
         account = params.get("account")
         field = self.cfg.payme_account
@@ -176,6 +189,15 @@ class Payme:
             listing_id = int(str(raw).strip())
         except ValueError:
             raise PaymeError(E_NO_ORDER, field) from None
+        if listing_id >= BOOST_BASE:
+            order = await self.repo.boost_order(listing_id - BOOST_BASE)
+            if not order:
+                raise PaymeError(E_NO_ORDER, field)
+            if amount != order["amount"] * SUBUNITS:
+                raise PaymeError(E_AMOUNT, "amount")
+            if await self.repo.boost_problem(order["id"]):
+                raise PaymeError(E_NOT_PAYABLE, field)  # already paid, or the listing is no longer on sale
+            return {"account": listing_id, "amount": order["amount"], "title": self.boost_title(order["listing_id"])}
         listing = await self.repo.get_listing(listing_id)
         if not listing or not listing["fee_amount"]:
             raise PaymeError(E_NO_ORDER, field)
@@ -183,24 +205,25 @@ class Payme:
             raise PaymeError(E_AMOUNT, "amount")
         if listing["status"] != LS.UNPAID or not Repo.fee_due(listing):
             raise PaymeError(E_NOT_PAYABLE, field)  # already paid or withdrawn («Заблокирован»)
-        return listing
+        return {"account": listing_id, "amount": listing["fee_amount"], "title": self.receipt_title(listing_id)}
 
-    async def _sweep(self, listing: dict[str, Any]) -> None:
+    async def _sweep(self, target: dict[str, Any]) -> None:
         """Open payments of this listing past the 12 hours are cancelled on the way (caller holds tx()).
         The fresh ones stay and do not block a new attempt: a seller who left the checkout page (no SMS
         code, the wrong card, the button pressed twice) pays at the next try. Whichever is performed
         first pays the listing; ``perform`` refuses the others, so it is never paid twice."""
-        for other in await self.repo.payme_active(listing["id"]):
+        for other in await self.repo.payme_active(target["account"]):
             if self._expired(other):
                 await self._timeout(other)
 
-    def _detail(self, listing: dict[str, Any]) -> dict[str, Any] | None:
-        """The fiscal receipt: one item, the listing fee. Without an IKPU there is no receipt to send."""
+    def _detail(self, target: dict[str, Any]) -> dict[str, Any] | None:
+        """The fiscal receipt: one item — the listing fee or the promotion. Without an IKPU there is no
+        receipt to send."""
         if not self.cfg.payme_ikpu:
             return None
         return {"receipt_type": 0, "items": [{
-            "title": self.receipt_title(listing["id"]),
-            "price": listing["fee_amount"] * SUBUNITS,
+            "title": target["title"],
+            "price": target["amount"] * SUBUNITS,
             "count": 1,
             "code": self.cfg.payme_ikpu,
             "package_code": self.cfg.payme_package_code,
@@ -238,7 +261,7 @@ class Payme:
                 await self._sweep(listing)
                 if now_ms() - payme_time > TIMEOUT_MS:
                     raise PaymeError(E_CANT_PERFORM)
-                tx = await self.repo.payme_insert(payme_id, listing["id"], listing["fee_amount"] * SUBUNITS,
+                tx = await self.repo.payme_insert(payme_id, listing["account"], listing["amount"] * SUBUNITS,
                                                   payme_time, now_ms())
             elif tx["state"] != CREATED:
                 raise PaymeError(E_CANT_PERFORM)
@@ -259,6 +282,17 @@ class Payme:
             if tx["state"] == CREATED and self._expired(tx):
                 await self._timeout(tx)
                 tx = None  # the cancel is kept: the error goes out after the commit
+            elif tx["state"] == CREATED and tx["listing_id"] >= BOOST_BASE:  # a promotion order
+                order_id = tx["listing_id"] - BOOST_BASE
+                if await self.repo.boost_problem(order_id):
+                    # paid by another attempt meanwhile, or no longer on sale: Payme returns this money
+                    await self.repo.payme_update(payme_id, state=CANCELLED, cancel_time=now_ms(), reason=REASON_FAILED)
+                    tx = None
+                else:
+                    order, listing, _ = await self.repo._pay_boost(order_id, f"payme:{payme_id}")
+                    tx = await self.repo.payme_update(payme_id, state=PERFORMED, perform_time=now_ms())
+                    if self.on_boost_paid:
+                        after = lambda: self.on_boost_paid(order, listing)  # noqa: E731
             elif tx["state"] == CREATED and not Repo.fee_due(await self.repo.get_listing(tx["listing_id"]) or {}):
                 # another attempt has paid it meanwhile: Payme gets the error and returns this money
                 await self.repo.payme_update(payme_id, state=CANCELLED, cancel_time=now_ms(), reason=REASON_FAILED)
@@ -286,6 +320,14 @@ class Payme:
                 raise PaymeError(E_NO_TX)
             if tx["state"] == CREATED:
                 tx = await self.repo.payme_update(payme_id, state=CANCELLED, cancel_time=now_ms(), reason=reason)
+            elif tx["state"] == PERFORMED and tx["listing_id"] >= BOOST_BASE:
+                # The money for a promotion goes back: the admins hear and take the promotion off by hand.
+                order = await self.repo.refund_boost(f"payme:{payme_id}")
+                tx = await self.repo.payme_update(payme_id, state=CANCELLED_AFTER_PERFORM, cancel_time=now_ms(),
+                                                  reason=reason)
+                if self.on_boost_refunded and order:
+                    listing = await self.repo.get_listing(order["listing_id"])
+                    after = lambda: self.on_boost_refunded(order, listing)  # noqa: E731
             elif tx["state"] == PERFORMED:
                 # The money goes back to the payer: the listing owes the fee again.
                 listing = await self.repo._refund_fee(tx["listing_id"], f"payme:{payme_id}")

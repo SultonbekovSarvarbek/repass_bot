@@ -57,6 +57,14 @@ class OfferCb(CallbackData, prefix="of"):
     id: int = 0
 
 
+class BoostCb(CallbackData, prefix="bs"):
+    # menu: ``id`` is a listing; buy: a listing and ``item`` (a pack or a service of boost.ITEMS);
+    # paid | paid!: a promotion order (an admin confirms the money)
+    a: str
+    id: int = 0
+    item: str = ""
+
+
 class SafeCb(CallbackData, prefix="sd"):
     # new | new!: ``id`` is a listing; open | acc | dec | quit | quit!: a safe deal
     a: str

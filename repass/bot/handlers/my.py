@@ -8,7 +8,8 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from ...money import fmt_money
 from ...repo import LS, Repo, RepoError
-from ..callbacks import AdmCb, MyCb, OfferCb
+from ..boosts import state_lines
+from ..callbacks import AdmCb, BoostCb, MyCb, OfferCb
 from ..context import Ctx
 from ..middlewares import Btn
 from ..notify import Notifier
@@ -41,6 +42,8 @@ async def card(ctx: Ctx, listing: dict, page: int) -> tuple[str, InlineKeyboardM
     ]
     if Repo.fee_due(listing):
         parts.append(ctx.t("my.unpaid", fee=fmt_money(listing["fee_amount"])))
+    if state_lines(ctx, listing):  # paid promotion that is on now
+        parts.append("\n".join(state_lines(ctx, listing)))
     if listing["promo_code"]:
         parts.append(ctx.t("my.promo_code", code=esc(listing["promo_code"])))
     if listing["status"] == LS.REJECTED and listing["reject_reason"]:
@@ -53,6 +56,8 @@ async def card(ctx: Ctx, listing: dict, page: int) -> tuple[str, InlineKeyboardM
         rows.append([btn(ctx.t("my.offers_btn", n=offers), OfferCb(a="list"))])
     if st == LS.UNPAID and Repo.fee_due(listing) and ctx.cfg.can_take_fee:
         rows.append([btn(ctx.t("my.pay_btn", fee=fmt_money(listing["fee_amount"])), MyCb(action="pay", id=lid, page=page))])
+    if ctx.repo.can_boost(listing):  # in the catalog: it can be shown to more buyers, for money
+        rows.append([btn(ctx.t("boost.open_btn"), BoostCb(a="menu", id=lid))])
     if st in LS.SELLER_EDITABLE:
         rows.append([btn(ctx.t("my.edit_btn"), MyCb(action="edit", id=lid, page=page))])
     if st in LS.SELLER_SELLABLE:

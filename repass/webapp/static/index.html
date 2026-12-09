@@ -157,6 +157,16 @@ p { margin: 0; }
 /* sold lately: still in the list for a few days, dimmed, with a dark «Sold» badge and no contacts */
 .item.sold { opacity: 0.6; }
 .badge.sold { background: var(--ink); color: var(--green); font-weight: 700; }
+.badge.top { background: var(--green); color: var(--ink); font-weight: 700; }
+.badge.vip { background: var(--ink); color: var(--green); font-weight: 700; }
+.card.item.vip { box-shadow: inset 0 0 0 2px var(--green); }
+.bopt { display: block; width: 100%; text-align: left; padding: 14px 16px; border: 0; font: inherit; color: inherit; cursor: pointer; box-shadow: inset 0 0 0 1.5px transparent; }
+.bopt[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--green); }
+.bopt .bhead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-weight: 700; }
+.bopt .bhead .num { white-space: nowrap; }
+.bopt ul { margin: 6px 0 0; padding-left: 18px; color: var(--hint); font-size: 13.5px; }
+.bopt .bdesc { margin-top: 4px; color: var(--hint); font-size: 13.5px; }
+.bopt .chips { margin: 8px 0 0; }
 /* «✓ Проверено»: the placement is paid */
 .vbadge { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; padding: 2px 8px 2px 6px; border-radius: 999px;
   background: var(--green); color: var(--ink); font-size: 11.5px; font-weight: 700; letter-spacing: 0.01em; }
@@ -820,9 +830,18 @@ function listingRow(l, onclick, extra) {
       clubTag(l),
       h("div", { class: "title" }, isPromo(l) ? l.tariff : leftText(l, "app.left_title")),
       h("div", { class: "sub" }, city(l.city) + " · " + T("app.until", { date: dmy(l.end_date) })),
-      extra || (l.sold ? soldBadge() : [promoBadge(l), payBadge(l)])),  // how to pay, right in the list: «By the month from …» / «Paid in full»
+      extra || (l.sold ? soldBadge() : [boostBadges(l), promoBadge(l), payBadge(l)])),  // how to pay, right in the list: «By the month from …» / «Paid in full»
     h("div", { class: "price num" }, money(l.price), h("small", null, T("app.sum"))));
 }
+// Paid promotion: «VIP» and «TOP» on the listings whose sellers paid for it.
+const boostBadges = (l) => [l.vip ? [h("span", { class: "badge vip" }, "⭐ " + T("app.badge.vip")), " "] : null,
+  l.top ? [h("span", { class: "badge top" }, "🔝 " + T("app.badge.top")), " "] : null];
+// The day a promotion runs to, in Tashkent (UTC+5), from the server's UTC time.
+const untilDay = (iso) => dmy(new Date(new Date(iso).getTime() + 5 * 36e5).toISOString().slice(0, 10));
+const boostState = (l) => !l.boost ? [] : [
+  l.boost.vip_until ? T("app.boost.state.vip", { date: untilDay(l.boost.vip_until) }) : null,
+  l.boost.top_until ? T("app.boost.state.top", { date: untilDay(l.boost.top_until) }) : null,
+  l.boost.bumps_left ? T("app.boost.state.bumps", { n: l.boost.bumps_left }) : null].filter(Boolean);
 const soldBadge = () => h("span", { class: "badge sold" }, "✅ " + T("app.sold_badge"));
 // How to pay, on every membership: «Рассрочка от 766 667 в мес.» when the seller lets the buyer pay month by
 // month (it stands out), «Полная оплата» otherwise. New listings only (the commission on top of the seller's
@@ -903,6 +922,7 @@ async function fetchCatalog(reset) {
   const offset = reset ? 0 : c.items.length;
   const data = await api("GET", "catalog?city=" + encodeURIComponent(c.city) + "&club=" + encodeURIComponent(c.club || "") + "&pay=" + encodeURIComponent(c.pay || "") + "&offset=" + offset);
   c.items = reset ? data.items : c.items.concat(data.items);
+  if (reset) c.vip = data.vip || [];
   c.total = data.total; c.cities = data.cities; c.city = data.city; c.clubs = data.clubs || []; c.club = data.club || ""; c.pay = data.pay || ""; c.loaded = true;
 }
 
@@ -940,7 +960,10 @@ function catalogView(view, rev) {
     ? h("button", { class: "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => { await fetchCatalog(false); render(); }) }, T("app.catalog.more"))
     : null;
   const rows = c.items.map((l) => listingRow(l, () => go({ name: "listing", id: l.id })));
-  return [head, clubChips, chips, payChips, h("div", { class: "stack" }, rows, more, alertBtn(true))];
+  // The VIP block: paid, above the list whatever the filter.
+  const vip = (c.vip || []).length ? h("div", null, h("h2", null, "⭐ " + T("app.catalog.vip")), h("div", { class: "stack", style: "margin-bottom:18px" },
+    c.vip.map((l) => { const row = listingRow(l, () => go({ name: "listing", id: l.id })); row.classList.add("vip"); return row; }))) : null;
+  return [head, clubChips, chips, payChips, vip, h("div", { class: "stack" }, rows, more, alertBtn(true))];
 }
 
 /* ---------------------------------------------------------------- alerts */
@@ -1538,6 +1561,57 @@ function myView(view, rev) {
   return parts.flat();  // render() takes a flat list of nodes
 }
 
+// «Promote»: the seller picks one pack, or separate services, and pays. Placing the listing itself is free.
+function boostView(view) {
+  const l = view.listing, list = B.vars.boost;
+  if (!("pack" in view)) { view.pack = ""; view.svc = {}; view.top = "top7"; }
+  const redraw = () => { const y = window.scrollY; render(); window.scrollTo(0, y); };  // a choice keeps the place on the page
+  const item = (code) => list.packs.concat(list.services).find((x) => x.code === code);
+  const feats = (i) => [i.top_days ? T("app.boost.f.top", { days: i.top_days }) : null,
+    i.bumps ? T("app.boost.f.bump", { n: i.bumps }) : null,
+    i.vip_days ? T("app.boost.f.vip", { days: i.vip_days }) : null].filter(Boolean);
+  // a pack is bought alone; services add up
+  const chosen = () => view.pack ? [view.pack] : Object.keys(view.svc).filter((k) => view.svc[k]).map((k) => (k === "top" ? view.top : k));
+  const total = () => chosen().reduce((sum, code) => sum + item(code).price, 0);
+  const price = (n) => h("span", { class: "num" }, money(n) + " " + T("app.sum"));
+  const packs = list.packs.map((i) => h("button", { class: "card bopt", type: "button", "aria-pressed": String(view.pack === i.code),
+    onclick: () => { view.pack = view.pack === i.code ? "" : i.code; view.svc = {}; redraw(); } },
+    i.popular ? h("span", { class: "badge top", style: "margin:0 0 8px" }, T("app.boost.popular")) : null,
+    h("div", { class: "bhead" }, h("span", null, T("app.boost.name." + i.code)), price(i.price)),
+    h("ul", null, feats(i).map((f) => h("li", null, f)))));
+  const svc = (key, code, nameKey, descKey, extra) => h("div", { class: "card bopt", role: "button", tabindex: "0", "aria-pressed": String(!!view.svc[key]),
+    onclick: () => { view.svc[key] = !view.svc[key]; view.pack = ""; redraw(); } },
+    h("div", { class: "bhead" }, h("span", null, T(nameKey)), price(item(code).price)),
+    h("div", { class: "bdesc" }, T(descKey)), extra || null);
+  const term = (code) => h("button", { class: "chip", type: "button", "aria-pressed": String(view.top === code),
+    onclick: (e) => { e.stopPropagation(); view.top = code; view.svc.top = true; view.pack = ""; redraw(); } }, T("app.boost.days", { days: item(code).top_days }));
+  const pay = h("button", { class: "btn", type: "button", disabled: !chosen().length, onclick: (e) => busy(e.currentTarget, async () => {
+    const res = await api("POST", "listings/" + l.id + "/boost", { items: chosen() });
+    if (res.mode === "manual") { toast(T("app.boost.manual")); openOperator(); return; }
+    const status = await payInvoice(res.url);
+    if (status === "pending") { toast(T("app.boost.external")); return; }
+    if (status !== "paid") { haptic("warning"); return; }
+    haptic("success"); toast(T("app.boost.paid"));
+    S.my = null; S.cat.loaded = false; S.tab = "my"; S.stack = []; render();  // the bot turns it on as the payment lands
+  }) }, chosen().length ? T("app.boost.pay", { amount: money(total()) }) : T("app.boost.pick"));
+  return [
+    h("h1", null, "🚀 " + T("app.boost.title")),
+    h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.listing", { id: l.id }) + ". " + T("app.boost.intro")),
+    boostState(l).length ? h("div", { class: "callout", style: "margin-bottom:16px" }, h("div", { style: "font-weight:600" }, T("app.boost.on")),
+      boostState(l).map((line) => h("div", { style: "margin-top:4px" }, line))) : null,
+    h("h2", null, T("app.boost.packs")),
+    h("div", { class: "stack" }, packs),
+    h("h2", null, T("app.boost.services")),
+    h("div", { class: "stack" },
+      svc("top", view.top, "app.boost.name.top", "app.boost.d.top", h("div", { class: "chips" }, term("top7"), term("top30"))),
+      svc("bump7", "bump7", "app.boost.name.bump7", "app.boost.d.bump"),
+      svc("vip7", "vip7", "app.boost.name.vip7", "app.boost.d.vip")),
+    h("div", { class: "card rows", style: "margin-top:16px" },
+      h("div", { class: "strong" }, h("span", { class: "k" }, T("app.boost.total")), h("span", { class: "v num" }, money(total()) + " " + T("app.sum")))),
+    h("div", { class: "stack", style: "margin-top:12px" }, pay, operatorBtn()),
+  ];
+}
+
 function mineView(view) {
   const l = view.listing;
   const update = (data) => {
@@ -1575,6 +1649,9 @@ function mineView(view) {
         l.reject_reason ? h("div", { style: "margin-top:4px" }, T("app.my.reason", { reason: l.reject_reason })) : null,
         l.fee_due ? h("div", { style: "margin-top:4px" }, "💳 " + T("app.my.unpaid", { fee: money(l.fee) })) : null),
       l.can_pay ? pay : null,
+      boostState(l).length ? h("div", { class: "callout" }, h("div", { style: "font-weight:600" }, T("app.boost.on")),
+        boostState(l).map((line) => h("div", { style: "margin-top:4px" }, line))) : null,
+      l.can_boost ? h("button", { class: "btn", type: "button", onclick: () => go({ name: "boost", id: l.id, listing: l }) }, T("app.boost.btn")) : null,
       publicRows(l),
       l.description ? h("div", { class: "card text" }, l.description) : null,
       h("div", { class: "card rows" },
@@ -1643,7 +1720,7 @@ function moreView() {
   ];
 }
 
-const VIEWS = { deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, pay: payView, more: moreView, alerts: alertsView };
+const VIEWS = { deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, boost: boostView, pay: payView, more: moreView, alerts: alertsView };
 
 /* ---------------------------------------------------------------- start */
 function gate(lines, retry) {
