@@ -30,7 +30,7 @@ PACKS = (
 )
 SERVICES = (
     Item("top7", 86_000, top_days=7),
-    Item("top30", 250_000, top_days=30),
+    Item("top30", 248_500, top_days=30),
     Item("bump7", 29_300, bumps=7),
     Item("vip7", 191_100, vip_days=7),
 )

@@ -42,7 +42,7 @@ async def catalog_ids(api, query=""):
 def test_prices_are_the_ones_on_the_price_list():
     assert {c: i.price for c, i in boost.ITEMS.items()} == {
         "start": 48_600, "fast": 96_700, "turbo": 290_700,
-        "top7": 86_000, "top30": 250_000, "bump7": 29_300, "vip7": 191_100}
+        "top7": 86_000, "top30": 248_500, "bump7": 29_300, "vip7": 191_100}
     assert boost.effects(["turbo"]) == {"top_days": 30, "bumps": 9, "vip_days": 7}
     assert boost.effects(["fast"]) == {"top_days": 7, "bumps": 3, "vip_days": 0}
     assert boost.total(["top7", "bump7", "vip7"]) == 86_000 + 29_300 + 191_100
@@ -178,9 +178,9 @@ async def test_mini_app_order_paid_to_the_operator_is_confirmed_by_an_admin(h, a
     assert mine["listing"]["can_boost"] and mine["listing"]["boost"] == {"top_until": None, "vip_until": None, "bumps_left": 0}
 
     status, res = await api.call("POST", f"/api/listings/{lid}/boost", SELLER, {"items": ["top30", "bump7"]})
-    assert status == 200 and res["mode"] == "manual" and res["url"] is None and res["amount"] == 279_300
-    assert "279\xa0300 сум" in h.texts_to(ADMIN) and "ТОП на 30 дней, Поднять 7 раз" in h.texts_to(ADMIN)
-    confirm = h.button(ADMIN, "Оплата 279\xa0300 сум получена")
+    assert status == 200 and res["mode"] == "manual" and res["url"] is None and res["amount"] == 277_800
+    assert "277\xa0800 сум" in h.texts_to(ADMIN) and "ТОП на 30 дней, Поднять 7 раз" in h.texts_to(ADMIN)
+    confirm = h.button(ADMIN, "Оплата 277\xa0800 сум получена")
     assert alerts(await h.click(SELLER, confirm))  # not an admin: nothing happens
     assert (await h.repo.boost_order(res["order"]))["status"] == "pending"
     assert "Подтвердить оплату" in texts(await h.click(ADMIN, confirm))
