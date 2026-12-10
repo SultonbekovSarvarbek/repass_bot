@@ -233,9 +233,12 @@ a.btn { text-decoration: none; }
 .field .err { font-size: 13px; color: var(--danger); margin-top: 4px; }
 .field.invalid > span { color: var(--danger); }
 .field .counter { position: absolute; right: 16px; top: 11px; font-size: 12.5px; color: var(--hint); }
-.row { display: flex; align-items: center; gap: 12px; padding: 13px 16px; }
-.row .grow { flex: 1; min-width: 0; }
-.shot-btns { display: flex; gap: 6px; flex: none; }
+/* The text keeps at least 220px: buttons that do not fit beside it go to the next line instead of squeezing it to a word a line */
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 13px 16px; }
+.row .grow { flex: 1 1 220px; min-width: 0; }
+.row > .btn.small, .shot-btns { flex: none; }
+.btn.small { white-space: nowrap; }
+.shot-btns { display: flex; flex-wrap: wrap; gap: 6px; }
 .row.invalid { box-shadow: inset 0 0 0 2px var(--danger); border-radius: 18px; }
 .check { display: flex; align-items: center; gap: 12px; padding: 14px 16px; cursor: pointer; }
 .check input { appearance: none; -webkit-appearance: none; flex: none; width: 24px; height: 24px; margin: 0; border-radius: 8px; border: 2px solid var(--hint); }
@@ -406,11 +409,11 @@ async function api(method, path, body) {
 }
 
 let toastTimer;
-function toast(text) {
+function toast(text, ms) {  // ms: longer for a text with two sentences to read
   $toast.textContent = text;
   $toast.classList.add("on");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $toast.classList.remove("on"), 2800);
+  toastTimer = setTimeout(() => $toast.classList.remove("on"), ms || 2800);
 }
 function haptic(kind) {
   try { tg.HapticFeedback.notificationOccurred(kind); } catch (e) { /* older clients */ }
@@ -1484,7 +1487,7 @@ function afterSubmit(id, paid) {
   render();
   // paid: null without a fee, "paid" when Telegram took it, anything else: still to pay from «My»
   toast(paid == null ? T("app.sell.sent", { id }) : paid === "paid" ? T("app.my.paid")
-        : paid === "pending" ? T("app.pay.external") : T("app.sell.unpaid_text"));
+        : paid === "pending" ? T("app.pay.external") : T("app.sell.unpaid_text"), paid == null ? 6000 : 0);
 }
 // «Оплатите размещение»: right after «Send to moderation» for an unpaid listing. The listing is saved;
 // it reaches the moderators once the fee is paid. Left unpaid, it stays in «My», where it can be paid any time.
@@ -1649,6 +1652,8 @@ function mineView(view) {
         l.reject_reason ? h("div", { style: "margin-top:4px" }, T("app.my.reason", { reason: l.reject_reason })) : null,
         l.fee_due ? h("div", { style: "margin-top:4px" }, "💳 " + T("app.my.unpaid", { fee: money(l.fee) })) : null),
       l.can_pay ? pay : null,
+      // under review: the seller learns now that a published listing can be promoted (the button comes with publication)
+      l.status === "pending" && !l.can_boost ? h("p", { class: "note", style: "margin:0 4px" }, T("app.boost.later")) : null,
       boostState(l).length ? h("div", { class: "callout" }, h("div", { style: "font-weight:600" }, T("app.boost.on")),
         boostState(l).map((line) => h("div", { style: "margin-top:4px" }, line))) : null,
       l.can_boost ? h("button", { class: "btn", type: "button", onclick: () => go({ name: "boost", id: l.id, listing: l }) }, T("app.boost.btn")) : null,
