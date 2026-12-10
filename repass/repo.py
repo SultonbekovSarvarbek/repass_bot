@@ -1556,11 +1556,12 @@ class Repo:
         total = await self._scalar(
             f"SELECT COUNT(*) FROM listings WHERE {where}", {k: v for k, v in params.items() if k != "now"})
         rows = await self._all(
-            # The ones in the paid TOP first, then the ones sold lately (buyers see deals happen here: at the
-            # very end nobody reached them), then the ordinary ones. On sale: the latest first — a paid raise
-            # counts as publishing it again; sold: the latest sale first.
+            # The ones in the paid TOP first, then the checked ones (placement paid), then the ones sold lately
+            # (buyers see deals happen here: at the very end nobody reached them), then the ordinary ones.
+            # On sale: the latest first — a paid raise counts as publishing it again; sold: the latest sale first.
             f"SELECT * FROM listings WHERE {where}"
-            " ORDER BY CASE WHEN status=:sold THEN 1 WHEN top_until > :now THEN 0 ELSE 2 END,"
+            " ORDER BY CASE WHEN status=:sold THEN 2 WHEN top_until > :now THEN 0"
+            " WHEN fee_paid_at IS NOT NULL THEN 1 ELSE 3 END,"
             " CASE WHEN status=:sold THEN sale_reported_at END DESC,"
             " MAX(COALESCE(sort_at, ''), COALESCE(published_at, '')) DESC, id DESC"
             " LIMIT :lim OFFSET :off",
