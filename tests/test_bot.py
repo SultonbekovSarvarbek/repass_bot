@@ -551,6 +551,38 @@ async def test_admin_asks_sellers_without_promotion_to_promote(h):
     assert [b.callback_data for c in got for b in buttons_of(c)] == [BoostCb(a="menu", id=2).pack()]
 
 
+async def test_seller_who_blocks_the_bot_loses_their_listings(h):
+    await choose_lang(h, SELLER, "uz")
+    await choose_lang(h, ADMIN, "ru")
+    await create_listing(h)                       # №1, in moderation
+    await create_listing(h)                       # №2, published
+    await create_listing(h)                       # №3, withdrawn by the seller: stays as it is
+    await h.repo.approve(2, ADMIN)
+    await h.repo.approve(3, ADMIN)
+    await h.repo.withdraw_by_seller(3, SELLER)
+
+    out = await h.block(SELLER)
+    assert [(await h.repo.get_listing(i))["status"] for i in (1, 2, 3)] == [LS.REMOVED, LS.REMOVED, LS.WITHDRAWN]
+    note = [m for m in out if m.chat_id == ADMIN]
+    assert len(note) == 1 and "заблокировал(а) бота" in texts(note) and "№1, №2" in texts(note)
+    assert not [m for m in out if m.chat_id == SELLER]
+    await h.block(SELLER, blocked=False)          # unblocked: nothing is put back, nothing is sent
+    assert (await h.repo.get_listing(2))["status"] == LS.REMOVED
+
+
+async def test_blocked_before_is_found_when_a_message_fails(h):
+    """Blocked the bot before it listened for that: the first message that cannot be delivered takes them down."""
+    await choose_lang(h, SELLER, "uz")
+    await choose_lang(h, ADMIN, "ru")
+    await create_listing(h)
+    await h.repo.approve(1, ADMIN)
+    h.session.blocked.add(SELLER)
+    await h.send(ADMIN, "/promote")
+    done = texts(await h.click(ADMIN, "ad:promo!:0:0:"))
+    assert "Отправлено: 0. Не доставлено: 1" in done and "заблокировал(а) бота" in done
+    assert (await h.repo.get_listing(1))["status"] == LS.REMOVED
+
+
 async def test_other_club_membership_has_no_1fit_questions(h):
     """UFC Gym, Ozone, Fitness Embassy: no 1Fit tariff, installments, bonus days or suggested price."""
     await choose_lang(h, SELLER, "ru")

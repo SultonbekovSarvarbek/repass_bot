@@ -806,6 +806,20 @@ class Repo:
             await self._log(listing_id, admin_id, "restored")
             return await self.get_listing(listing_id)
 
+    async def take_down_blocked(self, seller_id: int) -> list[int]:
+        """The seller blocked the bot: buyers could not reach them through it, nor the operator ask them anything.
+        Their listings in the catalog or in moderation are taken down (as by an admin). Returns their ids."""
+        async with self.tx():
+            rows = await self._all(
+                "SELECT id FROM listings WHERE seller_id=? AND status IN (?,?) AND deleted_at IS NULL ORDER BY id",
+                (seller_id, LS.PENDING, LS.APPROVED))
+            ids = [r["id"] for r in rows]
+            ts = now_iso()
+            for lid in ids:
+                await self.db.execute("UPDATE listings SET status=?, updated_at=? WHERE id=?", (LS.REMOVED, ts, lid))
+                await self._log(lid, seller_id, "removed_blocked")
+            return ids
+
     async def withdraw_by_seller(self, listing_id: int, seller_id: int) -> None:
         async with self.tx():
             listing = await self.seller_listing(listing_id, seller_id)

@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 from aiogram import F, Router
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import KICKED, ChatMemberUpdatedFilter, Command, CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, FSInputFile, Message
+from aiogram.types import CallbackQuery, ChatMemberUpdated, FSInputFile, Message
 
 from ...pricing import DISCOUNT_PERCENT, LONG_DISCOUNT_PERCENT
+from ..blocked import take_down
 from ..callbacks import NOOP, LangCb
 from ..context import Ctx
 from ..middlewares import Btn
+from ..notify import Notifier
 from ..ui import lang_kb, legal_links, main_menu, open_app_kb, support_kb
 
 menu_router = Router(name="menu")
@@ -88,6 +90,12 @@ async def menu_how(message: Message, state: FSMContext, ctx: Ctx) -> None:
               pay_note=ctx.t("how.pay")) + legal_links(ctx),
         reply_markup=support_kb(ctx),
     )
+
+
+@menu_router.my_chat_member(ChatMemberUpdatedFilter(member_status_changed=KICKED))
+async def on_blocked(event: ChatMemberUpdated, ctx: Ctx, notifier: Notifier) -> None:
+    """The user blocked the bot: their listings go out of the catalog (see ``bot/blocked.py``)."""
+    await take_down(notifier, ctx, event.from_user.id)
 
 
 @menu_router.message(Command("menu", "cancel"))

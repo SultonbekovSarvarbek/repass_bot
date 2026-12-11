@@ -5,7 +5,7 @@ import logging
 from typing import Callable
 
 from aiogram import Bot
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
 from aiogram.types import InlineKeyboardMarkup
 
 from .context import Ctx
@@ -26,6 +26,11 @@ class Notifier:
         try:
             await self.bot.send_message(user_id, text, reply_markup=markup)
             return True
+        except TelegramForbiddenError as e:  # blocked the bot: their listings go out of the catalog
+            log.warning("notify user %s failed: %s", user_id, e)
+            from .blocked import take_down
+            await take_down(self, ctx, user_id)
+            return False
         except TelegramAPIError as e:  # user blocked the bot, etc. — never break the flow
             log.warning("notify user %s failed: %s", user_id, e)
             return False

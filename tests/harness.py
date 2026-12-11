@@ -23,8 +23,12 @@ class FakeSession(BaseSession):
     def __init__(self):
         super().__init__()
         self.calls: list[TelegramMethod] = []
+        self.blocked: set[int] = set()  # users who blocked the bot: a message to them fails
 
     async def make_request(self, bot: Bot, method: TelegramMethod, timeout: int | None = None) -> Any:
+        if getattr(method, "chat_id", None) in self.blocked:
+            from aiogram.exceptions import TelegramForbiddenError
+            raise TelegramForbiddenError(method, "Forbidden: bot was blocked by the user")
         self.calls.append(method)
         if isinstance(method, (SendMessage, SendPhoto)):
             photo = [PhotoSize(file_id=f"ph{next(_ids)}", file_unique_id="u", width=640, height=360)] \
@@ -112,6 +116,16 @@ class Harness:
               "message": {"message_id": next(_ids), "date": int(datetime.now().timestamp()),
                           "chat": {"id": uid, "type": "private"}, "text": "old"}}
         return await self._feed({"callback_query": cb})
+
+    async def block(self, uid, blocked=True):
+        """The user blocks (or unblocks) the bot: Telegram tells the bot with ``my_chat_member``."""
+        self.session.blocked.add(uid) if blocked else self.session.blocked.discard(uid)
+        bot_user = {"id": 42, "is_bot": True, "first_name": "Repass"}
+        member = lambda status: {"status": status, "user": bot_user, **({"until_date": 0} if status == "kicked" else {})}  # noqa: E731
+        upd = {"chat": {"id": uid, "type": "private"}, "from": self._user(uid), "date": int(datetime.now().timestamp()),
+               "old_chat_member": member("member" if blocked else "kicked"),
+               "new_chat_member": member("kicked" if blocked else "member")}
+        return await self._feed({"my_chat_member": upd})
 
     async def pre_checkout(self, uid, payload: str, amount: int, currency="UZS"):
         """Telegram asks the bot before it takes the money; ``amount`` in tiyin."""

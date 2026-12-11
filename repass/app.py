@@ -41,6 +41,7 @@ def create_dispatcher(repo: Repo, i18n: I18n, cfg: Config, bot: Bot) -> Dispatch
     dp.message.outer_middleware(mw)
     dp.callback_query.outer_middleware(mw)
     dp.pre_checkout_query.outer_middleware(mw)
+    dp.my_chat_member.outer_middleware(mw)
     dp["notifier"] = Notifier(bot)
     dp["price_watcher"] = PriceWatcher(repo, i18n, cfg, dp["notifier"])
     dp.include_router(build_router())
