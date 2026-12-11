@@ -435,6 +435,11 @@ async def on_admin(call: CallbackQuery, callback_data: AdmCb, state: FSMContext,
             await call.message.edit_reply_markup(reply_markup=None)
             sent, failed = await send_askprice(ctx, notifier)
             await call.message.answer(ctx.t("admin.askprice.done", sent=sent, failed=failed))
+        elif a == "promo!":
+            await call.answer(ctx.t("admin.askprice.sending"))
+            await call.message.edit_reply_markup(reply_markup=None)
+            sent, failed = await send_promote(ctx, notifier)
+            await call.message.answer(ctx.t("admin.askprice.done", sent=sent, failed=failed))
         elif a == "stats":
             await call.answer()
             await _show(call, *await render_stats(ctx))
@@ -590,6 +595,37 @@ async def send_askprice(ctx: Ctx, notifier: Notifier) -> tuple[int, int]:
         ok = await notifier.user(ctx, seller_id, lambda u: (
             u.t("notify.update_price"),
             kb(*[[btn(u.t("notify.update_price_btn", id=i), MyCb(action="open", id=i))] for i in ids]),
+        ))
+        sent, failed = sent + ok, failed + (not ok)
+        await asyncio.sleep(ASK_PRICE_PAUSE)
+    return sent, failed
+
+
+# ------------------------------------------------------------------ «promote your listing» to sellers who paid nothing
+@router.message(Command("promote"))
+async def cmd_promote(message: Message, ctx: Ctx) -> None:
+    """Shows how many sellers get the message; nothing is sent before «Send»."""
+    sellers = await ctx.repo.unboosted_listings_by_seller()
+    if not sellers:
+        await message.answer(ctx.t("admin.promote.none"))
+        return
+    n_listings = sum(len(ids) for ids in sellers.values())
+    await message.answer(
+        ctx.t("admin.promote.confirm", sellers=len(sellers), listings=n_listings)
+        + "\n\n" + ctx.t("notify.promote"),
+        reply_markup=confirm_kb(ctx, A("promo!"), A("home")))
+
+
+async def send_promote(ctx: Ctx, notifier: Notifier) -> tuple[int, int]:
+    """Each seller once, in their language, with «Promote» for each listing of theirs not promoted.
+    Returns (sent, failed)."""
+    import asyncio
+
+    sent = failed = 0
+    for seller_id, ids in (await ctx.repo.unboosted_listings_by_seller()).items():
+        ok = await notifier.user(ctx, seller_id, lambda u: (
+            u.t("notify.promote"),
+            kb(*[[btn(u.t("notify.promote_btn", id=i), BoostCb(a="menu", id=i))] for i in ids]),
         ))
         sent, failed = sent + ok, failed + (not ok)
         await asyncio.sleep(ASK_PRICE_PAUSE)

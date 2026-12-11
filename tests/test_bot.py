@@ -4,6 +4,7 @@ from datetime import timedelta
 import pytest
 
 from repass.bot.alerts import announce_lowered
+from repass.bot.callbacks import BoostCb
 from repass.bot.context import Ctx
 from repass.i18n import I18n
 from repass.repo import LS, today_local
@@ -526,6 +527,28 @@ async def test_admin_asks_every_seller_to_update_the_price(h):
     assert len(got) == 1 and "Бу Repass оператори" in texts(got) and "Repass жамоаси" in texts(got)
     assert [b.callback_data for c in got for b in buttons_of(c)] == ["my:open:1:0", "my:open:2:0"]
     assert not h.to(STRANGER)[-1:] or "нархини" not in texts(h.to(STRANGER)[-1:])
+
+
+async def test_admin_asks_sellers_without_promotion_to_promote(h):
+    await choose_lang(h, SELLER, "uz")
+    await choose_lang(h, ADMIN, "ru")
+    await create_listing(h)                       # №1, in moderation: not asked
+    await create_listing(h)                       # №2, published, not promoted
+    await create_listing(h)                       # №3, published, in the TOP: not asked
+    await h.repo.approve(2, ADMIN)
+    await h.repo.approve(3, ADMIN)
+    order = await h.repo.create_boost(3, SELLER, ["top7"])
+    await h.repo.pay_boost(order["id"], "charge-1")
+
+    assert "Админка" not in texts(await h.send(STRANGER, "/promote"))  # admins only
+    ask = texts(await h.send(ADMIN, "/promote"))
+    assert "1 продавцам (1 опубликованных" in ask and "ТОП" in ask
+    before = len(h.to(SELLER))
+    done = await h.click(ADMIN, "ad:promo!:0:0:")
+    assert "Отправлено: 1. Не доставлено: 0" in texts(done)
+    got = h.to(SELLER)[before:]
+    assert len(got) == 1 and "Repass жамоаси" in texts(got)
+    assert [b.callback_data for c in got for b in buttons_of(c)] == [BoostCb(a="menu", id=2).pack()]
 
 
 async def test_other_club_membership_has_no_1fit_questions(h):

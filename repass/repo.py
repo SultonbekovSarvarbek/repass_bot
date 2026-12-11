@@ -1658,6 +1658,21 @@ class Repo:
             out.setdefault(r["seller_id"], []).append(r["id"])
         return out
 
+    async def unboosted_listings_by_seller(self, today: date | None = None) -> dict[int, list[int]]:
+        """Seller id -> ids of their listings in the catalog with no promotion on now (no TOP, VIP or raises):
+        the ones to ask to promote."""
+        now = now_iso()
+        rows = await self._all(
+            "SELECT id, seller_id FROM listings WHERE status=? AND end_date>=?"
+            " AND (top_until IS NULL OR top_until<=?) AND (vip_until IS NULL OR vip_until<=?) AND bumps_left=0"
+            + self._kind_filter() + " ORDER BY seller_id, id",
+            (LS.APPROVED, (today or today_local()).isoformat(), now, now),
+        )
+        out: dict[int, list[int]] = {}
+        for r in rows:
+            out.setdefault(r["seller_id"], []).append(r["id"])
+        return out
+
     async def count_status(self, status: str) -> int:
         return await self._scalar("SELECT COUNT(*) FROM listings WHERE status=?", (status,))
 
