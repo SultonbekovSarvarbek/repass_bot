@@ -29,6 +29,7 @@ class Config:
     installment_fee: int = 200_000  # сум: the commission of a membership paid month by month, instead of the percent
     safe_fee: int = 0  # сум: the fee of a «Safe deal through Repass», the buyer pays it on top of the agreed price
     promo_enabled: bool = False  # selling 1Fit promo codes: hidden until it is clear which codes are worth selling
+    nutrition_ab: bool = False  # «Питание»: half the people see the prices 10% lower (repass/nutrition.py)
     auto_price: bool = False  # a membership's price is the recommended one, not typed by the seller
     screenshot_required: bool = False  # the seller must attach a screenshot of the membership (on in production)
     # 1Fit price watcher: reads 1Fit's Tashkent prices and tells the admins when they change.
@@ -140,6 +141,7 @@ def load_config() -> Config:
         installment_fee=0,           # nor INSTALLMENT_FEE
         safe_fee=int(os.getenv("SAFE_DEAL_FEE", "100000") or 0),  # the buyer pays it on top of the price; 0: free
         promo_enabled=os.getenv("PROMO_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"),
+        nutrition_ab=os.getenv("NUTRITION_AB", "").strip().lower() in ("1", "true", "yes", "on"),
         auto_price=os.getenv("AUTO_PRICE", "0").strip().lower() in ("1", "true", "yes", "on"),
         screenshot_required=os.getenv("SCREENSHOT_REQUIRED", "1").strip().lower() not in ("0", "false", "no", "off"),
         fit_watch=os.getenv("FIT_WATCH", "1").strip().lower() not in ("0", "false", "no", "off", ""),

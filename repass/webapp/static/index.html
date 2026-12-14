@@ -269,6 +269,20 @@ a.btn { text-decoration: none; }
 .empty .btn { margin-top: 18px; }
 /* The website (an ordinary browser): the Telegram sign-in and an in-page «Back» in place of Telegram's own. */
 .login { display: flex; justify-content: center; min-height: 48px; margin-top: 22px; }
+/* «Питание» (a demand test): the tile above the catalog, the programs, the request */
+.nutr-tile { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 16px; margin: 0 0 14px; text-align: left;
+  box-shadow: inset 0 0 0 1.5px var(--accent); }
+.nutr-tile:active { opacity: 0.6; }
+.nutr-tile .emoji { font-size: 30px; line-height: 1; flex: none; }
+.nutr-tile .grow { flex: 1; min-width: 0; }
+.nutr-tile .t { font-weight: 700; }
+.nutr-tile .s { color: var(--hint); font-size: 13.5px; margin-top: 2px; }
+.badge.soon { background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.item .desc { color: var(--hint); font-size: 13.5px; margin-top: 4px; }
+.hero .total { font-size: 14.5px; font-weight: 500; margin-top: 6px; }
+.hero .badge.soon { background: var(--ink); color: var(--green); }
+.nutr-lines { padding: 6px 16px; }
+.nutr-lines p { margin: 8px 0; }
 .webback { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 14px; padding: 8px 2px; font: 600 15px/1 var(--body); color: var(--text); }
 .done { text-align: center; padding: 40px 8px 8px; }
 .done .mark { width: 68px; height: 68px; margin: 0 auto 18px; border-radius: 50%; background: var(--green); color: var(--ink); display: grid; place-items: center; }
@@ -367,6 +381,8 @@ const S = {
   deals: null,      // own safe deals, loaded and refreshed with the offers
   waiting: 0,       // how many offers and deal requests wait for the user's answer: the dot on the «My» tab
   draft: null,      // unfinished «sell» form survives tab switches
+  nutr: null,       // «Питание»: the programs and the choices of the request (GET nutrition)
+  nutrDays: 7,      // ... and the days chosen: 3, 7 or 14
 };
 
 const ICONS = {
@@ -966,7 +982,7 @@ function catalogView(view, rev) {
   const head = h("div", null, h("div", { class: "titlebar" }, h("h1", null, T("app.catalog.title")), langSwitch()), groupLink());
   if (!c.loaded) {
     load(rev, fetchCatalog(true), render);
-    return [head, skeletonRows()];
+    return [head, nutrTile(), skeletonRows()];
   }
   const pick = (code) => { c.city = code; c.loaded = false; render(); };
   const pickClub = (code) => { c.club = code; c.loaded = false; render(); };
@@ -989,7 +1005,7 @@ function catalogView(view, rev) {
   const alertBtn = (ghost) => h("button", { class: ghost ? "btn ghost" : "btn", type: "button",
     onclick: () => go({ name: "alerts", club: c.club, city: c.city }) }, "🔔 " + T("app.alerts.btn"));
   if (!c.items.length) {
-    return [head, clubChips, chips, payChips, h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), alertBtn(), operatorBtn())];
+    return [head, nutrTile(), clubChips, chips, payChips, h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), alertBtn(), operatorBtn())];
   }
   const more = c.items.length < c.total
     ? h("button", { class: "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => { await fetchCatalog(false); render(); }) }, T("app.catalog.more"))
@@ -998,7 +1014,145 @@ function catalogView(view, rev) {
   // The VIP block: paid, above the list whatever the filter.
   const vip = (c.vip || []).length ? h("div", null, h("h2", null, "⭐ " + T("app.catalog.vip")), h("div", { class: "stack", style: "margin-bottom:18px" },
     c.vip.map((l) => { const row = listingRow(l, () => go({ name: "listing", id: l.id })); row.classList.add("vip"); return row; }))) : null;
-  return [head, clubChips, chips, payChips, vip, h("div", { class: "stack" }, rows, more, alertBtn(true))];
+  return [head, nutrTile(), clubChips, chips, payChips, vip, h("div", { class: "stack" }, rows, more, alertBtn(true))];
+}
+
+/* ---------------------------------------------------------------- nutrition */
+// «Питание», stage 1: a demand test. The programs with test prices and a request; no money is taken.
+// Opening the section, a program looked at, «Order» pressed and the request are the funnel the admins read.
+function nutrTile() {
+  return h("button", { class: "card nutr-tile", type: "button", onclick: () => go({ name: "nutrition" }) },
+    h("span", { class: "emoji", "aria-hidden": "true" }, "🥗"),
+    h("div", { class: "grow" }, h("div", { class: "t" }, T("app.nutr.tile")), h("div", { class: "s" }, T("app.nutr.tile_sub"))),
+    h("span", { class: "badge soon", style: "margin-top:0" }, T("app.nutr.soon")));
+}
+const nutrName = (code) => T("nutr.p." + code + ".name");
+const perDayUnit = () => T("app.nutr.per_day", { price: "" }).trim();
+// 3 / 7 / 14 days: the totals on screen change in place (a full render would scroll the page to the top).
+function nutrDaysSeg(onChange) {
+  const seg = h("div", { class: "seg", role: "group", "aria-label": T("app.nutr.term") }, S.nutr.days.map((x) =>
+    h("button", { type: "button", "aria-pressed": String(S.nutrDays === x.days), onclick: () => {
+      S.nutrDays = x.days;
+      seg.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(S.nutr.days[i].days === x.days)));
+      onChange();
+    } }, T("app.nutr.days", { days: x.days }) + (x.discount ? " · −" + x.discount + "%" : ""))));
+  return seg;
+}
+const nutrTotal = (p) => {
+  const pr = p.prices[S.nutrDays];
+  return T("app.nutr.total", { days: S.nutrDays, total: money(pr.total) }) + (pr.discount ? " · " + T("app.nutr.discount", { pct: pr.discount }) : "");
+};
+const nutrProgram = (code) => S.nutr && S.nutr.programs.find((p) => p.code === code);
+
+function nutritionView(view, rev) {
+  const head = [h("h1", null, "🥗 " + T("app.nutr.title")), h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.nutr.intro"))];
+  if (!view.data) {  // fetched on every visit: opening the section is the funnel's first step
+    load(rev, api("GET", "nutrition"), (data) => { S.nutr = view.data = data; render(); });
+    return [...head, skeletonRows()];
+  }
+  const totals = [];
+  const rows = S.nutr.programs.map((p) => {
+    const total = h("div", { class: "sub" }, nutrTotal(p));
+    totals.push([total, p]);
+    return h("button", { class: "card item", type: "button", onclick: () => go({ name: "nprog", code: p.code }) },
+      h("div", { class: "main" },
+        h("div", { class: "title" }, nutrName(p.code)),
+        h("div", { class: "sub" }, T("app.nutr.kcal", { kcal: money(p.kcal), meals: p.meals })),
+        h("div", { class: "desc" }, T("nutr.p." + p.code + ".desc")),
+        total,
+        h("span", { class: "badge soon" }, T("app.nutr.soon"))),
+      h("div", { class: "price num" }, money(p.prices[S.nutrDays].per_day), h("small", null, perDayUnit())));
+  });
+  const seg = nutrDaysSeg(() => totals.forEach(([el, p]) => { el.textContent = nutrTotal(p); }));
+  return [...head, h("div", { class: "card", style: "margin-bottom:14px" }, h("div", { class: "field" }, h("span", null, T("app.nutr.term")), seg)),
+    h("div", { class: "stack" }, rows)];
+}
+
+function nprogView(view, rev) {
+  const p = nutrProgram(view.code);
+  if (!p) {  // opened without the list (a reload): the list first
+    load(rev, api("GET", "nutrition"), (data) => { S.nutr = data; render(); });
+    return [skeletonRows(1)];
+  }
+  if (!view.logged) {  // once per visit of this card
+    view.logged = true;
+    api("POST", "nutrition/event", { event: "viewed", program: p.code }).catch(() => {});
+  }
+  const perDay = h("div", { class: "value num" }, money(p.prices[S.nutrDays].per_day) + " ", h("small", null, perDayUnit()));
+  const total = h("div", { class: "total" }, nutrTotal(p));
+  const seg = nutrDaysSeg(() => { perDay.firstChild.textContent = money(p.prices[S.nutrDays].per_day) + " "; total.textContent = nutrTotal(p); });
+  const order = () => {
+    api("POST", "nutrition/event", { event: "clicked", program: p.code, days: S.nutrDays }).catch(() => {});
+    go({ name: "nlead", code: p.code });
+  };
+  const lines = (text) => h("div", { class: "card nutr-lines" }, text.split("\n").map((x) => h("p", null, x)));
+  return [
+    h("h1", null, nutrName(p.code)),
+    h("div", { class: "card hero" }, h("div", { class: "label" }, T("app.nutr.kcal", { kcal: money(p.kcal), meals: p.meals })), perDay, total,
+      h("span", { class: "badge soon" }, T("app.nutr.soon"))),
+    h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "field" }, h("span", null, T("app.nutr.term")), seg)),
+    h("h2", null, T("app.nutr.menu")), lines(T("nutr.p." + p.code + ".menu")),
+    h("h2", null, T("app.nutr.who")), lines(T("nutr.p." + p.code + ".who")),
+    h("p", { class: "note", style: "margin:16px 4px" }, T("app.nutr.prelim")),
+    h("button", { class: "btn", type: "button", onclick: order }, T("app.nutr.order")),
+  ];
+}
+
+function nleadView(view, rev) {
+  const p = nutrProgram(view.code);
+  if (!p) { load(rev, api("GET", "nutrition"), (data) => { S.nutr = data; render(); }); return [skeletonRows(1)]; }
+  const f = view.f = view.f || { name: B.user.name || "", phone: B.user.phone || "", district: "", delivery_time: "", allergies: "", payment_pref: "" };
+  const bind = (el, key) => { el.addEventListener("input", () => { f[key] = el.value; }); el.addEventListener("change", () => { f[key] = el.value; }); return el; };
+  const choose = (key, values, label) => {
+    const sel = h("select", { required: true }, h("option", { value: "", disabled: true }, T("app.nutr.f.choose")),
+      values.map((v) => h("option", { value: v }, T(label + v))));
+    sel.value = f[key];
+    return bind(sel, key);
+  };
+  const timeSeg = h("div", { class: "seg", role: "group", "aria-label": T("app.nutr.f.time") }, S.nutr.delivery.map((v) =>
+    h("button", { type: "button", "aria-pressed": String(f.delivery_time === v), onclick: () => {
+      f.delivery_time = v;
+      timeSeg.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(S.nutr.delivery[i] === v)));
+      setError(fields.delivery_time, "");
+    } }, T("nutr.time." + v))));
+  const allergies = bind(h("textarea", { maxLength: S.nutr.allergies_max, value: f.allergies }), "allergies");
+  const fields = {
+    name: field(T("app.nutr.f.name"), bind(h("input", { type: "text", autocomplete: "name", value: f.name }), "name")),
+    phone: field(T("app.nutr.f.phone"), bind(h("input", { type: "tel", autocomplete: "tel", inputMode: "tel", placeholder: "+998 90 123 45 67", value: f.phone }), "phone")),
+    district: field(T("app.nutr.f.district"), choose("district", S.nutr.districts, "nutr.district.")),
+    delivery_time: h("div", { class: "field" }, h("span", null, T("app.nutr.f.time")), timeSeg, h("div", { class: "err", hidden: true })),
+    payment_pref: field(T("app.nutr.f.pay"), choose("payment_pref", S.nutr.payments, "nutr.pay.")),
+    allergies: field(T("app.nutr.f.allergies"), allergies, { hint: T("app.nutr.f.allergies_hint") }),
+  };
+  fields.delivery_time.error = fields.delivery_time.lastChild;
+  const pr = p.prices[S.nutrDays];
+  const submit = (e) => busy(e.currentTarget, async () => {
+    try {
+      await api("POST", "nutrition/leads", { program: p.code, days: S.nutrDays, name: f.name, phone: f.phone, district: f.district,
+        delivery_time: f.delivery_time, allergies: f.allergies, payment_pref: f.payment_pref });
+    } catch (err) {
+      if (err.field) { showFieldError(fields, err); return; }
+      throw err;
+    }
+    haptic("success");
+    replace({ name: "nthanks" });
+  });
+  return [
+    h("h1", null, T("app.nutr.form_title", { program: nutrName(p.code) })),
+    h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.nutr.summary", { program: nutrName(p.code), days: S.nutrDays, total: money(pr.total) })),
+    h("div", { class: "card" }, Object.values(fields)),
+    h("p", { class: "note", style: "margin:14px 4px" }, T("app.nutr.prelim")),
+    h("button", { class: "btn", type: "button", onclick: submit }, T("app.nutr.submit")),
+  ];
+}
+
+function nthanksView() {
+  return [h("div", { class: "empty" },
+    h("div", { style: "font-size:56px;line-height:1;margin-bottom:16px", "aria-hidden": "true" }, "🥗"),
+    h("h1", { style: "color:var(--text)" }, T("app.nutr.thanks_title")),
+    h("p", null, T("app.nutr.thanks")),
+    h("p", { class: "note" }, T("app.nutr.thanks_note")),
+    h("button", { class: "btn", type: "button", onclick: () => switchTab("catalog") }, T("app.nutr.to_catalog")))];
 }
 
 /* ---------------------------------------------------------------- alerts */
@@ -1764,7 +1918,8 @@ function moreView() {
 }
 function logout() { setSession(null); S.my = null; S.offers = null; S.deals = null; S.draft = null; S.stack = []; S.tab = "catalog"; login(); }
 
-const VIEWS = { deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, boost: boostView, pay: payView, more: moreView, alerts: alertsView };
+const VIEWS = { deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, boost: boostView, pay: payView, more: moreView, alerts: alertsView,
+  nutrition: nutritionView, nprog: nprogView, nlead: nleadView, nthanks: nthanksView };
 
 /* ---------------------------------------------------------------- start */
 function gate(lines, retry) {
@@ -1838,6 +1993,7 @@ async function start() {
   else if (offer > 0) { S.tab = "my"; S.stack = [{ name: "offer", id: offer }]; }
   else if (linked > 0) S.stack = [{ name: "listing", id: linked }];
   else if (query.get("alerts")) S.stack = [{ name: "alerts" }];
+  else if (query.get("nutrition")) S.stack = [{ name: "nutrition" }];  // a link to the «Питание» section
   render();
 }
 // Brand colours for the page and for Telegram's own chrome around it; follows the user's light/dark theme.

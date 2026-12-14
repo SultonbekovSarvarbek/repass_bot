@@ -9,7 +9,7 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, InputMediaPhoto, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup, InputMediaPhoto, Message
 
 from ...money import fmt_money
 from ... import ocr
@@ -25,6 +25,7 @@ from ..offers import listing_line
 from ..safe import announce as announce_safe, money as deal_money
 from ..middlewares import IsAdmin
 from ..notify import Notifier
+from ..nutrition import leads_csv, render_nutrition
 from ..payments import announce_paid
 from ..ui import (
     btn, esc, fmt_date, fmt_dt, kb, listing_public, pager, pages_count, status_label, tg_ref,
@@ -96,6 +97,7 @@ async def render_home(ctx: Ctx) -> tuple[str, InlineKeyboardMarkup]:
         [btn(ctx.t("admin.btn.listings"), A("st"))],
         [btn(ctx.t("admin.btn.stats"), A("stats")), btn(ctx.t("admin.btn.find"), A("find"))],
         [btn(ctx.t("admin.btn.prices"), FitPriceCb(action="show"))],
+        [btn(ctx.t("admin.btn.nutrition"), A("nut"))],
     )
 
 
@@ -444,6 +446,14 @@ async def on_admin(call: CallbackQuery, callback_data: AdmCb, state: FSMContext,
         elif a == "stats":
             await call.answer()
             await _show(call, *await render_stats(ctx))
+        elif a == "nut":
+            await call.answer()
+            await _show(call, *await render_nutrition(ctx, extra))
+        elif a == "nutcsv":
+            await call.answer()
+            data, name = await leads_csv(ctx, extra)
+            await call.message.answer_document(BufferedInputFile(data, filename=name),
+                                               caption=ctx.t("admin.nutr.csv_caption"))
         elif a == "sdtaps":
             await call.answer()
             await _show(call, *await render_safe_taps(ctx))

@@ -35,8 +35,10 @@ from ..bot import boosts
 from ..bot import offers as offer_msgs
 from ..bot import safe as safe_msgs
 from ..bot.payments import announce_awaiting, announce_paid, announce_refunded, fee_invoice_link
+from ..bot.nutrition import nutrition_lead_note
 from ..bot.ui import btn, kb, price_advice
 from ..config import Config
+from .. import nutrition as nutr
 from .. import ocr
 from ..payme import Payme
 from ..price_watch import PriceWatcher
@@ -91,10 +93,11 @@ SCREENSHOT_MAX_BYTES = 10 * 1024 * 1024
 MY_LIMIT = 100
 CATALOG_PAGE_MAX = 50
 # Texts the page needs, by key prefix. Everything else stays on the server.
-CLIENT_TEXT_PREFIXES = ("app.", "city.", "status.", "offer.state.", "offer.status.", "safe.state.", "safe.status.")
+CLIENT_TEXT_PREFIXES = ("app.", "city.", "status.", "offer.state.", "offer.status.", "safe.state.", "safe.status.", "nutr.")
 
 # Per-request context. Newer aiohttp wants typed keys; older versions only know strings.
 CTX = web.RequestKey("ctx", Ctx) if hasattr(web, "RequestKey") else "ctx"
+SOURCE = web.RequestKey("source", str) if hasattr(web, "RequestKey") else "source"  # app (in Telegram) | web
 
 
 class ApiError(Exception):
@@ -282,6 +285,9 @@ class WebApp:
         r.add_get("/api/alerts", self.alerts)
         r.add_post("/api/alerts", self.save_alert)
         r.add_delete(r"/api/alerts/{id:\d+}", self.delete_alert)
+        r.add_get("/api/nutrition", self.nutrition)
+        r.add_post("/api/nutrition/event", self.nutrition_event)
+        r.add_post("/api/nutrition/leads", self.nutrition_lead)
         if self.cfg.payme_enabled:
             r.add_post("/payme", self.payme_rpc)  # Payme's own Basic auth, not initData
         return app
@@ -330,6 +336,7 @@ class WebApp:
             # for this request only — the bot will still ask once.
             user = {**user, "lang": "uz" if tg_user.language_code == "uz" else "ru", "lang_guessed": True}
         request[CTX] = Ctx(self.repo, self.i18n, self.cfg, user)
+        request[SOURCE] = "app"
         return await handler(request)
 
     # ------------------------------------------------------------------ website sign-in
@@ -402,6 +409,7 @@ class WebApp:
             accept = request.headers.get("Accept-Language", "").lower()
             user = {**user, "lang": "uz" if accept.startswith("uz") else "ru", "lang_guessed": True}
         request[CTX] = Ctx(self.repo, self.i18n, self.cfg, user)
+        request[SOURCE] = "web"
         return await handler(request)
 
     @staticmethod
@@ -574,6 +582,94 @@ class WebApp:
         ctx = request[CTX]
         await self.repo.delete_alert(int(request.match_info["id"]), ctx.user_id)
         return await self._alerts(ctx)
+
+    # ------------------------------------------------------------------ nutrition (stage 1: a demand test)
+    async def _nutr_variant(self, request: web.Request) -> str:
+        """The person's price group; the moment it is given is recorded, to see how the groups were filled."""
+        ctx = request[CTX]
+        variant, new = await self.repo.nutrition_variant(ctx.user_id, self.cfg.nutrition_ab)
+        if new:
+            await self.repo.nutrition_event(ctx.user_id, nutr.E_VARIANT, lang=ctx.lang, source=request[SOURCE],
+                                            variant=variant)
+        return variant
+
+    async def nutrition(self, request: web.Request) -> web.Response:
+        """The programs with the prices of the person's group: opening the section is the funnel's first step."""
+        ctx = request[CTX]
+        variant = await self._nutr_variant(request)
+        await self.repo.nutrition_event(ctx.user_id, nutr.E_OPENED, lang=ctx.lang, source=request[SOURCE], variant=variant)
+        programs = [{"code": p.code, "kcal": p.kcal, "meals": p.meals,
+                     "prices": {str(d): nutr.price(p, d, variant) for d in nutr.DAYS}} for p in nutr.PROGRAMS.values()]
+        return web.json_response({
+            "programs": programs,
+            "days": [{"days": d, "discount": pct} for d, pct in nutr.DAYS.items()],
+            "districts": list(nutr.DISTRICTS), "delivery": list(nutr.DELIVERY), "payments": list(nutr.PAYMENTS),
+            "allergies_max": nutr.ALLERGIES_MAX,
+        })
+
+    def _nutr_pick(self, ctx: Ctx, body: dict[str, Any]) -> tuple[nutr.Program, int]:
+        program = nutr.PROGRAMS.get(body.get("program"))
+        if program is None:
+            raise ApiError(400, "bad_program", ctx.t("app.nutr.err.program"), "program")
+        days = body.get("days")
+        if isinstance(days, bool) or days not in nutr.DAYS:
+            raise ApiError(400, "bad_days", ctx.t("app.nutr.err.days"), "days")
+        return program, days
+
+    async def nutrition_event(self, request: web.Request) -> web.Response:
+        """The middle of the funnel, as the page reports it: a program looked at, «Order» pressed."""
+        ctx = request[CTX]
+        body = await self._json(request)
+        event = nutr.CLIENT_EVENTS.get(body.get("event"))
+        if event is None:
+            raise ApiError(400, "bad_event", "Bad request")
+        program, days = self._nutr_pick(ctx, {"program": body.get("program"), "days": body.get("days") or 7})
+        variant = await self._nutr_variant(request)
+        await self.repo.nutrition_event(ctx.user_id, event, lang=ctx.lang, source=request[SOURCE], variant=variant,
+                                        program=program.code, days=days if event == nutr.E_CLICKED else None)
+        return web.json_response({"ok": True})
+
+    async def nutrition_lead(self, request: web.Request) -> web.Response:
+        """A request: no money is taken. The price is worked out here, from the person's group, never taken from the page."""
+        ctx = request[CTX]
+        body = await self._json(request)
+        program, days = self._nutr_pick(ctx, body)
+        try:
+            name = parse_name(body.get("name"))
+        except ValidationError as e:
+            raise ApiError(400, e.code, ctx.t(f"err.{e.code}"), "name") from None
+        try:
+            phone = normalize_phone(body.get("phone"))
+        except ValidationError as e:
+            raise ApiError(400, e.code, ctx.t(f"err.{e.code}"), "phone") from None
+        district = body.get("district")
+        if district not in nutr.DISTRICTS:
+            raise ApiError(400, "bad_district", ctx.t("app.nutr.err.district"), "district")
+        delivery = body.get("delivery_time")
+        if delivery not in nutr.DELIVERY:
+            raise ApiError(400, "bad_delivery", ctx.t("app.nutr.err.delivery"), "delivery_time")
+        pay = body.get("payment_pref")
+        if pay not in nutr.PAYMENTS:
+            raise ApiError(400, "bad_payment", ctx.t("app.nutr.err.payment"), "payment_pref")
+        allergies = " ".join(str(body.get("allergies") or "").split())
+        if len(allergies) > nutr.ALLERGIES_MAX:
+            raise ApiError(400, "too_long", ctx.t("app.nutr.err.allergies", max=nutr.ALLERGIES_MAX), "allergies")
+        if await self.repo.nutrition_leads_today(ctx.user_id) >= nutr.LEADS_PER_DAY:
+            raise ApiError(429, "too_many", ctx.t("app.nutr.err.too_many"))
+        variant = await self._nutr_variant(request)
+        p = nutr.price(program, days, variant)
+        source = request[SOURCE]
+        lead = await self.repo.add_nutrition_lead(ctx.user_id, {
+            "program": program.code, "days": days, "price_per_day": p["per_day"], "total": p["total"],
+            "name": name, "phone": phone, "district": district, "delivery_time": delivery, "allergies": allergies,
+            "payment_pref": pay, "variant": variant, "lang": ctx.lang, "source": source})
+        await self.repo.nutrition_event(ctx.user_id, nutr.E_LEAD, lang=ctx.lang, source=source, variant=variant,
+                                        program=program.code, days=days, payload={"payment_pref": pay, "lead": lead["id"]})
+        if pay == "installment":
+            await self.repo.nutrition_event(ctx.user_id, nutr.E_INSTALLMENT, lang=ctx.lang, source=source,
+                                            variant=variant, program=program.code, days=days)
+        await self.notifier.admins(ctx, lambda a: nutrition_lead_note(a, lead, ctx.user))
+        return web.json_response({"ok": True, "id": lead["id"], "total": p["total"]}, status=201)
 
     async def listing(self, request: web.Request) -> web.Response:
         ctx = request[CTX]

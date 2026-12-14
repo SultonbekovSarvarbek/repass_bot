@@ -492,7 +492,8 @@ async def test_installments_are_not_asked_or_shown(h, api):
     _, mine = await api.call("GET", f"/api/listings/{inst}", SELLER)
     assert not hidden & set(mine["listing"])
     _, boot = await api.call("GET", "/api/bootstrap", SELLER)
-    assert not [k for k in boot["texts"] if "installment" in k or k.startswith("app.pay.full")]
+    # «Питание» asks how one would like to pay for meals: not about a membership
+    assert not [k for k in boot["texts"] if ("installment" in k or k.startswith("app.pay.full")) and not k.startswith("nutr.")]
     assert "payments_left_max" not in boot["limits"]
 
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -346,6 +347,47 @@ CREATE TABLE IF NOT EXISTS alert_hits (
     listing_id INTEGER NOT NULL,
     sent_at    TEXT NOT NULL,
     PRIMARY KEY (user_id, listing_id)
+);
+
+-- «Питание», stage 1 (a demand test, repass/nutrition.py): what people did in the section, step by step.
+CREATE TABLE IF NOT EXISTS nutrition_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    event      TEXT NOT NULL,      -- nutrition.FUNNEL and the rest of nutrition.E_*
+    program    TEXT,               -- nutrition.PROGRAMS
+    days       INTEGER,
+    payload    TEXT,               -- JSON: anything else worth keeping (the payment preference, ...)
+    variant    TEXT NOT NULL DEFAULT 'a',  -- the price group the person was in
+    lang       TEXT NOT NULL,
+    source     TEXT NOT NULL,      -- app | web
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS nutrition_events_day ON nutrition_events(created_at);
+-- The requests: no money, a promise to tell them first when it starts. Allergies are seen by the admins only.
+CREATE TABLE IF NOT EXISTS nutrition_leads (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id       INTEGER NOT NULL,
+    program       TEXT NOT NULL,
+    days          INTEGER NOT NULL,
+    price_per_day INTEGER NOT NULL,  -- сум, as shown to them (their price group)
+    total         INTEGER NOT NULL,  -- сум, for the days, with the discount for the days
+    name          TEXT NOT NULL,
+    phone         TEXT NOT NULL,
+    district      TEXT NOT NULL,     -- nutrition.DISTRICTS (Tashkent)
+    delivery_time TEXT NOT NULL,     -- morning | evening
+    allergies     TEXT NOT NULL DEFAULT '',
+    payment_pref  TEXT NOT NULL,     -- now | weekly | installment
+    variant       TEXT NOT NULL DEFAULT 'a',
+    lang          TEXT NOT NULL,
+    source        TEXT NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'new',
+    created_at    TEXT NOT NULL
+);
+-- The price test: which group each person is in, for good (only while NUTRITION_AB is on).
+CREATE TABLE IF NOT EXISTS nutrition_ab (
+    user_id    INTEGER PRIMARY KEY,
+    variant    TEXT NOT NULL,      -- a | b
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS fit_price_checks (
@@ -1634,6 +1676,96 @@ class Repo:
                 "INSERT INTO alerts(user_id, club, city, max_price, created_at) VALUES (?,?,?,?,?)",
                 (user_id, club, city, max_price, now_iso()))
             return cur.lastrowid
+
+    # ------------------------------------------------------------------ nutrition (stage 1: a demand test)
+    async def nutrition_variant(self, user_id: int, ab: bool) -> tuple[str, bool]:
+        """The person's price group and whether it was given just now. Without the test everyone is «a»;
+        a group once given stays, even if the test is turned off and on again."""
+        row = await self._one("SELECT variant FROM nutrition_ab WHERE user_id=?", (user_id,))
+        if row or not ab:
+            return (row["variant"] if row and ab else "a"), False
+        variant = "b" if secrets.randbelow(2) else "a"
+        async with self.tx():
+            cur = await self.db.execute("INSERT OR IGNORE INTO nutrition_ab(user_id, variant, created_at) VALUES (?,?,?)",
+                                        (user_id, variant, now_iso()))
+        if not cur.rowcount:  # two requests at once: the first one's group
+            return (await self._one("SELECT variant FROM nutrition_ab WHERE user_id=?", (user_id,)))["variant"], False
+        return variant, True
+
+    async def nutrition_event(self, user_id: int, event: str, *, lang: str, source: str, variant: str = "a",
+                              program: str | None = None, days: int | None = None,
+                              payload: dict[str, Any] | None = None) -> None:
+        async with self.tx():
+            await self.db.execute(
+                """INSERT INTO nutrition_events(user_id, event, program, days, payload, variant, lang, source, created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                (user_id, event, program, days, json.dumps(payload, ensure_ascii=False) if payload else None,
+                 variant, lang, source, now_iso()))
+
+    async def nutrition_leads_today(self, user_id: int) -> int:
+        """Requests from this person in the last 24 hours."""
+        since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
+        return await self._scalar("SELECT COUNT(*) FROM nutrition_leads WHERE user_id=? AND created_at>=?", (user_id, since))
+
+    async def add_nutrition_lead(self, user_id: int, lead: dict[str, Any]) -> dict[str, Any]:
+        cols = ("program", "days", "price_per_day", "total", "name", "phone", "district", "delivery_time",
+                "allergies", "payment_pref", "variant", "lang", "source")
+        async with self.tx():
+            cur = await self.db.execute(
+                f"INSERT INTO nutrition_leads(user_id, {', '.join(cols)}, created_at) VALUES ({', '.join('?' * (len(cols) + 2))})",
+                (user_id, *(lead[c] for c in cols), now_iso()))
+            return await self._one("SELECT * FROM nutrition_leads WHERE id=?", (cur.lastrowid,))
+
+    @staticmethod
+    def _nutrition_where(since: str | None, lang: str | None, exclude: frozenset[int]) -> tuple[str, tuple]:
+        """``since``: a day (YYYY-MM-DD, Tashkent time) or None for all; ``lang``: ru | uz or None for both."""
+        where, args = ["1=1"], []
+        if since:
+            where.append("date(created_at, '+5 hours')>=?")
+            args.append(since)
+        if lang:
+            where.append("lang=?")
+            args.append(lang)
+        if exclude:
+            where.append(f"user_id NOT IN ({','.join('?' * len(exclude))})")
+            args.extend(sorted(exclude))
+        return " AND ".join(where), tuple(args)
+
+    async def nutrition_funnel(self, since: str | None = None, lang: str | None = None,
+                               exclude: frozenset[int] = frozenset()) -> dict[str, Any]:
+        """Unique people at each step; by program; by price group. Leads count requests, not people."""
+        where, args = self._nutrition_where(since, lang, exclude)
+        steps = {r["event"]: r["n"] for r in await self._all(
+            f"SELECT event, COUNT(DISTINCT user_id) AS n FROM nutrition_events WHERE {where} GROUP BY event", args)}
+        by_program = {}
+        for r in await self._all(
+                f"""SELECT program, event, COUNT(DISTINCT user_id) AS n FROM nutrition_events
+                    WHERE {where} AND program IS NOT NULL GROUP BY program, event""", args):
+            by_program.setdefault(r["program"], {})[r["event"]] = r["n"]
+        leads_by_program = {r["program"]: r["n"] for r in await self._all(
+            f"SELECT program, COUNT(*) AS n FROM nutrition_leads WHERE {where} GROUP BY program", args)}
+        by_variant = {}
+        for r in await self._all(
+                f"""SELECT variant, event, COUNT(DISTINCT user_id) AS n FROM nutrition_events
+                    WHERE {where} AND event IN (?, ?) GROUP BY variant, event""",
+                args + ("nutrition_section_opened", "nutrition_lead_submitted")):
+            by_variant.setdefault(r["variant"], {})[r["event"]] = r["n"]
+        return {
+            "steps": steps,
+            "leads": await self._scalar(f"SELECT COUNT(*) FROM nutrition_leads WHERE {where}", args),
+            "by_program": by_program,
+            "leads_by_program": leads_by_program,
+            "by_variant": by_variant,
+        }
+
+    async def nutrition_leads(self, since: str | None = None, lang: str | None = None,
+                              exclude: frozenset[int] = frozenset(), limit: int | None = None) -> list[dict[str, Any]]:
+        """Newest first."""
+        where, args = self._nutrition_where(since, lang, exclude)
+        sql = f"SELECT * FROM nutrition_leads WHERE {where} ORDER BY id DESC"
+        if limit:
+            sql += f" LIMIT {int(limit)}"
+        return await self._all(sql, args)
 
     def take_lowered(self) -> list[int]:
         """Listings in the catalog whose price came down since the last call (``reprice``): each is handed out once."""
