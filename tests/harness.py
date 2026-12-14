@@ -65,7 +65,7 @@ def buttons_of(m: TelegramMethod) -> list:
 
 class Harness:
     def __init__(self, db_path, admin_ids=frozenset({900}), promo=True, auto_price=False, screenshot_required=False,
-                 fee=0, payment_token="", fee_manual=False, commission=10):
+                 fee=0, payment_token="", fee_manual=False, commission=10, safe_fee=0):
         self.cfg = Config(
             bot_token="42:TEST", admin_ids=frozenset(admin_ids), support_username="s_sarvar",
             db_path=db_path, commission_percent=commission, page_size=5,
@@ -73,12 +73,13 @@ class Harness:
             promo_enabled=promo, auto_price=auto_price, screenshot_required=screenshot_required,
             listing_fee=fee, payment_token=payment_token, fee_manual=fee_manual, fit_watch=False,
             installment_fee=200_000 if commission else 0,  # no commission: none of an installment either
+            safe_fee=safe_fee,
         )
         self.update_id = itertools.count(1)
 
     async def start(self):
         self.repo = Repo(self.cfg.db_path, self.cfg.commission_percent, promo_enabled=self.cfg.promo_enabled,
-                         installment_fee=self.cfg.installment_fee)
+                         installment_fee=self.cfg.installment_fee, safe_fee=self.cfg.safe_fee)
         await self.repo.connect()
         self.session = FakeSession()
         self.bot = Bot(self.cfg.bot_token, session=self.session, default=DefaultBotProperties(parse_mode="HTML"))

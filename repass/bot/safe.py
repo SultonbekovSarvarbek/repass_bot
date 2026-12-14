@@ -2,7 +2,7 @@
 
 The buyer's choice, next to writing to the seller directly. The buyer asks for it, the seller agrees (the
 listing leaves the catalog), the buyer pays the operator by hand, the seller re-registers the membership,
-the operator pays the seller the price minus the commission. The money and the checks are the admins' work;
+the operator pays the seller the price minus the commission. The buyer pays Repass's fee on top of the price. The money and the checks are the admins' work;
 the bot keeps the steps and tells both sides and the admins about each one.
 """
 from __future__ import annotations
@@ -33,8 +33,12 @@ def state_key(deal: dict[str, Any], side: str) -> str:
 
 
 def money(deal: dict[str, Any]) -> dict[str, Any]:
+    """The sums of a deal as the texts say them. ``fee``: Repass's fee the buyer pays on top of the price;
+    ``total``: what the buyer pays the operator, the price and the fee (the price alone on a deal without one)."""
+    fee = deal.get("buyer_fee") or 0
     return {"id": deal["id"], "price": fmt_money(deal["price"]), "percent": deal["commission_percent"],
-            "commission": fmt_money(deal["commission_amount"]), "net": fmt_money(deal["seller_amount"])}
+            "commission": fmt_money(deal["commission_amount"]), "net": fmt_money(deal["seller_amount"]),
+            "fee": fmt_money(fee), "total": fmt_money(deal["price"] + fee)}
 
 
 def render(ctx: Ctx, deal: dict[str, Any], listing: dict[str, Any], side: str) -> tuple[str, InlineKeyboardMarkup | None]:
@@ -42,6 +46,8 @@ def render(ctx: Ctx, deal: dict[str, Any], listing: dict[str, Any], side: str) -
     lines = [ctx.t("safe.title", id=did), listing_line(ctx, listing), "", ctx.t("safe.price", **v)]
     if side == SELLER and deal["commission_amount"]:  # the seller's commission, when there is one
         lines.append(ctx.t("safe.net", **v))
+    if side == BUYER and deal.get("buyer_fee"):  # the buyer's fee on top of the price: what they pay in all
+        lines.append(ctx.t("safe.fee", **v))
     lines += ["", ctx.t(f"safe.state.{state_key(deal, side)}", **v)]
     rows = []
     if deal["status"] == DS.REQUESTED and side == SELLER:

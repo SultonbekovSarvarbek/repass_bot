@@ -215,7 +215,7 @@ async def test_safe_deal_in_the_chat(h):
     assert "Сделка №1 завершена" in h.to(BUYER)[-1].text and "1\xa0800\xa0000 сум выплачено вам" in h.to(SELLER)[-1].text
     assert (await h.repo.get_listing(lid))["status"] == LS.SOLD
     stats = texts(await h.click(ADMIN, "ad:stats:0:0:"))
-    assert "• завершено: 1\n\n• оборот: 2\xa0000\xa0000 сум\n• комиссия: 200\xa0000 сум" in stats
+    assert "• завершено: 1\n\n• оборот: 2\xa0000\xa0000 сум\n• комиссия и сборы Repass: 200\xa0000 сум" in stats
 
 
 async def test_decline_quit_and_admin_refund_in_the_chat(h):
@@ -322,3 +322,75 @@ async def test_admin_sees_who_pressed_safe_deal(h, api):
     assert f"user{ADMIN}" not in who
     assert "Кто нажимал «Безопасная сделка через Repass» (2)" in texts(await h.click(ADMIN, "ad:sdtaps:0:0:"))
     assert f"@user{OTHER} — 🛡 ·" in (await render_contacts(ctx, await h.repo.get_listing(lid)))[0]
+
+
+# ------------------------------------------------------------------ the buyer's fee
+@pytest.fixture
+async def paid(tmp_path):
+    """As in production: no commission, and the buyer pays 100 000 on top of the price for a safe deal."""
+    harness = await Harness(tmp_path / "paid.db", commission=0, safe_fee=100_000).start()
+    for uid in (SELLER, BUYER, ADMIN):
+        await harness.repo.touch_user(uid, f"user{uid}", f"Name{uid}")
+        await harness.repo.set_lang(uid, "ru")
+    yield harness
+    await harness.stop()
+
+
+async def test_the_buyer_pays_the_fee_on_top(paid):
+    h = paid
+    lid = await listing(h)
+    await agree(h, lid)
+    confirm = texts(await h.click(BUYER, f"sd:new:{lid}"))
+    assert "Сбор Repass за безопасную сделку — <b>100\xa0000 сум</b>" in confirm and "бесплатна" not in confirm
+    assert "Всего к оплате: <b>2\xa0100\xa0000 сум</b>" in confirm and "Вы переводите 2\xa0100\xa0000 сум" in confirm
+    assert "передаёт продавцу 2\xa0000\xa0000 сум — цену целиком" in confirm
+
+    mine = texts([c for c in await h.click(BUYER, f"sd:new!:{lid}") if getattr(c, "chat_id", None) == BUYER])
+    assert "к оплате всего: <b>2\xa0100\xa0000 сум</b>" in mine
+    deal = await h.repo.get_deal(1)
+    assert (deal["price"], deal["buyer_fee"], deal["commission_amount"], deal["seller_amount"]) == (PRICE, 100_000, 0, PRICE)
+    assert "Сбор" not in h.to(SELLER)[-1].text  # the seller gets the whole price: nothing to say
+
+    await h.click(SELLER, "sd:acc:1")
+    assert "реквизиты для оплаты 2\xa0100\xa0000 сум" in h.to(BUYER)[-1].text
+    card = await h.click(ADMIN, "ad:sd:1:0:")
+    assert "Сбор с покупателя: 100\xa0000 сум · покупатель платит: <b>2\xa0100\xa0000 сум</b>" in texts(card)
+    assert has(card, "Деньги от покупателя получены (2\xa0100\xa0000 сум)")
+    await h.click(ADMIN, "ad:sdpaid!:1:0:")
+    assert "Покупателю нужно вернуть 2\xa0100\xa0000 сум" in texts(await h.click(ADMIN, "ad:sdcan:1:0:"))
+    await h.click(ADMIN, "ad:sddone!:1:0:")
+    stats = await h.repo.deal_stats()
+    assert (stats["d_done"], stats["d_turnover"], stats["d_commission"]) == (1, PRICE, 100_000)
+
+
+async def test_the_fee_in_the_mini_app_and_the_offer(paid):
+    h = paid
+    app = create_webapp(h.repo, I18n(), h.cfg, h.bot, h.dp["notifier"])
+    async with TestClient(TestServer(app)) as client:
+        api = Api(client, h.cfg.bot_token)
+        _, boot = await api.call("GET", "/api/bootstrap", BUYER)
+        assert boot["vars"]["safe_fee"] == 100_000 and "app.safe.confirm_fee" in boot["texts"]
+        lid = await listing(h)
+        await agree(h, lid)
+        _, made = await api.call("POST", f"/api/listings/{lid}/deal", BUYER)
+        assert (made["deal"]["price"], made["deal"]["fee"], made["deal"]["total"]) == (PRICE, 100_000, 2_100_000)
+        offer = await (await client.get("/offer?lang=ru")).text()
+        terms = await (await client.get("/terms?lang=uz")).text()
+    assert "сбор за её проведение — 100\xa0000 сум за сделку" in offer and "комиссию не взимает" not in offer
+    assert "йиғим тўлайди — 100\xa0000 сўм" in terms
+
+
+async def test_deals_before_the_fee_stay_free(tmp_path):
+    """A database from before the fee: its deals get a zero fee, and the buyer pays the price alone."""
+    path = tmp_path / "old.db"
+    r = Repo(path, 0)
+    await r.connect()
+    await r.db.execute("ALTER TABLE safe_deals DROP COLUMN buyer_fee")
+    await r.db.commit()
+    await r.close()
+    r = Repo(path, 0, safe_fee=100_000)
+    await r.connect()
+    try:
+        assert "buyer_fee" in {row["name"] for row in await r._all("PRAGMA table_info(safe_deals)")}
+    finally:
+        await r.close()

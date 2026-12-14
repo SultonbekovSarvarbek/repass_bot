@@ -677,12 +677,12 @@ async def test_documents_and_logos_are_public(h, api):
     assert res.status == 200 and "Публичная оферта" in text and "@s_sarvar" in text and "{{" not in text
     assert "ИНН:" not in text and "МФО:" not in text  # requisites not given: their lines are left out
     assert 'href="terms?lang=ru"' in text
-    # no commission: not in a safe deal, not on a direct sale
-    assert "Исполнитель комиссию не взимает" in text and "напрямую, без Безопасной сделки, комиссия также не взимается" in text
+    # no commission: the seller pays none in a safe deal (the buyer pays its fee) or on a direct sale
+    assert "Заказчик комиссию не платит" in text and "напрямую, без Безопасной сделки, комиссия также не взимается" in text
     assert "%" not in text.split("4.9.")[1].split("4.12.")[0]
     res = await api.client.get("/terms?lang=uz")
     text = await res.text()
-    assert res.status == 200 and "{{" not in text and "Хизмат комиссия олмайди" in text
+    assert res.status == 200 and "{{" not in text and "сотувчи комиссия тўламайди" in text
     res = await api.client.get("/clubs/ufc.png")
     assert res.status == 200 and res.content_type == "image/png"
     res = await api.client.get("/clubs/1fit.svg")

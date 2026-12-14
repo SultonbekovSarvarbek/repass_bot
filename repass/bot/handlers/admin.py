@@ -136,13 +136,14 @@ async def render_deal(ctx: Ctx, deal: dict) -> tuple[str, InlineKeyboardMarkup]:
         "admin.safe.card", status=status, listing=listing_line(ctx, listing),
         seller=who(deal["seller_id"], seller, listing["seller_name"]), seller_phone=esc(listing["seller_phone"] or "—"),
         buyer=who(deal["buyer_id"], buyer), buyer_phone=esc(buyer.get("contact_phone") or "—"),
-        created=fmt_dt(deal["created_at"]), paid=fmt_dt(deal["paid_at"]), **deal_money(deal))
+        created=fmt_dt(deal["created_at"]), paid=fmt_dt(deal["paid_at"]), **deal_money(deal),
+        fee_line="\n" + ctx.t("admin.safe.fee_line", **deal_money(deal)) if deal["buyer_fee"] else "")
     if deal["status"] in (DS.ACCEPTED, DS.PAID):
         text += "\n\n" + ctx.t(f"admin.safe.todo_{deal['status']}", **deal_money(deal))
     did = deal["id"]
     rows = []
     if deal["status"] == DS.ACCEPTED:
-        rows.append([btn(ctx.t("admin.safe.paid_btn", price=fmt_money(deal["price"])), A("sdpaid", id=did))])
+        rows.append([btn(ctx.t("admin.safe.paid_btn", **deal_money(deal)), A("sdpaid", id=did))])
     if deal["status"] == DS.PAID:
         rows.append([btn(ctx.t("admin.safe.done_btn"), A("sddone", id=did))])
     if deal["status"] in DS.LIVE:

@@ -673,7 +673,9 @@ function setDeal(d, waiting) {
   if (waiting != null) S.waiting = waiting;
 }
 const dealVars = (d) => ({ id: d.id, price: money(d.price), net: d.net != null ? money(d.net) : "",
-                           commission: d.commission != null ? money(d.commission) : "", percent: d.percent });
+                           commission: d.commission != null ? money(d.commission) : "", percent: d.percent,
+                           // Repass's fee the buyer pays on top of the price, and what goes to the operator in all
+                           fee: money(d.fee || 0), total: money(d.total || d.price) });
 function dealRow(d) {
   const l = d.listing;
   return h("button", { class: "card item", type: "button", onclick: () => go({ name: "deal", id: d.id, deal: d }) },
@@ -699,13 +701,15 @@ function safeBox(listingId, price, mine, onDone, onTop) {
       if (bid && !bid.hidden) bid.click();
       return;
     }
-    if (!(await ask(T("app.safe.confirm", { price: money(price) })))) return;
+    const fee = B.vars.safe_fee || 0;  // the buyer pays it on top of the agreed price
+    if (!(await ask(T(fee ? "app.safe.confirm_fee" : "app.safe.confirm", { price: money(price), fee: money(fee), total: money(price + fee) })))) return;
     const data = await api("POST", "listings/" + listingId + "/deal");
     haptic("success"); setDeal(data.deal, data.waiting);
     if (onDone) onDone(data.deal);
     go({ name: "deal", id: data.deal.id, deal: data.deal }); toast(T("app.safe.sent"));
   }) }, "🛡 " + T("app.safe.btn")),
-  h("p", { class: "note", style: "margin-top:0" }, T(onTop ? "app.safe.hint_top" : "app.safe.hint"))];
+  h("p", { class: "note", style: "margin-top:0" }, T(onTop ? "app.safe.hint_top" : B.vars.safe_fee ? "app.safe.hint_fee" : "app.safe.hint",
+                                                    { fee: money(B.vars.safe_fee || 0) }))];
 }
 function dealView(view, rev) {
   if (!view.deal) {
@@ -734,6 +738,9 @@ function dealView(view, rev) {
       seller && d.commission ? h("div", { class: "card rows" },
         h("div", null, h("span", { class: "k" }, T("app.safe.commission", v)), h("span", { class: "v num" }, money(d.commission) + " " + T("app.sum"))),
         h("div", { class: "strong" }, h("span", { class: "k" }, T("app.safe.net")), h("span", { class: "v num" }, money(d.net) + " " + T("app.sum")))) : null,
+      !seller && d.fee ? h("div", { class: "card rows" },  // the buyer's fee on top of the price, and what they pay in all
+        h("div", null, h("span", { class: "k" }, T("app.safe.fee")), h("span", { class: "v num" }, money(d.fee) + " " + T("app.sum"))),
+        h("div", { class: "strong" }, h("span", { class: "k" }, T("app.safe.total")), h("span", { class: "v num" }, money(d.total) + " " + T("app.sum")))) : null,
       d.can.answer ? [act("btn", T("app.safe.accept"), T("app.safe.accept_q", v), "accept"),
                       act("btn danger", T("app.safe.decline"), T("app.safe.decline_q"), "decline")] : null,
       live && d.status !== "requested" ? operatorBtn(true) : null,

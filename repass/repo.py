@@ -285,6 +285,7 @@ CREATE TABLE IF NOT EXISTS safe_deals (
     commission_percent INTEGER NOT NULL,           -- the seller's: kept out of the price
     commission_amount  INTEGER NOT NULL,
     seller_amount      INTEGER NOT NULL,           -- what the seller gets
+    buyer_fee          INTEGER NOT NULL DEFAULT 0, -- Repass's fee the buyer pays on top of the price (the buyer pays price + this)
     status             TEXT NOT NULL,
     accepted_at        TEXT,
     paid_at            TEXT,
@@ -364,8 +365,10 @@ def _row(row: aiosqlite.Row | None) -> dict[str, Any] | None:
 
 class Repo:
     def __init__(self, db_path: str | Path, commission_percent: int = 15, promo_commission_percent: int = 30,
-                 promo_enabled: bool = True, installment_fee: int = INSTALLMENT_FEE, free_placement: bool = False):
+                 promo_enabled: bool = True, installment_fee: int = INSTALLMENT_FEE, free_placement: bool = False,
+                 safe_fee: int = 0):
         self.db_path = str(db_path)
+        self.safe_fee = safe_fee  # сум: what the buyer pays Repass for a safe deal, on top of the agreed price
         self.free_placement = free_placement  # placing a listing costs nothing: nothing waits for a fee
         self.installment_fee = installment_fee  # сум: the commission of a membership paid month by month
         self.commission_percent = commission_percent
@@ -436,6 +439,9 @@ class Repo:
             await self.db.execute("ALTER TABLE listings ADD COLUMN club TEXT NOT NULL DEFAULT '1fit'")
         if "fee_amount" not in columns:  # listings placed before the fee were free
             await self.db.execute("ALTER TABLE listings ADD COLUMN fee_amount INTEGER")
+        async with self.db.execute("PRAGMA table_info(safe_deals)") as cur:
+            if "buyer_fee" not in {r[1] for r in await cur.fetchall()}:  # deals made before the fee were free
+                await self.db.execute("ALTER TABLE safe_deals ADD COLUMN buyer_fee INTEGER NOT NULL DEFAULT 0")
         async with self.db.execute("PRAGMA table_info(fee_payments)") as cur:
             fee_columns = {r[1] for r in await cur.fetchall()}
         if "refunded_at" not in fee_columns:
@@ -1399,7 +1405,7 @@ class Repo:
     async def request_deal(self, listing_id: int, buyer_id: int) -> dict[str, Any]:
         """A buyer asks for a safe deal at the price the seller has agreed to («Offer my price»): without an
         agreed price there is nothing to ask for. The commission is fixed at today's rate and shown to the
-        seller, who still says yes or no to the deal itself."""
+        seller, who still says yes or no to the deal itself; so is the buyer's fee on top of the price."""
         async with self.tx():
             listing = await self._on_sale(listing_id)
             if listing["seller_id"] == buyer_id:
@@ -1414,9 +1420,9 @@ class Repo:
             ts = now_iso()
             cur = await self.db.execute(
                 """INSERT INTO safe_deals(listing_id, buyer_id, seller_id, price, commission_percent, commission_amount,
-                       seller_amount, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                       seller_amount, buyer_fee, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                 (listing_id, buyer_id, listing["seller_id"], price, percent, commission, price - commission,
-                 DS.REQUESTED, ts, ts))
+                 self.safe_fee, DS.REQUESTED, ts, ts))
             await self._log(listing_id, buyer_id, "deal_requested", deal=cur.lastrowid, price=price)
             return await self.get_deal(cur.lastrowid)
 
@@ -1508,7 +1514,7 @@ class Repo:
                       COALESCE(SUM(status='accepted'),0) AS d_accepted, COALESCE(SUM(status='paid'),0) AS d_paid,
                       COALESCE(SUM(status='done'),0) AS d_done,
                       COALESCE(SUM(CASE WHEN status='done' THEN price END),0) AS d_turnover,
-                      COALESCE(SUM(CASE WHEN status='done' THEN commission_amount END),0) AS d_commission
+                      COALESCE(SUM(CASE WHEN status='done' THEN commission_amount + buyer_fee END),0) AS d_commission
                FROM safe_deals""")
         today = today or today_local()
         day = lambda n: (today - timedelta(days=n)).isoformat()  # noqa: E731

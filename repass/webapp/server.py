@@ -180,6 +180,8 @@ def deal_view(ctx: Ctx, deal: dict[str, Any], listing: dict[str, Any]) -> dict[s
     view = {
         "id": deal["id"], "side": side, "status": status, "state": safe_msgs.state_key(deal, side),
         "price": deal["price"], "listing": public_view(listing, ctx.repo),
+        # Repass's fee the buyer pays on top of the price, and the two together: what goes to the operator
+        "fee": deal["buyer_fee"], "total": deal["price"] + deal["buyer_fee"],
         "waiting": status == DS.REQUESTED and side == SELLER,
         "can": {"answer": status == DS.REQUESTED and side == SELLER,       # yes or no
                 "quit": status in (DS.REQUESTED, DS.ACCEPTED) and not (status == DS.REQUESTED and side == SELLER)},
@@ -354,7 +356,7 @@ class WebApp:
                   "LEGAL_PHONE": c.legal_phone, "LEGAL_EMAIL": c.legal_email, "EFFECTIVE_DATE": c.legal_date,
                   "FEE": fmt_money(c.listing_fee), "OPERATOR": c.operator,
                   "COMMISSION": str(c.commission_percent),
-                  "INSTALLMENT_FEE": fmt_money(c.installment_fee)}
+                  "INSTALLMENT_FEE": fmt_money(c.installment_fee), "SAFE_FEE": fmt_money(c.safe_fee)}
         for key, value in values.items():
             if not value:  # a requisite not given: its own line goes, a mention inside a sentence is marked
                 body = re.sub(r"<p>[^<]*\{\{" + key + r"\}\}[^<]*</p>\n?", "", body)
@@ -392,7 +394,7 @@ class WebApp:
                      "ocr": self.ocr_on, "clubs": [{"code": k, "name": v} for k, v in CLUBS.items()],
                      "pay_manual": self.cfg.fee_manual and self.cfg.fee_enabled,
                      "commission": self.cfg.commission_percent, "promo_commission": self.cfg.promo_commission_percent,
-                     "installment_fee": self.cfg.installment_fee,
+                     "installment_fee": self.cfg.installment_fee, "safe_fee": self.cfg.safe_fee,
                      "boost": boost.price_list(), "pay_mode": self.cfg.pay_mode},
             "offers_waiting": await self._waiting(ctx),  # the dot on the «My» tab
             "support_url": self.cfg.support_url,
