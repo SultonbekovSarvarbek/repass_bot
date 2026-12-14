@@ -109,14 +109,17 @@ p { margin: 0; }
 .chip[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 .chip .n { opacity: 0.6; margin-left: 5px; }
 .chip .clogo { width: 18px; height: 18px; margin: -3px 6px -3px -6px; vertical-align: middle; }
-/* the catalog's filters: one button, the filters chosen as chips (× takes one off), a panel from the right */
-.fbar { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px 14px; padding: 2px 16px; scrollbar-width: none; align-items: center; }
-.fbar::-webkit-scrollbar { display: none; }
-.fbar .fbtn { flex: none; display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 999px; background: var(--card);
-  font-size: 14.5px; font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--line); }
-.fbar .fbtn .cnt { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--on-accent);
-  font-size: 12px; line-height: 20px; text-align: center; }
-.fbar .chip .x { margin-left: 6px; opacity: 0.7; }
+/* drawn icons (Lucide) in place of the emoji of the texts: the size of the text, a little space after */
+svg.ico { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; margin-right: 0.4em; }
+.btn svg.ico, .chip svg.ico { margin-right: 0.45em; }
+/* the catalog's filters: one row — the club, the city, the payment; each shows what is chosen and opens the panel */
+.fbar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 12px; }
+.fbar .fsel { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 10px 10px 10px 14px; border-radius: 999px;
+  background: var(--card); font-size: 13.5px; font-weight: 600; text-align: left; box-shadow: inset 0 0 0 1.5px var(--line); }
+.fbar .fsel .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fbar .fsel svg { width: 16px; height: 16px; flex: none; opacity: 0.7; }
+.fbar .fsel .clogo { width: 18px; height: 18px; flex: none; margin: -2px 0; }
+.fbar .fsel[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); box-shadow: none; }
 .drawer-bg { position: fixed; inset: 0; z-index: 50; background: rgba(0, 8, 20, 0.55); opacity: 0; transition: opacity 0.2s; }
 .drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 51; width: min(86vw, 380px); display: flex; flex-direction: column;
   background: var(--page); box-shadow: -8px 0 30px rgba(0, 0, 0, 0.3); transform: translateX(100%); transition: transform 0.22s ease-out; }
@@ -124,7 +127,8 @@ p { margin: 0; }
 .drawer-bg.on { opacity: 1; }
 .drawer .dhead { display: flex; align-items: center; justify-content: space-between; padding: 18px 16px 8px; }
 .drawer .dhead h2 { margin: 0; font-size: 22px; text-transform: none; letter-spacing: normal; color: var(--text); }
-.drawer .dclose { width: 36px; height: 36px; border-radius: 50%; background: var(--card); font-size: 20px; line-height: 36px; text-align: center; }
+.drawer .dclose { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--card); }
+.drawer .dclose svg { width: 20px; height: 20px; }
 .drawer .dbody { flex: 1; overflow-y: auto; padding: 0 16px 16px; }
 .drawer .dbody h3 { margin: 18px 4px 8px; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--hint); }
 .drawer .opts { background: var(--card); border-radius: 16px; overflow: hidden; }
@@ -490,13 +494,117 @@ const ICONS = {
   my: '<path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>',
   more: '<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  // Lucide 1.91 (lucide.dev), ISC License, Copyright (c) Lucide Icons and Contributors: only the icons the page
+  // uses, copied in. Permission to use, copy, modify, and/or distribute this software for any purpose with or without
+  // fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
+  "alarm-clock": '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/><path d="M6.38 18.7 4 21"/><path d="M17.64 18.67 20 21"/>',
+  "arrow-up-to-line": '<path d="M5 3h14"/><path d="m18 13-6-6-6 6"/><path d="M12 7v14"/>',
+  "ban": '<circle cx="12" cy="12" r="10"/><path d="M4.929 4.929 19.07 19.071"/>',
+  "banknote": '<rect width="20" height="12" x="2" y="6" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/>',
+  "bell": '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
+  "calendar": '<path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/>',
+  "chart-column": '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+  "chevron-down": '<path d="m6 9 6 6 6-6"/>',
+  "circle-alert": '<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>',
+  "circle-check": '<circle cx="12" cy="12" r="10"/><path d="m16 9-5.5 5.5L8 12"/>',
+  "circle-dot": '<circle cx="12" cy="12" r="1"/><circle cx="12" cy="12" r="10"/>',
+  "circle-x": '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>',
+  "clock": '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  "credit-card": '<rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/><path d="M6 14h2"/>',
+  "door-open": '<path d="M10 21H2"/><path d="M10 3H7a2 2 0 0 0-2 2v16"/><path d="M14 12h.01"/><path d="M19 21V5a2 2 0 0 0-1.675-1.974l-6.163-1.013A1 1 0 0 0 10 3v18a1 1 0 0 0 1.124.992z"/><path d="M22 21h-3"/>',
+  "eye": '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+  "gift": '<path d="M12 7v14"/><path d="M20 11v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8"/><path d="M7.5 7a1 1 0 0 1 0-5A4.8 8 0 0 1 12 7a4.8 8 0 0 1 4.5-5 1 1 0 0 1 0 5"/><rect x="3" y="7" width="18" height="4" rx="1"/>',
+  "handshake": '<path d="m11 17 2 2a1 1 0 1 0 3-3"/><path d="m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4"/><path d="m21 3 1 11h-2"/><path d="M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3"/><path d="M3 4h8"/>',
+  "hourglass": '<path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/>',
+  "image": '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+  "leaf": '<path d="M11 20a10 10 0 0 0 10-10 25.9 25.9 0 0 0-1.04-7.281 1 1 0 0 0-1.755-.325C15.833 5.5 13 5.5 9.8 6.1A7 7 0 0 0 11 20"/><path d="M2 21a5 5 0 0 1 2.911-4.544C7.613 15.212 8.351 15.24 11 13"/>',
+  "lock": '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  "message-circle": '<path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/>',
+  "package": '<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><polyline points="3.29 7 12 12 20.71 7"/><path d="m7.5 4.27 9 5.15"/>',
+  "party-popper": '<path d="M10 2.015a3 3 0 0 1 .836 3.216"/><path d="M14.53 8.849c0-.798.37-1.596 1.755-1.596 1.126 0 1.855-.515 1.855-1.684C18.153 2.948 20.6 2 22 2"/><path d="M15 2h.01"/><path d="M21 16h.01"/><path d="M22 11.764a3 3 0 0 0-4.246.247"/><path d="M22 7h.01"/><path d="M3.828 15.828 8.13 20.13"/><path d="m5.46 11.462 7.001 7"/><path d="M6 3h.01"/><path d="M6.591 8.465a1 1 0 0 1 1.585-.249l7.595 7.454a1 1 0 0 1-.341 1.646l-12.134 4.68A1 1 0 0 1 2 20.713L6.54 8.579z"/>',
+  "pen-line": '<path d="M13 21h8"/><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
+  "refresh-cw": '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  "repeat": '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+  "rocket": '<path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09"/><path d="M9 12a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.4 22.4 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 .05 5 .05"/>',
+  "salad": '<path d="M19.496 12a2.5 2.5 0 0 0 .399-2.214A2 2 0 0 0 20.32 6.5 2 2 0 0 0 19 3a2 2 0 0 0-1.5.68 2 2 0 0 0-3.287.424 2.5 2.5 0 0 0-3.189 2.06A3 3 0 0 0 12 12l4-4"/><path d="M4 12a1 1 0 0 0-.99 1.133A9 9 0 0 0 12 21a9 9 0 0 0 8.99-7.867A1 1 0 0 0 20 12z"/><path d="M7 21h10"/><path d="M9.85 6.907A3.5 3.5 0 0 0 5.05 12"/>',
+  "send": '<path d="M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z"/><path d="M20.7 3.3 9.34 14.66"/>',
+  "shield-check": '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+  "shopping-cart": '<path d="m2.05 2.05 1.099-.028a1 1 0 0 1 1.008.815l2.69 14.347A1 1 0 0 0 7.83 18H18"/><path d="M4.563 5h16.435a1 1 0 0 1 .981 1.204l-1.026 6.226A2 2 0 0 1 18.962 14H6.25"/><circle cx="18" cy="20" r="2"/><circle cx="8" cy="20" r="2"/>',
+  "sliders-horizontal": '<path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/>',
+  "smartphone": '<rect x="6" y="2" width="12" height="20" rx="2" ry="2"/><path d="M12 18h.01"/>',
+  "snowflake": '<path d="m10 20-1.25-2.5L6 18"/><path d="M10 4 8.75 6.5 6 6"/><path d="m14 20 1.25-2.5L18 18"/><path d="m14 4 1.25 2.5L18 6"/><path d="m17 21-3-6h-4"/><path d="m17 3-3 6 1.5 3"/><path d="M2 12h6.5L10 9"/><path d="m20 10-1.5 2 1.5 2"/><path d="M22 12h-6.5L14 15"/><path d="m4 10 1.5 2L4 14"/><path d="m7 21 3-6-1.5-3"/><path d="m7 3 3 6h4"/>',
+  "star": '<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z"/>',
+  "triangle-alert": '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  "truck": '<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>',
+  "users": '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/>',
+  "x": '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
 };
-function icon(name) {
+// The texts are shared with the bot, where an emoji is the only icon there is. On the page an emoji at the start
+// of a text becomes the matching drawn icon (iconize, after each render); an emoji not listed here stays as it is.
+const EMOJI_ICONS = {
+  "👥": "users",
+  "📆": "calendar",
+  "⭐": "star",
+  "✅": "circle-check",
+  "🔔": "bell",
+  "⚙️": "sliders-horizontal",
+  "🥗": "salad",
+  "⏳": "hourglass",
+  "❄️": "snowflake",
+  "🔁": "repeat",
+  "🚪": "door-open",
+  "👀": "eye",
+  "🛒": "shopping-cart",
+  "⚠️": "triangle-alert",
+  "📦": "package",
+  "💳": "credit-card",
+  "✍️": "pen-line",
+  "🕓": "clock",
+  "🟢": "circle-dot",
+  "❌": "circle-x",
+  "🚫": "ban",
+  "🔒": "lock",
+  "⌛": "hourglass",
+  "🚀": "rocket",
+  "🖼": "image",
+  "💵": "banknote",
+  "💸": "banknote",
+  "🎁": "gift",
+  "💬": "message-circle",
+  "🛡": "shield-check",
+  "🤝": "handshake",
+  "📱": "smartphone",
+  "✈️": "send",
+  "❗": "circle-alert",
+  "🔄": "refresh-cw",
+  "🎉": "party-popper",
+  "🔝": "arrow-up-to-line",
+  "📊": "chart-column",
+  "🚚": "truck",
+  "⏰": "alarm-clock",
+  "🌿": "leaf",
+};
+const EMOJI_RE = new RegExp("^\\s*(" + Object.keys(EMOJI_ICONS).map((e) => e.replace(/\uFE0F/g, "")).join("|") + ")\\uFE0F?\\s*");
+function icon(name, cls) {
   const span = document.createElement("span");
   span.style.display = "contents";
   // Static markup from the table above — never user data.
   span.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICONS[name] + "</svg>";
+  if (cls) span.firstChild.setAttribute("class", cls);
   return span.firstChild;
+}
+// Every text node of ``root`` that starts with a listed emoji: the emoji out, its icon in front (typed fields skipped).
+function iconize(root) {
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) =>
+    (EMOJI_RE.test(n.data) && !n.parentElement.closest("textarea, input, select, option, .noico") ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT) });
+  const found = [];
+  while (walk.nextNode()) found.push(walk.currentNode);
+  for (const n of found) {
+    const m = n.data.match(EMOJI_RE);
+    const name = EMOJI_ICONS[m[1]] || EMOJI_ICONS[m[1] + "\uFE0F"];
+    n.data = n.data.slice(m[0].length);
+    n.parentNode.insertBefore(icon(name, "ico"), n);
+  }
 }
 
 /* ---------------------------------------------------------------- helpers */
@@ -548,6 +656,7 @@ async function api(method, path, body) {
 let toastTimer;
 function toast(text, ms) {  // ms: longer for a text with two sentences to read
   $toast.textContent = text;
+  iconize($toast);
   $toast.classList.add("on");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $toast.classList.remove("on"), ms || 2800);
@@ -928,6 +1037,7 @@ function render() {
   const webBack = !IN_TG && S.stack.length
     ? h("button", { class: "webback", type: "button", onclick: back }, h("span", { "aria-hidden": "true" }, "‹"), T("app.back")) : null;
   $view.replaceChildren(...[S.stack.length ? webBack : brand(), VIEWS[view.name](view, rev)].flat().filter(Boolean));  // views leave null for absent parts
+  iconize($view);
   window.scrollTo(0, 0);
 }
 // Run an async load for the view that is on screen now; ignore the result if the user moved on.
@@ -1078,17 +1188,17 @@ async function fetchCatalog(reset) {
 
 function catalogView(view, rev) {
   const c = S.cat;
-  const head = h("div", null, h("div", { class: "titlebar" }, h("h1", null, T("app.catalog.title")), langSwitch()), groupLink());
+  const head = h("div", { class: "titlebar" }, h("h1", null, T("app.catalog.title")), langSwitch());
   if (!c.loaded) {
     load(rev, fetchCatalog(true), render);
-    return [head, nutrTile(), skeletonRows()];
+    return [head, filterBar(c), groupLink(), nutrTile(), skeletonRows()];
   }
   const filters = filterBar(c);
   // «Tell me when one appears»: opens with the club and the city of the filter.
   const alertBtn = (ghost) => h("button", { class: ghost ? "btn ghost" : "btn", type: "button",
     onclick: () => go({ name: "alerts", club: c.club, city: c.city }) }, "🔔 " + T("app.alerts.btn"));
   if (!c.items.length) {
-    return [head, nutrTile(), filters, h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), alertBtn(), operatorBtn())];
+    return [head, filters, groupLink(), nutrTile(), h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), alertBtn(), operatorBtn())];
   }
   const more = c.items.length < c.total
     ? h("button", { class: "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => { await fetchCatalog(false); render(); }) }, T("app.catalog.more"))
@@ -1097,7 +1207,7 @@ function catalogView(view, rev) {
   // The VIP block: paid, above the list whatever the filter.
   const vip = (c.vip || []).length ? h("div", null, h("h2", null, "⭐ " + T("app.catalog.vip")), h("div", { class: "stack", style: "margin-bottom:18px" },
     c.vip.map((l) => { const row = listingRow(l, () => go({ name: "listing", id: l.id })); row.classList.add("vip"); return row; }))) : null;
-  return [head, nutrTile(), filters, vip, h("div", { class: "stack" }, rows, more, alertBtn(true))];
+  return [head, filters, groupLink(), nutrTile(), vip, h("div", { class: "stack" }, rows, more, alertBtn(true))];
 }
 
 /* ---------------------------------------------------------------- catalog filters */
@@ -1108,20 +1218,23 @@ function applyFilters(c, next) {
   c.club = next.club; c.city = next.city; c.pay = next.pay; c.loaded = false; render();
 }
 function filterBar(c) {
-  const on = [
-    c.club ? [((B.vars.clubs || []).find((x) => x.code === c.club) || { name: c.club }).name, { ...c, club: "" }, clubLogo(c.club)] : null,
-    c.city ? [city(c.city), { ...c, city: "" }] : null,
-    c.pay ? [T(PAY_FILTERS.find(([code]) => code === c.pay)[1]), { ...c, pay: "" }] : null,
-  ].filter(Boolean);
+  // nothing chosen: the filter's name; chosen: what is chosen, the button lit
+  const clubName = ((B.vars.clubs || []).find((x) => x.code === c.club) || { name: c.club }).name;
+  const payKey = c.pay ? (PAY_FILTERS.find(([code]) => code === c.pay) || [])[1] : null;
+  const sel = (section, chosen, logo) => {
+    const label = chosen || T("app.filters." + section);
+    return h("button", { class: "fsel", type: "button", "aria-haspopup": "dialog", "aria-pressed": String(!!chosen),
+      "aria-label": T("app.filters." + section) + (chosen ? ": " + chosen : ""), onclick: () => openFilters(c, section) },
+      logo || null, h("span", { class: "t" }, label), icon("chevron-down"));
+  };
   return h("div", { class: "fbar" },
-    h("button", { class: "fbtn", type: "button", "aria-haspopup": "dialog", onclick: () => openFilters(c) },
-      h("span", { "aria-hidden": "true" }, "⚙️"), T("app.filters.title"), on.length ? h("span", { class: "cnt num" }, on.length) : null),
-    on.map(([label, next, logo]) => h("button", { class: "chip", type: "button", "aria-pressed": "true", "aria-label": label + " ✕",
-      onclick: () => applyFilters(c, next) }, logo || null, label, h("span", { class: "x", "aria-hidden": "true" }, "✕"))));
+    sel("club", c.club ? clubName : "", c.club ? clubLogo(c.club) : null),
+    sel("city", c.city ? city(c.city) : ""),
+    sel("pay", payKey ? T(payKey).replace(EMOJI_RE, "") : ""));
 }
-function openFilters(c) {
+function openFilters(c, section) {
   const draft = { club: c.club || "", city: c.city || "", pay: c.pay || "" };
-  const clubCount = (code) => (c.clubs.find((x) => x.code === code) || { count: 0 }).count;
+  const clubCount = (code) => ((c.clubs || []).find((x) => x.code === code) || { count: 0 }).count;
   const group = (key, options) => {  // options: [code, label, count, logo]; one of them on
     const box = h("div", { class: "opts", role: "radiogroup" }, options.map(([code, label, n, logo]) =>
       h("button", { class: "opt", type: "button", role: "radio", "aria-checked": String(draft[key] === code), onclick: () => {
@@ -1131,8 +1244,8 @@ function openFilters(c) {
     return box;
   };
   // every city Repass works in, the ones with listings counted
-  const cityCount = (code) => (c.cities.find((x) => x.code === code) || { count: 0 }).count;
-  const cities = [...new Set((B.cities || []).concat(c.cities.map((x) => x.code), c.city ? [c.city] : []))]
+  const cityCount = (code) => ((c.cities || []).find((x) => x.code === code) || { count: 0 }).count;
+  const cities = [...new Set((B.cities || []).concat((c.cities || []).map((x) => x.code), c.city ? [c.city] : []))]
     .map((code) => ({ code, count: cityCount(code) }));
   const bg = h("div", { class: "drawer-bg" });
   const close = () => {
@@ -1143,21 +1256,26 @@ function openFilters(c) {
   const onKey = (e) => { if (e.key === "Escape") close(); };
   const panel = h("div", { class: "drawer", role: "dialog", "aria-modal": "true", "aria-label": T("app.filters.title") },
     h("div", { class: "dhead" }, h("h2", null, T("app.filters.title")),
-      h("button", { class: "dclose", type: "button", "aria-label": T("app.filters.close"), onclick: close }, "✕")),
+      h("button", { class: "dclose", type: "button", "aria-label": T("app.filters.close"), onclick: close }, icon("x"))),
     h("div", { class: "dbody" },
-      h("h3", null, T("app.filters.club")),
+      h("h3", { "data-s": "club" }, T("app.filters.club")),
       group("club", [["", T("app.catalog.all_clubs")]].concat((B.vars.clubs || []).map((x) => [x.code, x.name, clubCount(x.code), clubLogo(x.code)]))),
-      cities.length ? [h("h3", null, T("app.filters.city")),
+      cities.length ? [h("h3", { "data-s": "city" }, T("app.filters.city")),
         group("city", [["", T("app.catalog.all")]].concat(cities.map((x) => [x.code, city(x.code), x.count])))] : null,
-      h("h3", null, T("app.filters.pay")),
+      h("h3", { "data-s": "pay" }, T("app.filters.pay")),
       group("pay", PAY_FILTERS.map(([code, key]) => [code, T(key)]))),
     h("div", { class: "dfoot" },
       h("button", { class: "btn ghost", type: "button", onclick: () => { close(); applyFilters(c, { club: "", city: "", pay: "" }); } }, T("app.filters.reset")),
       h("button", { class: "btn", type: "button", onclick: () => { close(); applyFilters(c, draft); } }, T("app.filters.show"))));
   bg.addEventListener("click", close);
   document.addEventListener("keydown", onKey);
+  iconize(panel);
   document.body.append(bg, panel);
-  requestAnimationFrame(() => { bg.classList.add("on"); panel.classList.add("on"); });
+  requestAnimationFrame(() => {
+    bg.classList.add("on"); panel.classList.add("on");
+    const head = section && panel.querySelector('[data-s="' + section + '"]');  // the button pressed: its section in view
+    if (head && section !== "club") head.scrollIntoView({ block: "start" });
+  });
 }
 
 /* ---------------------------------------------------------------- nutrition */
