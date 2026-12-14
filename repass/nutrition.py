@@ -1,10 +1,11 @@
-"""«Питание»: ready daily meal plans — stage 1, a demand test («fake door»).
+"""«Питание»: ready daily meal plans, sold by Repass.
 
-Repass shows the programs with test prices and takes requests: no kitchen yet, no money. What it measures:
-how many open the section, look at a program, press «Order» and leave a request (``nutrition_events``),
-and the requests themselves (``nutrition_leads``). The admins hear of each request and read the funnel
-in ``/admin`` → «🥗 Питание». Stages 2–4 (a partner kitchen, payment, instalments) come only after a decision
-made by hand on these numbers.
+A person picks a program and the days, fills in the delivery (who, where, from which day) and pays:
+at once through Payme (its own cash desk, ``NUTRITION_PAYME_*``), or in instalments through Uzum Nasiya,
+arranged by an operator by hand for now. The order (a row of ``nutrition_leads``; the old requests of the
+demand test stay there with the status ``new``) is delivered every day from its start; a paid order can be
+frozen (its days move to the end) and given to another person once; the admins confirm both.
+The funnel (``nutrition_events``) still counts every step, now up to the payment.
 
 Assumption: the programs live here, in code (like ``clubs.py``), not in a table: four of them, the prices
 change with a deploy. Their texts are in the locales (``nutr.p.<code>.*``).
@@ -12,6 +13,7 @@ change with a deploy. Their texts are in the locales (``nutr.p.<code>.*``).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 
 
 @dataclass(frozen=True)
@@ -41,7 +43,19 @@ VARIANTS = ("a", "b")
 DISTRICTS = ("bektemir", "chilanzar", "mirabad", "mirzo_ulugbek", "olmazor", "sergeli", "shaykhantahur",
              "uchtepa", "yakkasaray", "yashnabad", "yangihayot", "yunusabad")
 DELIVERY = ("morning", "evening")
-PAYMENTS = ("now", "weekly", "installment")  # how they would like to pay: only a preference, nothing is charged
+# How the order is paid: Payme at once, or Uzum Nasiya instalments (an operator arranges them by hand).
+# The demand test's requests kept the preferences «now», «weekly», «installment»: their texts stay in the locales.
+PAYMENTS = ("payme", "nasiya")
+
+# An order's life: unpaid (waits for Payme) or nasiya (waits for the operator) → active → cancelled / refunded.
+# «finished» is not stored: an active order whose last day has passed.
+UNPAID, NASIYA, ACTIVE, CANCELLED, REFUNDED, FINISHED = "unpaid", "nasiya", "active", "cancelled", "refunded", "finished"
+OPEN = (UNPAID, NASIYA)          # not paid yet: the person or an admin may cancel it
+ORDER_STATUSES = (UNPAID, NASIYA, ACTIVE, CANCELLED, REFUNDED)
+
+CUTOFF_HOUR = 20       # Tashkent time: a start, a freeze or a change for tomorrow is asked for before 20:00 today
+START_CHOICES = 14     # the days a person may start from, the earliest first
+ADDRESS_MAX = 200
 
 ALLERGIES_MAX = 300
 LEADS_PER_DAY = 5  # requests from one person a day: more is a mistake or spam
@@ -50,10 +64,11 @@ LEADS_PER_DAY = 5  # requests from one person a day: more is a mistake or spam
 E_OPENED = "nutrition_section_opened"
 E_VIEWED = "nutrition_program_viewed"
 E_CLICKED = "nutrition_order_clicked"
-E_LEAD = "nutrition_lead_submitted"
+E_LEAD = "nutrition_lead_submitted"   # an order placed (the demand test's requests were counted here too)
+E_PAID = "nutrition_order_paid"
 E_INSTALLMENT = "nutrition_installment_interest"
 E_VARIANT = "nutrition_price_variant"
-FUNNEL = (E_OPENED, E_VIEWED, E_CLICKED, E_LEAD)
+FUNNEL = (E_OPENED, E_VIEWED, E_CLICKED, E_LEAD, E_PAID)
 CLIENT_EVENTS = {"viewed": E_VIEWED, "clicked": E_CLICKED}
 
 
@@ -71,3 +86,87 @@ def price(program: Program, days: int, variant: str = "a") -> dict[str, int]:
     discount = DAYS[days]
     total = round_k(full * (100 - discount) / 100)
     return {"per_day": per_day, "full": full, "discount": discount, "total": total}
+
+
+# ------------------------------------------------------------------ days
+TZ_OFFSET = timedelta(hours=5)  # Tashkent, no daylight saving
+
+
+def local_now(now: datetime | None = None) -> datetime:
+    """Tashkent's wall clock (naive)."""
+    from datetime import timezone
+    now = now or datetime.now(timezone.utc)
+    return now.astimezone(timezone.utc).replace(tzinfo=None) + TZ_OFFSET
+
+
+def earliest_day(now: datetime | None = None) -> date:
+    """The first day a start, a freeze or a change may concern: tomorrow, or the day after once it is 20:00."""
+    t = local_now(now)
+    return t.date() + timedelta(days=1 if t.hour < CUTOFF_HOUR else 2)
+
+
+def start_choices(now: datetime | None = None) -> list[date]:
+    first = earliest_day(now)
+    return [first + timedelta(days=i) for i in range(START_CHOICES)]
+
+
+def frozen_dates(freezes: list[tuple[date, int]]) -> set[date]:
+    return {start + timedelta(days=i) for start, n in freezes for i in range(n)}
+
+
+def schedule(start: date, days: int, freezes: list[tuple[date, int]] = ()) -> list[date]:
+    """The delivery days: every day from the start, the frozen ones skipped, until ``days`` are delivered."""
+    off, out, d = frozen_dates(list(freezes)), [], start
+    while len(out) < days:
+        if d not in off:
+            out.append(d)
+        d += timedelta(days=1)
+    return out
+
+
+def days_left(dates: list[date], from_day: date) -> list[date]:
+    """The delivery days that may still change (from ``from_day`` on)."""
+    return [d for d in dates if d >= from_day]
+
+
+def freezes_of(changes: list[dict]) -> list[tuple[date, int]]:
+    """The confirmed freezes of an order, from its ``nutrition_changes``."""
+    return [(date.fromisoformat(c["payload"]["from"]), int(c["payload"]["days"]))
+            for c in changes if c["kind"] == "freeze" and c["status"] == "approved"]
+
+
+def order_state(order: dict, changes: list[dict], now: datetime | None = None) -> dict:
+    """Everything the person and the admins read about an order: its status (with «finished»), its delivery days,
+    what is left, the freezes, the request waiting for an admin, and what may be asked now."""
+    today, earliest = local_now(now).date(), earliest_day(now)
+    status = order["status"]
+    freezes = freezes_of(changes)
+    dates = schedule(date.fromisoformat(order["start_date"]), order["days"], freezes) if order.get("start_date") else []
+    if status == ACTIVE and dates and dates[-1] < today:
+        status = FINISHED
+    left = days_left(dates, earliest) if status == ACTIVE else []
+    pending = next((c for c in changes if c["status"] == "pending"), None)
+    return {
+        "status": status,
+        "start": dates[0] if dates else None,
+        "end": dates[-1] if dates else None,
+        "delivered": sum(1 for d in dates if d < today) if status in (ACTIVE, FINISHED) else 0,
+        "left": left,                      # the days a freeze may still take
+        "freezes": [(f, f + timedelta(days=n - 1), n) for f, n in freezes],
+        "pending": pending,
+        "can_cancel": status in OPEN and not pending,
+        "can_freeze": status == ACTIVE and bool(left) and not pending,
+        "can_transfer": status == ACTIVE and not order.get("transferred") and bool(left) and not pending,
+    }
+
+
+def freeze_problem(state: dict, start: date, days: int) -> str | None:
+    """Why this freeze cannot be asked for (a locale key's tail), or None. Soft rules: any number of the days
+    left, from a delivery day not earlier than ``earliest_day``."""
+    if not state["can_freeze"]:
+        return "not_now"
+    if start not in state["left"]:
+        return "from"
+    if not 1 <= days <= len([d for d in state["left"] if d >= start]):
+        return "days"
+    return None

@@ -1,4 +1,4 @@
-"""«Питание», stage 1 (a demand test): programs and prices, the request, the funnel the admins read, CSV."""
+"""«Питание»: programs and prices, the order, the funnel the admins read, CSV. Payment, freezes: test_nutrition_orders."""
 import dataclasses
 
 import pytest
@@ -34,7 +34,8 @@ async def api(h):
 
 def lead(**over):
     body = {"program": "sport", "days": 7, "name": "Алишер", "phone": "90 111 22 33", "district": "yunusabad",
-            "delivery_time": "morning", "allergies": "орехи", "payment_pref": "weekly"}
+            "address": "ул. Амира Темура, 15, кв. 4", "start_date": nutr.start_choices()[0].isoformat(),
+            "delivery_time": "morning", "allergies": "орехи", "payment_pref": "payme"}
     body.update(over)
     return body
 
@@ -86,8 +87,9 @@ async def test_request_is_saved_priced_by_the_server_and_the_admins_hear(h, api)
     assert (row["phone"], row["district"], row["price_per_day"], row["total"], row["source"], row["lang"]) == \
         ("+998901112233", "yunusabad", 190_000, 1_264_000, "app", "ru")
     note, = admin_texts(h)
-    assert "Заявка на питание №1" in note and "+998901112233" in note and "Спорт" in note and "орехи" in note
-    assert "Юнусабадский" in note and "По неделям" in note and "1\u00a0264\u00a0000" in note
+    assert "Заказ на питание №1" in note and "+998901112233" in note and "Спорт" in note and "орехи" in note
+    assert "Юнусабадский" in note and "Сразу — Payme" in note and "1\u00a0264\u00a0000" in note
+    assert "Амира Темура" in note and "Ждёт оплаты" in note and row["status"] == nutr.UNPAID
     f = await h.repo.nutrition_funnel()
     assert f["steps"] == {nutr.E_LEAD: 1} and f["leads"] == 1 and f["leads_by_program"] == {"sport": 1}
 
@@ -95,7 +97,9 @@ async def test_request_is_saved_priced_by_the_server_and_the_admins_hear(h, api)
 async def test_request_fields_are_checked(h, api):
     for over, field in (({"program": "x"}, "program"), ({"days": 5}, "days"), ({"days": True}, "days"),
                         ({"name": "A"}, "name"), ({"phone": "12"}, "phone"), ({"district": "moscow"}, "district"),
-                        ({"delivery_time": "night"}, "delivery_time"), ({"payment_pref": "credit"}, "payment_pref"),
+                        ({"delivery_time": "night"}, "delivery_time"), ({"payment_pref": "weekly"}, "payment_pref"),
+                        ({"address": "a"}, "address"), ({"address": "x" * (nutr.ADDRESS_MAX + 1)}, "address"),
+                        ({"start_date": "2020-01-01"}, "start_date"), ({"start_date": None}, "start_date"),
                         ({"allergies": "x" * (nutr.ALLERGIES_MAX + 1)}, "allergies")):
         status, data = await api.call("POST", "/api/nutrition/leads", USER, lead(**over))
         assert status == 400 and data["field"] == field, (over, data)
@@ -103,7 +107,7 @@ async def test_request_fields_are_checked(h, api):
 
 
 async def test_installment_interest_and_the_daily_limit(h, api):
-    await api.call("POST", "/api/nutrition/leads", USER, lead(payment_pref="installment"))
+    await api.call("POST", "/api/nutrition/leads", USER, lead(payment_pref="nasiya"))
     assert (await h.repo.nutrition_funnel())["steps"][nutr.E_INSTALLMENT] == 1
     for _ in range(nutr.LEADS_PER_DAY - 1):
         assert (await api.call("POST", "/api/nutrition/leads", USER, lead()))[0] == 201
@@ -153,27 +157,27 @@ async def test_admin_reads_the_funnel_by_period_and_language(h, api):
     out = await h.click(ADMIN, AdmCb(action="nut").pack())
     text = text_of(out[-1])
     assert "Открыли раздел: <b>4</b> чел. · всего 4" in text and "Смотрели программу: <b>2</b> чел. (50,0%) · всего 2" in text
-    assert "Нажали «Заказать»: <b>1</b> чел. (50,0%) · всего 1" in text and "Оставили заявку: <b>1</b> чел. (100,0%)" in text
-    assert "Заявок от открывших: 25,0%" in text and "меньше 100 человек" in text
-    assert "• Баланс: 2 · 1 · 1" in text and "По неделям — 1" in text and "3 дн. — 1" in text
+    assert "Нажали «Заказать»: <b>1</b> чел. (50,0%) · всего 1" in text and "Оформили заказ: <b>1</b> чел. (100,0%)" in text
+    assert "Заказов от открывших: 25,0%" in text and "меньше 100 человек" in text and "Оплатили: <b>0</b>" in text
+    assert "• Баланс: 2 · 1 · 1" in text and "Сразу — Payme — 1" in text and "3 дн. — 1" in text
     assert "A/B" not in text  # the price test is off
 
     uz = text_of((await h.click(ADMIN, AdmCb(action="nut", extra="all.uz").pack()))[-1])
-    assert "Открыли раздел: <b>1</b> чел." in uz and "Заявок пока нет" in uz
+    assert "Открыли раздел: <b>1</b> чел." in uz and "Заказов пока нет" in uz
 
     await h.click(ADMIN, AdmCb(action="nutcsv", extra="7.").pack())
     doc = next(m for m in h.session.calls if isinstance(m, SendDocument))
     data = doc.document.data
     assert data.startswith("﻿".encode())  # Excel reads it as UTF-8
     lines = data.decode("utf-8-sig").splitlines()
-    assert lines[0].startswith("id;created_at;name;phone") and len(lines) == 2
-    assert ";'=HYPERLINK(1);+998901112233;balans;3;" in lines[1]  # a typed formula stays text
+    assert lines[0].startswith("id;created_at;status;name;phone") and len(lines) == 2
+    assert ";unpaid;'=HYPERLINK(1);+998901112233;balans;3;" in lines[1]  # a typed formula stays text
 
 
 async def test_admin_home_has_the_section(h):
     out = await h.send(ADMIN, "/admin")
     buttons = [b.text for m in out for b in buttons_of(m)]
-    assert "🥗 Питание: тест спроса" in buttons
+    assert "🥗 Питание: заказы" in buttons
 
 
 async def test_admin_sees_who_came_and_how_many_times(h, api):
@@ -212,7 +216,7 @@ async def test_statistics_page_is_for_admins_only(h, api):
     for uid in (1, 2):
         await api.call("GET", "/api/nutrition", uid)
     await api.call("POST", "/api/nutrition/event", 1, {"event": "viewed", "program": "sport"})
-    await api.call("POST", "/api/nutrition/leads", 1, lead(payment_pref="now", days=14))
+    await api.call("POST", "/api/nutrition/leads", 1, lead(payment_pref="payme", days=14))
 
     status, data = await api.call("GET", "/api/admin/nutrition", USER)
     assert status == 403
@@ -223,10 +227,10 @@ async def test_statistics_page_is_for_admins_only(h, api):
 
     status, data = await api.call("GET", "/api/admin/nutrition?period=all", ADMIN)
     assert status == 200 and data["period"] == "all" and data["lang"] == ""
-    assert [(s["people"], s["times"]) for s in data["steps"]] == [(2, 2), (1, 1), (0, 0), (1, 1)]
+    assert [(s["people"], s["times"]) for s in data["steps"]] == [(2, 2), (1, 1), (0, 0), (1, 1), (0, 0)]
     assert data["leads_total"] == 1
     assert {p["code"]: (p["viewed"], p["leads"]) for p in data["programs"]}["sport"] == (1, 1)
-    assert [p["n"] for p in data["payments"]] == [1, 0, 0] and [x["n"] for x in data["days"]] == [0, 0, 1]
+    assert [p["n"] for p in data["payments"]] == [1, 0] and [x["n"] for x in data["days"]] == [0, 0, 1]
     assert data["people"]["total"] == 2 and data["people"]["items"][0]["user_id"] == 1  # the latest first
     assert data["people"]["items"][0]["programs"] == ["sport"] and data["people"]["items"][0]["username"] == "user1"
     lead_row, = data["leads"]

@@ -25,7 +25,9 @@ from ..offers import listing_line
 from ..safe import announce as announce_safe, money as deal_money
 from ..middlewares import IsAdmin
 from ..notify import Notifier
-from ..nutrition import leads_csv, render_nutrition, render_people
+from ..nutrition import (announce_change_decided, announce_order_paid, change_note, fmt_day, order_confirm_kb, leads_csv,
+                         order_note, order_state, render_nutrition, render_orders, render_people, render_tomorrow)
+from ... import nutrition as nutr
 from ..payments import announce_paid
 from ..ui import (
     btn, esc, fmt_date, fmt_dt, kb, listing_public, pager, pages_count, status_label, tg_ref,
@@ -410,6 +412,64 @@ async def _send(message: Message, view: tuple[str, InlineKeyboardMarkup]) -> Non
     await message.answer(view[0], reply_markup=view[1])
 
 
+# ------------------------------------------------------------------ «Питание»: orders
+async def _nutrition_action(call: CallbackQuery, ctx: Ctx, notifier: Notifier, a: str, oid: int, page: int,
+                            extra: str) -> None:
+    repo = ctx.repo
+    if a == "nords":
+        await call.answer()
+        await _show(call, *await render_orders(ctx, extra, max(0, page)))
+        return
+    if a == "ntmr":
+        await call.answer()
+        await _show(call, *await render_tomorrow(ctx))
+        return
+    if a == "nch":  # a freeze or a change of hands: confirmed or refused
+        change = await repo.decide_nutrition_change(oid, extra == "ok", ctx.user_id)
+        if change is None:
+            await call.answer(ctx.t("admin.nutr.answered"), show_alert=True)
+            return
+        order = await repo.nutrition_order(change["order_id"])
+        await call.answer(ctx.t("admin.nutr.approved" if change["status"] == "approved" else "admin.nutr.rejected"))
+        await announce_change_decided(notifier, ctx, change, order)
+        text, markup = change_note(ctx, change, order, await repo.get_user(order["user_id"]))
+        await _show(call, text + "\n\n" + ctx.t("admin.nutr.decided.approved" if change["status"] == "approved" else "admin.nutr.decided.rejected"),
+                    kb([btn(ctx.t("admin.nutr.btn.open"), AdmCb(action="no", id=order["id"]))]))
+        return
+    order = await repo.nutrition_order(oid)
+    if not order or order["status"] == "new":
+        await call.answer(ctx.t("admin.nutr.not_found"), show_alert=True)
+        return
+    user = await repo.get_user(order["user_id"])
+    if a == "no":
+        await call.answer()
+        await _show(call, *order_note(ctx, order, user, await order_state(ctx, order)))
+    elif a in ("nopay", "nocan"):  # asked once more: money and cancelling are not undone
+        await call.answer()
+        text, _ = order_note(ctx, order, user, await order_state(ctx, order))
+        ask = "admin.nutr.ask_paid" if a == "nopay" else "admin.nutr.ask_cancel"
+        start = max(order["start_date"] or "", nutr.earliest_day().isoformat())  # a passed start moves on
+        await _show(call, text + "\n\n" + ctx.t(ask, start=fmt_day(start)), order_confirm_kb(ctx, a, order["id"]))
+    elif a == "nopay!":
+        paid = await repo.nutrition_pay(order["id"], f"admin:{ctx.user_id}", nutr.earliest_day())
+        if paid is None:
+            await call.answer(ctx.t("admin.nutr.answered"), show_alert=True)
+        else:
+            await call.answer(ctx.t("admin.nutr.done"))
+            await announce_order_paid(notifier, ctx, paid)
+            order = paid
+        await _show(call, *order_note(ctx, order, user, await order_state(ctx, order)))
+    elif a == "nocan!":
+        cancelled = await repo.nutrition_cancel(order["id"])
+        if cancelled is None:
+            await call.answer(ctx.t("admin.nutr.answered"), show_alert=True)
+        else:
+            await call.answer(ctx.t("admin.nutr.done"))
+            await notifier.user(ctx, order["user_id"], lambda u: (u.t("nutr.n.cancelled", id=order["id"]), None))
+            order = cancelled
+        await _show(call, *order_note(ctx, order, user, await order_state(ctx, order)))
+
+
 # ------------------------------------------------------------------ entry
 @router.message(Command("admin"))
 async def cmd_admin(message: Message, state: FSMContext, ctx: Ctx) -> None:
@@ -457,6 +517,8 @@ async def on_admin(call: CallbackQuery, callback_data: AdmCb, state: FSMContext,
             data, name = await leads_csv(ctx, extra)
             await call.message.answer_document(BufferedInputFile(data, filename=name),
                                                caption=ctx.t("admin.nutr.csv_caption"))
+        elif a in ("no", "nopay", "nopay!", "nocan", "nocan!", "nch", "nords", "ntmr"):
+            await _nutrition_action(call, ctx, notifier, a, oid, page, extra)
         elif a == "sdtaps":
             await call.answer()
             await _show(call, *await render_safe_taps(ctx))

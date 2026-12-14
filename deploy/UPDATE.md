@@ -73,11 +73,24 @@ python -c "from repass import ocr; print('Tesseract:', 'включён' if ocr.a
 `/setdomain` → бот → `app.repass.uz`. Без этого вместо кнопки входа будет «Bot domain invalid».
 Новых настроек в `.env` нет: подпись входа и сессии проверяются токеном бота (смена токена выводит всех с сайта).
 
-## 5б. Раздел «Питание» (тест спроса)
+## 5б. Раздел «Питание»: заказы и оплата
 
-Таблицы `nutrition_events`, `nutrition_leads`, `nutrition_ab` создаются сами при запуске. Новая настройка —
-`NUTRITION_AB` (по умолчанию 0): 1 — половина людей видит цены питания на 10% ниже. Заявки и воронка —
-`/admin` → «🥗 Питание: тест спроса».
+Новые столбцы и таблица `nutrition_changes` создаются сами при запуске. Оплата «сразу» идёт через **отдельную кассу
+Payme для питания** — в `.env`:
+
+```
+NUTRITION_PAYME_MERCHANT_ID=...      # ID кассы питания в Payme Business
+NUTRITION_PAYME_KEY=...              # её ключ
+NUTRITION_PAYME_TEST=0               # 1 — песочница
+NUTRITION_PAYME_ACCOUNT=order_id     # имя поля счёта в настройках этой кассы
+NUTRITION_PAYME_IKPU=...             # ИКПУ еды и код упаковки — для чека
+NUTRITION_PAYME_PACKAGE_CODE=...
+NUTRITION_PAYME_VAT_PERCENT=0
+```
+
+В кабинете Payme Business у этой кассы укажите адрес `https://app.repass.uz/payme/nutrition`. Пока касса не задана,
+заказ с оплатой «сразу» ждёт оператора: он принимает деньги и нажимает в боте «✅ Оплачено». Рассрочку Uzum Nasiya
+оформляет оператор в своём кабинете и нажимает «✅ Рассрочка оформлена». `NUTRITION_AB` — как прежде.
 
 ## 6. Перезапустить бота
 

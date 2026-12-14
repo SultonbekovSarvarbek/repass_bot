@@ -50,6 +50,15 @@ class Config:
     payme_ikpu: str = ""           # МХИК / ИКПУ code of the service, for the fiscal receipt
     payme_package_code: str = ""   # the package code tied to that IKPU (tasnif.soliq.uz)
     payme_vat_percent: int = 0     # НДС %, 0 when the merchant does not pay VAT
+    # «Питание»'s own Payme cash desk (the food is sold under another IKPU, maybe by another company).
+    # Payme calls POST /payme/nutrition. Without it the order waits, the operator takes the money by hand.
+    nutrition_payme_merchant_id: str = ""
+    nutrition_payme_key: str = ""
+    nutrition_payme_test: bool = False
+    nutrition_payme_account: str = "order_id"
+    nutrition_payme_ikpu: str = ""
+    nutrition_payme_package_code: str = ""
+    nutrition_payme_vat_percent: int = 0
     # Until Payme works: the seller pays the operator by hand, an admin presses «Payment received».
     # Takes over from Payme and Telegram Payments while it is on.
     fee_manual: bool = False
@@ -67,6 +76,10 @@ class Config:
     @property
     def payme_enabled(self) -> bool:
         return bool(self.payme_merchant_id and self.payme_key)
+
+    @property
+    def nutrition_payme_enabled(self) -> bool:
+        return bool(self.nutrition_payme_merchant_id and self.nutrition_payme_key)
 
     @property
     def payments_on(self) -> bool:
@@ -158,6 +171,13 @@ def load_config() -> Config:
         payme_ikpu=os.getenv("PAYME_IKPU", "").strip(),
         payme_package_code=os.getenv("PAYME_PACKAGE_CODE", "").strip(),
         payme_vat_percent=int(os.getenv("PAYME_VAT_PERCENT", "0") or 0),
+        nutrition_payme_merchant_id=os.getenv("NUTRITION_PAYME_MERCHANT_ID", "").strip(),
+        nutrition_payme_key=os.getenv("NUTRITION_PAYME_KEY", "").strip(),
+        nutrition_payme_test=os.getenv("NUTRITION_PAYME_TEST", "").strip().lower() in ("1", "true", "yes", "on"),
+        nutrition_payme_account=os.getenv("NUTRITION_PAYME_ACCOUNT", "").strip() or Config.nutrition_payme_account,
+        nutrition_payme_ikpu=os.getenv("NUTRITION_PAYME_IKPU", "").strip(),
+        nutrition_payme_package_code=os.getenv("NUTRITION_PAYME_PACKAGE_CODE", "").strip(),
+        nutrition_payme_vat_percent=int(os.getenv("NUTRITION_PAYME_VAT_PERCENT", "0") or 0),
         fee_manual=os.getenv("FEE_MANUAL", "").strip().lower() in ("1", "true", "yes", "on"),
         **{f"legal_{k}": os.getenv(f"LEGAL_{k.upper()}", "").strip()
            for k in ("name", "inn", "address", "bank", "account", "mfo", "phone", "email", "date")},

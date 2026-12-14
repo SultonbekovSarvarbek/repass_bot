@@ -34,13 +34,14 @@ from ..boost import BoostError
 from ..bot import boosts
 from ..bot import offers as offer_msgs
 from ..bot import safe as safe_msgs
-from ..bot.payments import announce_awaiting, announce_paid, announce_refunded, fee_invoice_link
+from ..bot.payments import announce_awaiting, announce_paid, announce_refunded, bot_link, fee_invoice_link
+from ..bot import nutrition as nutr_msgs
 from ..bot.nutrition import MIN_VIEWS, PEOPLE_PAGE, nutrition_lead_note, parse_filter, since_of
 from ..bot.ui import btn, kb, price_advice
 from ..config import Config
 from .. import nutrition as nutr
 from .. import ocr
-from ..payme import Payme
+from ..payme import NutritionPayme, Payme, checkout_url, nutrition_desk
 from ..price_watch import PriceWatcher
 from ..money import add_fee, fmt_money, round_k
 from ..ocr import MAX_SCREENSHOTS
@@ -249,6 +250,11 @@ class WebApp:
             on_boost_paid=lambda order, listing: boosts.announce_paid(notifier, system, order, listing),
             on_boost_refunded=lambda order, listing: boosts.announce_refunded(notifier, system, order, listing),
         )
+        self.nutrition_payme = NutritionPayme(  # «Питание»'s own cash desk
+            repo, cfg, receipt_title=lambda order: nutr_msgs.order_title(i18n.t, order),
+            on_paid=lambda order: nutr_msgs.announce_order_paid(notifier, system, order),
+            on_refunded=lambda order: nutr_msgs.announce_order_refunded(notifier, system, order),
+        )
 
     # ------------------------------------------------------------------ plumbing
     def build(self) -> web.Application:
@@ -288,10 +294,15 @@ class WebApp:
         r.add_delete(r"/api/alerts/{id:\d+}", self.delete_alert)
         r.add_get("/api/nutrition", self.nutrition)
         r.add_post("/api/nutrition/event", self.nutrition_event)
-        r.add_post("/api/nutrition/leads", self.nutrition_lead)
+        r.add_post("/api/nutrition/leads", self.nutrition_lead)  # an order
+        r.add_get("/api/nutrition/orders", self.nutrition_orders)
+        r.add_get(r"/api/nutrition/orders/{id:\d+}", self.nutrition_order)
+        r.add_post(r"/api/nutrition/orders/{id:\d+}/{action:pay|cancel|freeze|transfer}", self.nutrition_order_action)
         r.add_get("/api/admin/nutrition", self.admin_nutrition)  # the admins' statistics page
         if self.cfg.payme_enabled:
             r.add_post("/payme", self.payme_rpc)  # Payme's own Basic auth, not initData
+        if self.cfg.nutrition_payme_enabled:
+            r.add_post("/payme/nutrition", self.nutrition_payme_rpc)
         return app
 
     @web.middleware
@@ -471,6 +482,11 @@ class WebApp:
         answer = await self.payme.handle(await request.read(), request.headers.get("Authorization"))
         return web.json_response(answer)
 
+    async def nutrition_payme_rpc(self, request: web.Request) -> web.Response:
+        """«Питание»'s own Payme cash desk."""
+        answer = await self.nutrition_payme.handle(await request.read(), request.headers.get("Authorization"))
+        return web.json_response(answer)
+
     # ------------------------------------------------------------------ profile
     async def _bootstrap(self, ctx: Ctx) -> dict[str, Any]:
         today = today_local()
@@ -586,7 +602,7 @@ class WebApp:
         await self.repo.delete_alert(int(request.match_info["id"]), ctx.user_id)
         return await self._alerts(ctx)
 
-    # ------------------------------------------------------------------ nutrition (stage 1: a demand test)
+    # ------------------------------------------------------------------ nutrition («Питание»: orders)
     async def _nutr_variant(self, request: web.Request) -> str:
         """The person's price group; the moment it is given is recorded, to see how the groups were filled."""
         ctx = request[CTX]
@@ -607,7 +623,10 @@ class WebApp:
             "programs": programs,
             "days": [{"days": d, "discount": pct} for d, pct in nutr.DAYS.items()],
             "districts": list(nutr.DISTRICTS), "delivery": list(nutr.DELIVERY), "payments": list(nutr.PAYMENTS),
-            "allergies_max": nutr.ALLERGIES_MAX,
+            "allergies_max": nutr.ALLERGIES_MAX, "address_max": nutr.ADDRESS_MAX,
+            "payme": self.cfg.nutrition_payme_enabled,  # «at once» opens Payme's page; without it the operator takes the money
+            "starts": [d.isoformat() for d in nutr.start_choices()],
+            "orders": len(await self.repo.nutrition_orders_of(ctx.user_id)),
         })
 
     def _nutr_pick(self, ctx: Ctx, body: dict[str, Any]) -> tuple[nutr.Program, int]:
@@ -632,11 +651,8 @@ class WebApp:
                                         program=program.code, days=days if event == nutr.E_CLICKED else None)
         return web.json_response({"ok": True})
 
-    async def nutrition_lead(self, request: web.Request) -> web.Response:
-        """A request: no money is taken. The price is worked out here, from the person's group, never taken from the page."""
-        ctx = request[CTX]
-        body = await self._json(request)
-        program, days = self._nutr_pick(ctx, body)
+    def _nutr_person(self, ctx: Ctx, body: dict[str, Any]) -> dict[str, str]:
+        """Who gets the food and where: checked, as it will be stored."""
         try:
             name = parse_name(body.get("name"))
         except ValidationError as e:
@@ -648,9 +664,27 @@ class WebApp:
         district = body.get("district")
         if district not in nutr.DISTRICTS:
             raise ApiError(400, "bad_district", ctx.t("app.nutr.err.district"), "district")
+        address = " ".join(str(body.get("address") or "").split())
+        if len(address) < 5:
+            raise ApiError(400, "bad_address", ctx.t("app.nutr.err.address"), "address")
+        if len(address) > nutr.ADDRESS_MAX:
+            raise ApiError(400, "too_long", ctx.t("app.nutr.err.too_long", max=nutr.ADDRESS_MAX), "address")
+        return {"name": name, "phone": phone, "district": district, "address": address}
+
+    async def nutrition_lead(self, request: web.Request) -> web.Response:
+        """An order. The price is worked out here, from the person's group, never taken from the page. Paid at once:
+        Payme's page (``pay_url``) when «Питание»'s cash desk is set up, else the operator takes the money;
+        instalments: the operator arranges them in Uzum Nasiya. The admins hear of it either way."""
+        ctx = request[CTX]
+        body = await self._json(request)
+        program, days = self._nutr_pick(ctx, body)
+        person = self._nutr_person(ctx, body)
         delivery = body.get("delivery_time")
         if delivery not in nutr.DELIVERY:
             raise ApiError(400, "bad_delivery", ctx.t("app.nutr.err.delivery"), "delivery_time")
+        starts = [d.isoformat() for d in nutr.start_choices()]
+        if body.get("start_date") not in starts:
+            raise ApiError(400, "bad_start", ctx.t("app.nutr.err.start"), "start_date")
         pay = body.get("payment_pref")
         if pay not in nutr.PAYMENTS:
             raise ApiError(400, "bad_payment", ctx.t("app.nutr.err.payment"), "payment_pref")
@@ -662,17 +696,101 @@ class WebApp:
         variant = await self._nutr_variant(request)
         p = nutr.price(program, days, variant)
         source = request[SOURCE]
-        lead = await self.repo.add_nutrition_lead(ctx.user_id, {
-            "program": program.code, "days": days, "price_per_day": p["per_day"], "total": p["total"],
-            "name": name, "phone": phone, "district": district, "delivery_time": delivery, "allergies": allergies,
-            "payment_pref": pay, "variant": variant, "lang": ctx.lang, "source": source})
+        order = await self.repo.add_nutrition_lead(ctx.user_id, {
+            "program": program.code, "days": days, "price_per_day": p["per_day"], "total": p["total"], **person,
+            "delivery_time": delivery, "allergies": allergies, "payment_pref": pay, "variant": variant, "lang": ctx.lang,
+            "source": source, "start_date": body["start_date"], "status": nutr.UNPAID if pay == "payme" else nutr.NASIYA})
         await self.repo.nutrition_event(ctx.user_id, nutr.E_LEAD, lang=ctx.lang, source=source, variant=variant,
-                                        program=program.code, days=days, payload={"payment_pref": pay, "lead": lead["id"]})
-        if pay == "installment":
+                                        program=program.code, days=days, payload={"payment_pref": pay, "lead": order["id"]})
+        if pay == "nasiya":
             await self.repo.nutrition_event(ctx.user_id, nutr.E_INSTALLMENT, lang=ctx.lang, source=source,
                                             variant=variant, program=program.code, days=days)
-        await self.notifier.admins(ctx, lambda a: nutrition_lead_note(a, lead, ctx.user))
-        return web.json_response({"ok": True, "id": lead["id"], "total": p["total"]}, status=201)
+        await self.notifier.admins(ctx, lambda a: nutrition_lead_note(a, order, ctx.user))
+        view = await self._order_view(ctx, order)
+        return web.json_response({"ok": True, "id": order["id"], "total": p["total"], "order": view}, status=201)
+
+    async def _pay_url(self, ctx: Ctx, order: dict[str, Any]) -> str | None:
+        if order["status"] != nutr.UNPAID or not self.cfg.nutrition_payme_enabled:
+            return None
+        return checkout_url(self.cfg, order["id"], order["total"], ctx.lang, await bot_link(self.bot),
+                            desk=nutrition_desk(self.cfg))
+
+    async def _order_view(self, ctx: Ctx, order: dict[str, Any], with_url: bool = True) -> dict[str, Any]:
+        changes = await self.repo.nutrition_changes(order["id"])
+        st = nutr.order_state(order, changes)
+        iso = lambda d: d.isoformat() if d else None  # noqa: E731
+        pending = st["pending"]
+        return {
+            **{k: order[k] for k in ("id", "program", "days", "total", "price_per_day", "name", "phone", "district",
+                                     "address", "delivery_time", "allergies", "payment_pref", "created_at", "paid_at")},
+            "transferred": bool(order["transferred"]),
+            "status": st["status"], "start": iso(st["start"]), "end": iso(st["end"]),
+            "delivered": st["delivered"], "left": [d.isoformat() for d in st["left"]],
+            "freezes": [{"from": f.isoformat(), "to": t.isoformat(), "days": n} for f, t, n in st["freezes"]],
+            "pending": {"kind": pending["kind"], **pending["payload"]} if pending else None,
+            "can_cancel": st["can_cancel"], "can_freeze": st["can_freeze"], "can_transfer": st["can_transfer"],
+            "payme": self.cfg.nutrition_payme_enabled,
+            "pay_url": await self._pay_url(ctx, order) if with_url else None,
+        }
+
+    async def _own_order(self, request: web.Request) -> dict[str, Any]:
+        ctx = request[CTX]
+        order = await self.repo.nutrition_order(int(request.match_info["id"]))
+        if not order or order["user_id"] != ctx.user_id or order["status"] == "new":
+            raise ApiError(404, "not_found", ctx.t("app.nutr.err.no_order"))
+        return order
+
+    async def nutrition_orders(self, request: web.Request) -> web.Response:
+        ctx = request[CTX]
+        return web.json_response({"items": [await self._order_view(ctx, o, with_url=False)
+                                            for o in await self.repo.nutrition_orders_of(ctx.user_id)]})
+
+    async def nutrition_order(self, request: web.Request) -> web.Response:
+        ctx = request[CTX]
+        return web.json_response({"order": await self._order_view(ctx, await self._own_order(request))})
+
+    async def nutrition_order_action(self, request: web.Request) -> web.Response:
+        """pay: Payme's page again; cancel: an order not paid yet; freeze {from, days} and transfer {name, phone,
+        district, address}: asked for, an admin confirms (the rules in ``nutrition.freeze_problem``)."""
+        ctx = request[CTX]
+        order = await self._own_order(request)
+        action = request.match_info["action"]
+        state = nutr.order_state(order, await self.repo.nutrition_changes(order["id"]))
+        if action == "pay":
+            url = await self._pay_url(ctx, order)
+            if not url:
+                raise ApiError(409, "not_payable", ctx.t("app.nutr.err.not_payable"))
+            return web.json_response({"url": url})
+        if action == "cancel":
+            if not state["can_cancel"] or not await self.repo.nutrition_cancel(order["id"]):
+                raise ApiError(409, "not_now", ctx.t("app.nutr.err.not_now"))
+            order = await self.repo.nutrition_order(order["id"])
+            await self.notifier.admins(ctx, lambda a: (a.t("admin.n.nutr_cancelled", id=order["id"]), kb(
+                [btn(a.t("admin.nutr.btn.open"), AdmCb(action="no", id=order["id"]))])))
+            return web.json_response({"order": await self._order_view(ctx, order)})
+        body = await self._json(request)
+        if action == "freeze":
+            try:
+                start = date.fromisoformat(str(body.get("from")))
+            except ValueError:
+                raise ApiError(400, "bad_from", ctx.t("app.nutr.err.freeze_from"), "from") from None
+            days = body.get("days")
+            if isinstance(days, bool) or not isinstance(days, int):
+                raise ApiError(400, "bad_days", ctx.t("app.nutr.err.freeze_days"), "days")
+            problem = nutr.freeze_problem(state, start, days)
+            if problem:
+                field = {"from": "from", "days": "days"}.get(problem)
+                raise ApiError(409 if field is None else 400, problem, ctx.t(f"app.nutr.err.freeze_{problem}"), field)
+            payload: dict[str, Any] = {"from": start.isoformat(), "days": days}
+        else:
+            if not state["can_transfer"]:
+                raise ApiError(409, "not_now", ctx.t("app.nutr.err.not_now"))
+            payload = self._nutr_person(ctx, body)
+        change = await self.repo.add_nutrition_change(order["id"], ctx.user_id, action, payload)
+        if change is None:
+            raise ApiError(409, "pending", ctx.t("app.nutr.err.pending"))
+        await self.notifier.admins(ctx, lambda a: nutr_msgs.change_note(a, change, order, ctx.user))
+        return web.json_response({"order": await self._order_view(ctx, order)})
 
     async def admin_nutrition(self, request: web.Request) -> web.Response:
         """«Питание»'s statistics for the admins' page: the funnel (people and every tap), by program, what people
@@ -706,7 +824,8 @@ class WebApp:
                  "opened": r["opened"], "viewed": r["viewed"], "clicked": r["clicked"], "leads": r["leads"],
                  "programs": [c for c in (r["programs"] or "").split(",") if c], "last_at": r["last_at"]} for r in people]},
             "leads": [{k: x[k] for k in ("id", "created_at", "name", "phone", "program", "days", "total", "district",
-                                        "delivery_time", "payment_pref", "allergies", "source")} for x in leads[:20]],
+                                        "delivery_time", "payment_pref", "allergies", "source", "status", "address",
+                                        "start_date")} for x in leads[:20]],
         })
 
     async def listing(self, request: web.Request) -> web.Response:

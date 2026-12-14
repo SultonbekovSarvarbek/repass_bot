@@ -109,6 +109,34 @@ p { margin: 0; }
 .chip[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 .chip .n { opacity: 0.6; margin-left: 5px; }
 .chip .clogo { width: 18px; height: 18px; margin: -3px 6px -3px -6px; vertical-align: middle; }
+/* the catalog's filters: one button, the filters chosen as chips (× takes one off), a panel from the right */
+.fbar { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px 14px; padding: 2px 16px; scrollbar-width: none; align-items: center; }
+.fbar::-webkit-scrollbar { display: none; }
+.fbar .fbtn { flex: none; display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 999px; background: var(--card);
+  font-size: 14.5px; font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--line); }
+.fbar .fbtn .cnt { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--on-accent);
+  font-size: 12px; line-height: 20px; text-align: center; }
+.fbar .chip .x { margin-left: 6px; opacity: 0.7; }
+.drawer-bg { position: fixed; inset: 0; z-index: 50; background: rgba(0, 8, 20, 0.55); opacity: 0; transition: opacity 0.2s; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 51; width: min(86vw, 380px); display: flex; flex-direction: column;
+  background: var(--page); box-shadow: -8px 0 30px rgba(0, 0, 0, 0.3); transform: translateX(100%); transition: transform 0.22s ease-out; }
+.drawer.on { transform: none; }
+.drawer-bg.on { opacity: 1; }
+.drawer .dhead { display: flex; align-items: center; justify-content: space-between; padding: 18px 16px 8px; }
+.drawer .dhead h2 { margin: 0; font-size: 22px; text-transform: none; letter-spacing: normal; color: var(--text); }
+.drawer .dclose { width: 36px; height: 36px; border-radius: 50%; background: var(--card); font-size: 20px; line-height: 36px; text-align: center; }
+.drawer .dbody { flex: 1; overflow-y: auto; padding: 0 16px 16px; }
+.drawer .dbody h3 { margin: 18px 4px 8px; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--hint); }
+.drawer .opts { background: var(--card); border-radius: 16px; overflow: hidden; }
+.drawer .opt { display: flex; align-items: center; gap: 10px; width: 100%; padding: 13px 14px; text-align: left; border-bottom: 1px solid var(--line); }
+.drawer .opt:last-child { border-bottom: 0; }
+.drawer .opt .grow { flex: 1; min-width: 0; }
+.drawer .opt .n { color: var(--hint); font-size: 13.5px; }
+.drawer .opt .clogo { width: 22px; height: 22px; }
+.drawer .opt .mark { width: 20px; height: 20px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--line); }
+.drawer .opt[aria-checked="true"] .mark { box-shadow: inset 0 0 0 6px var(--accent); }
+.drawer .dfoot { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+@media (prefers-reduced-motion: reduce) { .drawer, .drawer-bg { transition: none; } }
 /* club logos: the clubs' own pictures, 1Fit as a word mark */
 .clogo { display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: 50%; overflow: hidden;
   width: 22px; height: 22px; background: #111; color: #fff; font-size: 9px; font-weight: 700; letter-spacing: -0.02em; }
@@ -277,7 +305,27 @@ a.btn { text-decoration: none; }
 .nutr-tile .grow { flex: 1; min-width: 0; }
 .nutr-tile .t { font-weight: 700; }
 .nutr-tile .s { color: var(--hint); font-size: 13.5px; margin-top: 2px; }
-.badge.soon { background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.nutr-tile .go { color: var(--hint); font-size: 22px; flex: none; }
+/* an order's status: waiting (accent), on (green), over (muted) */
+.badge.ost { font-weight: 700; margin-top: 0; }
+.badge.ost.unpaid, .badge.ost.nasiya { background: none; color: var(--text); box-shadow: inset 0 0 0 1.5px var(--hint); }
+.badge.ost.active { background: var(--green); color: var(--ink); }
+.badge.ost.finished, .badge.ost.cancelled, .badge.ost.refunded { background: var(--page); color: var(--hint); }
+.hero .badge.ost { background: var(--ink); color: var(--green); }
+.ord-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ord-head .title { font-weight: 700; }
+.ord-lines { padding: 4px 16px; }
+.ord-lines .ln { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.ord-lines .ln:last-child { border-bottom: 0; }
+.ord-lines .ln span:first-child { color: var(--hint); flex: 0 1 auto; max-width: 42%; }
+.ord-lines .ln span:last-child { text-align: right; overflow-wrap: anywhere; }
+.paybox { display: grid; gap: 8px; margin-top: 8px; }
+.paybox button { display: block; width: 100%; text-align: left; padding: 12px 14px; border-radius: 14px; background: var(--page);
+  box-shadow: inset 0 0 0 1.5px var(--line); }
+.paybox button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+.paybox b { display: block; }
+.paybox small { display: block; color: var(--hint); font-size: 13px; margin-top: 2px; }
+.stack-btns { display: grid; gap: 10px; margin-top: 16px; }
 .item .desc { color: var(--hint); font-size: 13.5px; margin-top: 4px; }
 /* a program: its photo on top, the ticket below (no notch at the top: the photo is there) */
 .nutr-item { display: block; width: 100%; padding: 0; overflow: hidden; text-align: left; }
@@ -292,10 +340,10 @@ a.btn { text-decoration: none; }
   padding: 8px 4px; border-radius: 12px; line-height: 1.2; white-space: nowrap; }
 .seg.days small { font-size: 12px; font-weight: 500; opacity: 0.7; }
 .hero .total { font-size: 14.5px; font-weight: 500; margin-top: 6px; }
-.hero .badge.soon { background: var(--ink); color: var(--green); }
 .nutr-lines { padding: 6px 16px; }
 .nutr-lines p { margin: 8px 0; }
 /* The admins' statistics of «Питание»: the key numbers as tiles, the funnel as bars, tables */
+.st-grid > .st-tile:nth-child(5) { grid-column: 1 / -1; }
 .st-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
 .st-filters .seg { background: var(--card); }
 .st-hero { padding: 18px 18px 16px; margin-bottom: 10px; }
@@ -1035,28 +1083,12 @@ function catalogView(view, rev) {
     load(rev, fetchCatalog(true), render);
     return [head, nutrTile(), skeletonRows()];
   }
-  const pick = (code) => { c.city = code; c.loaded = false; render(); };
-  const pickClub = (code) => { c.club = code; c.loaded = false; render(); };
-  // Clubs first: a buyer looks for their gym, then for the city.
-  // Every club is always there, even without listings yet: buyers see which clubs Repass covers.
-  const clubCount = (code) => (c.clubs.find((x) => x.code === code) || { count: 0 }).count;
-  const clubChips = h("div", { class: "chips" },
-    h("button", { class: "chip", type: "button", "aria-pressed": String(!c.club), onclick: () => pickClub("") }, T("app.catalog.all_clubs")),
-    (B.vars.clubs || []).map((x) => h("button", { class: "chip", type: "button", "aria-pressed": String(c.club === x.code), onclick: () => pickClub(x.code) },
-      clubLogo(x.code), x.name, clubCount(x.code) ? h("span", { class: "n num" }, clubCount(x.code)) : null)));
-  const chips = c.cities.length > 1 || c.city ? h("div", { class: "chips" },
-    h("button", { class: "chip", type: "button", "aria-pressed": String(!c.city), onclick: () => pick("") }, T("app.catalog.all")),
-    c.cities.map((x) => h("button", { class: "chip", type: "button", "aria-pressed": String(c.city === x.code), onclick: () => pick(x.code) },
-      city(x.code), h("span", { class: "n num" }, x.count)))) : null;
-  // How to pay: every listing, the ones sold month by month, or the ones paid all at once only.
-  const pickPay = (code) => { c.pay = code; c.loaded = false; render(); };
-  const payChips = h("div", { class: "chips" }, [["", "app.catalog.pay_all"], ["inst", "app.catalog.pay_inst"], ["full", "app.catalog.pay_full"]]
-    .map(([code, key]) => h("button", { class: "chip", type: "button", "aria-pressed": String(c.pay === code), onclick: () => pickPay(code) }, T(key))));
+  const filters = filterBar(c);
   // «Tell me when one appears»: opens with the club and the city of the filter.
   const alertBtn = (ghost) => h("button", { class: ghost ? "btn ghost" : "btn", type: "button",
     onclick: () => go({ name: "alerts", club: c.club, city: c.city }) }, "🔔 " + T("app.alerts.btn"));
   if (!c.items.length) {
-    return [head, nutrTile(), clubChips, chips, payChips, h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), alertBtn(), operatorBtn())];
+    return [head, nutrTile(), filters, h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), alertBtn(), operatorBtn())];
   }
   const more = c.items.length < c.total
     ? h("button", { class: "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => { await fetchCatalog(false); render(); }) }, T("app.catalog.more"))
@@ -1065,17 +1097,79 @@ function catalogView(view, rev) {
   // The VIP block: paid, above the list whatever the filter.
   const vip = (c.vip || []).length ? h("div", null, h("h2", null, "⭐ " + T("app.catalog.vip")), h("div", { class: "stack", style: "margin-bottom:18px" },
     c.vip.map((l) => { const row = listingRow(l, () => go({ name: "listing", id: l.id })); row.classList.add("vip"); return row; }))) : null;
-  return [head, nutrTile(), clubChips, chips, payChips, vip, h("div", { class: "stack" }, rows, more, alertBtn(true))];
+  return [head, nutrTile(), filters, vip, h("div", { class: "stack" }, rows, more, alertBtn(true))];
+}
+
+/* ---------------------------------------------------------------- catalog filters */
+// The club, the city and the payment: chosen in a panel from the right («Show» applies them all at once).
+// Above the list: the «Filters» button with how many are on, and each filter on as a chip (× takes it off).
+const PAY_FILTERS = [["", "app.catalog.pay_all"], ["inst", "app.catalog.pay_inst"], ["full", "app.catalog.pay_full"]];
+function applyFilters(c, next) {
+  c.club = next.club; c.city = next.city; c.pay = next.pay; c.loaded = false; render();
+}
+function filterBar(c) {
+  const on = [
+    c.club ? [((B.vars.clubs || []).find((x) => x.code === c.club) || { name: c.club }).name, { ...c, club: "" }, clubLogo(c.club)] : null,
+    c.city ? [city(c.city), { ...c, city: "" }] : null,
+    c.pay ? [T(PAY_FILTERS.find(([code]) => code === c.pay)[1]), { ...c, pay: "" }] : null,
+  ].filter(Boolean);
+  return h("div", { class: "fbar" },
+    h("button", { class: "fbtn", type: "button", "aria-haspopup": "dialog", onclick: () => openFilters(c) },
+      h("span", { "aria-hidden": "true" }, "⚙️"), T("app.filters.title"), on.length ? h("span", { class: "cnt num" }, on.length) : null),
+    on.map(([label, next, logo]) => h("button", { class: "chip", type: "button", "aria-pressed": "true", "aria-label": label + " ✕",
+      onclick: () => applyFilters(c, next) }, logo || null, label, h("span", { class: "x", "aria-hidden": "true" }, "✕"))));
+}
+function openFilters(c) {
+  const draft = { club: c.club || "", city: c.city || "", pay: c.pay || "" };
+  const clubCount = (code) => (c.clubs.find((x) => x.code === code) || { count: 0 }).count;
+  const group = (key, options) => {  // options: [code, label, count, logo]; one of them on
+    const box = h("div", { class: "opts", role: "radiogroup" }, options.map(([code, label, n, logo]) =>
+      h("button", { class: "opt", type: "button", role: "radio", "aria-checked": String(draft[key] === code), onclick: () => {
+        draft[key] = code;
+        box.querySelectorAll(".opt").forEach((b, i) => b.setAttribute("aria-checked", String(options[i][0] === code)));
+      } }, logo || null, h("span", { class: "grow" }, label), n ? h("span", { class: "n num" }, n) : null, h("span", { class: "mark", "aria-hidden": "true" }))));
+    return box;
+  };
+  // every city Repass works in, the ones with listings counted
+  const cityCount = (code) => (c.cities.find((x) => x.code === code) || { count: 0 }).count;
+  const cities = [...new Set((B.cities || []).concat(c.cities.map((x) => x.code), c.city ? [c.city] : []))]
+    .map((code) => ({ code, count: cityCount(code) }));
+  const bg = h("div", { class: "drawer-bg" });
+  const close = () => {
+    panel.classList.remove("on"); bg.classList.remove("on");
+    document.removeEventListener("keydown", onKey);
+    setTimeout(() => { panel.remove(); bg.remove(); }, 230);
+  };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  const panel = h("div", { class: "drawer", role: "dialog", "aria-modal": "true", "aria-label": T("app.filters.title") },
+    h("div", { class: "dhead" }, h("h2", null, T("app.filters.title")),
+      h("button", { class: "dclose", type: "button", "aria-label": T("app.filters.close"), onclick: close }, "✕")),
+    h("div", { class: "dbody" },
+      h("h3", null, T("app.filters.club")),
+      group("club", [["", T("app.catalog.all_clubs")]].concat((B.vars.clubs || []).map((x) => [x.code, x.name, clubCount(x.code), clubLogo(x.code)]))),
+      cities.length ? [h("h3", null, T("app.filters.city")),
+        group("city", [["", T("app.catalog.all")]].concat(cities.map((x) => [x.code, city(x.code), x.count])))] : null,
+      h("h3", null, T("app.filters.pay")),
+      group("pay", PAY_FILTERS.map(([code, key]) => [code, T(key)]))),
+    h("div", { class: "dfoot" },
+      h("button", { class: "btn ghost", type: "button", onclick: () => { close(); applyFilters(c, { club: "", city: "", pay: "" }); } }, T("app.filters.reset")),
+      h("button", { class: "btn", type: "button", onclick: () => { close(); applyFilters(c, draft); } }, T("app.filters.show"))));
+  bg.addEventListener("click", close);
+  document.addEventListener("keydown", onKey);
+  document.body.append(bg, panel);
+  requestAnimationFrame(() => { bg.classList.add("on"); panel.classList.add("on"); });
 }
 
 /* ---------------------------------------------------------------- nutrition */
-// «Питание», stage 1: a demand test. The programs with test prices and a request; no money is taken.
-// Opening the section, a program looked at, «Order» pressed and the request are the funnel the admins read.
+// «Питание»: ready daily meal plans sold by Repass. A program, the days, the delivery and the payment: Payme at once
+// (its page opens; the bot writes once the money is in) or Uzum Nasiya instalments (an operator arranges them).
+// «My orders»: what is paid, the days, a freeze and a change of hands (an admin confirms both).
+// Opening the section, a program looked at, «Order» pressed, the order and the payment are the admins' funnel.
 function nutrTile() {
   return h("button", { class: "card nutr-tile", type: "button", onclick: () => go({ name: "nutrition" }) },
     h("img", { class: "thumb", src: foodPhoto("cover"), alt: "", width: 56, height: 56, loading: "lazy", decoding: "async" }),
     h("div", { class: "grow" }, h("div", { class: "t" }, T("app.nutr.tile")), h("div", { class: "s" }, T("app.nutr.tile_sub"))),
-    h("span", { class: "badge soon", style: "margin-top:0" }, T("app.nutr.soon")));
+    h("span", { class: "go", "aria-hidden": "true" }, "›"));
 }
 const nutrName = (code) => T("nutr.p." + code + ".name");
 const foodPhoto = (code) => new URL("food/" + code + ".jpg", document.baseURI).href;  // illustrations, not the real food yet
@@ -1088,12 +1182,20 @@ function nutrDaysSeg(onChange) {
       seg.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(S.nutr.days[i].days === x.days)));
       onChange();
     } }, h("span", null, T("app.nutr.days", { days: x.days })),
-      h("small", null, x.discount ? "−" + x.discount + "%" : "\u00a0"))));  // an empty line keeps the heights equal
+      h("small", null, x.discount ? "−" + x.discount + "%" : " "))));  // an empty line keeps the heights equal
   return seg;
 }
 // The discount is on the days' button: the total alone here.
 const nutrTotal = (p) => T("app.nutr.total", { days: S.nutrDays, total: money(p.prices[S.nutrDays].total) });
 const nutrProgram = (code) => S.nutr && S.nutr.programs.find((p) => p.code === code);
+// «пн, 15.12»: a day of the delivery, in the page's language
+function nDay(iso, weekday) {
+  const d = new Date(iso + "T00:00:00"), p = (n) => String(n).padStart(2, "0");
+  const day = p(d.getDate()) + "." + p(d.getMonth() + 1);
+  return weekday ? T("app.nutr.wd." + d.getDay()) + ", " + day : day;
+}
+const nDates = (o) => (o.start ? T("nutr.dates", { start: nDay(o.start), end: nDay(o.end) }) : "—");
+const ostBadge = (status) => h("span", { class: "badge ost " + status }, T("nutr.status." + status));
 
 function nutritionView(view, rev) {
   const head = [h("h1", null, "🥗 " + T("app.nutr.title")), h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.nutr.intro") + " " + T("app.nutr.photo_note") + "."),
@@ -1102,6 +1204,8 @@ function nutritionView(view, rev) {
     load(rev, api("GET", "nutrition"), (data) => { S.nutr = view.data = data; render(); });
     return [...head, skeletonRows()];
   }
+  const mine = S.nutr.orders ? h("button", { class: "btn ghost", type: "button", style: "margin-bottom:14px", onclick: () => go({ name: "norders" }) },
+    T("app.nutr.my_orders", { n: S.nutr.orders })) : null;
   const totals = [];
   const rows = S.nutr.programs.map((p) => {
     const total = h("div", { class: "sub" }, nutrTotal(p));
@@ -1112,23 +1216,22 @@ function nutritionView(view, rev) {
         h("div", { class: "title" }, nutrName(p.code)),
         h("div", { class: "sub" }, T("app.nutr.kcal", { kcal: money(p.kcal), meals: p.meals })),
         h("div", { class: "desc" }, T("nutr.p." + p.code + ".desc")),
-        total,
-        h("span", { class: "badge soon" }, T("app.nutr.soon"))),
+        total),
       h("div", { class: "price num" }, money(p.prices[S.nutrDays].per_day), h("small", null, perDayUnit()))));
   });
   const seg = nutrDaysSeg(() => totals.forEach(([el, p]) => { el.textContent = nutrTotal(p); }));
-  return [...head, h("div", { class: "card", style: "margin-bottom:14px" }, h("div", { class: "field" }, h("span", null, T("app.nutr.term")), seg)),
+  return [...head, mine, h("div", { class: "card", style: "margin-bottom:14px" }, h("div", { class: "field" }, h("span", null, T("app.nutr.term")), seg)),
     h("div", { class: "stack" }, rows)];
 }
 
 function nprogView(view, rev) {
   const p = nutrProgram(view.code);
-  if (!p) {  // opened without the list (a reload): the list first
+  if (!p) {  // opened straight from a link: the programs first
     load(rev, api("GET", "nutrition"), (data) => { S.nutr = data; render(); });
     return [skeletonRows(1)];
   }
-  if (!view.logged) {  // once per visit of this card
-    view.logged = true;
+  if (!view.seen) {
+    view.seen = true;
     api("POST", "nutrition/event", { event: "viewed", program: p.code }).catch(() => {});
   }
   const perDay = h("div", { class: "value num" }, money(p.prices[S.nutrDays].per_day) + " ", h("small", null, perDayUnit()));
@@ -1143,71 +1246,205 @@ function nprogView(view, rev) {
     h("h1", null, nutrName(p.code)),
     h("img", { class: "nutr-photo", src: foodPhoto(p.code), alt: nutrName(p.code), width: 720, height: 720, decoding: "async" }),
     h("p", { class: "photo-note" }, T("app.nutr.photo_note")),
-    h("div", { class: "card hero" }, h("div", { class: "label" }, T("app.nutr.kcal", { kcal: money(p.kcal), meals: p.meals })), perDay, total,
-      h("span", { class: "badge soon" }, T("app.nutr.soon"))),
+    h("div", { class: "card hero" }, h("div", { class: "label" }, T("app.nutr.kcal", { kcal: money(p.kcal), meals: p.meals })), perDay, total),
     h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "field" }, h("span", null, T("app.nutr.term")), seg)),
     h("h2", null, T("app.nutr.menu")), lines(T("nutr.p." + p.code + ".menu")),
     h("h2", null, T("app.nutr.who")), lines(T("nutr.p." + p.code + ".who")),
-    h("p", { class: "note", style: "margin:16px 4px" }, T("app.nutr.prelim")),
-    h("button", { class: "btn", type: "button", onclick: order }, T("app.nutr.order")),
+    h("h2", null, T("app.nutr.how")), lines(T("app.nutr.how_text")),
+    h("button", { class: "btn", type: "button", style: "margin-top:16px", onclick: order }, T("app.nutr.order")),
   ];
+}
+
+// The person and the address: the order's form and a change of hands share them.
+function nPersonFields(f) {
+  const bind = (el, key) => { el.addEventListener("input", () => { f[key] = el.value; }); el.addEventListener("change", () => { f[key] = el.value; }); return el; };
+  const district = h("select", { required: true }, h("option", { value: "", disabled: true }, T("app.nutr.f.choose")),
+    S.nutr.districts.map((v) => h("option", { value: v }, T("nutr.district." + v))));
+  district.value = f.district;
+  return { bind, fields: {
+    name: field(T("app.nutr.f.name"), bind(h("input", { type: "text", autocomplete: "name", value: f.name }), "name")),
+    phone: field(T("app.nutr.f.phone"), bind(h("input", { type: "tel", autocomplete: "tel", inputMode: "tel", placeholder: "+998 90 123 45 67", value: f.phone }), "phone")),
+    district: field(T("app.nutr.f.district"), bind(district, "district")),
+    address: field(T("app.nutr.f.address"), bind(h("input", { type: "text", autocomplete: "street-address", maxLength: S.nutr.address_max, placeholder: T("app.nutr.f.address_ph"), value: f.address }), "address")),
+  } };
+}
+function needNutr(rev) {  // a screen opened from a link: the section's choices first
+  if (S.nutr) return false;
+  load(rev, api("GET", "nutrition"), (data) => { S.nutr = data; render(); });
+  return true;
 }
 
 function nleadView(view, rev) {
   const p = nutrProgram(view.code);
   if (!p) { load(rev, api("GET", "nutrition"), (data) => { S.nutr = data; render(); }); return [skeletonRows(1)]; }
-  const f = view.f = view.f || { name: B.user.name || "", phone: B.user.phone || "", district: "", delivery_time: "", allergies: "", payment_pref: "" };
-  const bind = (el, key) => { el.addEventListener("input", () => { f[key] = el.value; }); el.addEventListener("change", () => { f[key] = el.value; }); return el; };
-  const choose = (key, values, label) => {
-    const sel = h("select", { required: true }, h("option", { value: "", disabled: true }, T("app.nutr.f.choose")),
-      values.map((v) => h("option", { value: v }, T(label + v))));
-    sel.value = f[key];
-    return bind(sel, key);
-  };
+  const f = view.f = view.f || { name: B.user.name || "", phone: B.user.phone || "", district: "", address: "", start_date: S.nutr.starts[0],
+    delivery_time: "", allergies: "", payment_pref: "payme" };
+  const { bind, fields: person } = nPersonFields(f);
   const timeSeg = h("div", { class: "seg", role: "group", "aria-label": T("app.nutr.f.time") }, S.nutr.delivery.map((v) =>
     h("button", { type: "button", "aria-pressed": String(f.delivery_time === v), onclick: () => {
       f.delivery_time = v;
       timeSeg.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(S.nutr.delivery[i] === v)));
       setError(fields.delivery_time, "");
     } }, T("nutr.time." + v))));
-  const allergies = bind(h("textarea", { maxLength: S.nutr.allergies_max, value: f.allergies }), "allergies");
+  const start = h("select", null, S.nutr.starts.map((d) => h("option", { value: d }, nDay(d, true))));
+  start.value = f.start_date;
+  const payBox = h("div", { class: "paybox", role: "group", "aria-label": T("app.nutr.f.pay") }, S.nutr.payments.map((v) =>
+    h("button", { type: "button", "aria-pressed": String(f.payment_pref === v), onclick: () => {
+      f.payment_pref = v;
+      payBox.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(S.nutr.payments[i] === v)));
+      submitBtn.textContent = submitLabel();
+    } }, h("b", null, T("nutr.pay." + v)), h("small", null, T("app.nutr.pay_hint." + v)))));
   const fields = {
-    name: field(T("app.nutr.f.name"), bind(h("input", { type: "text", autocomplete: "name", value: f.name }), "name")),
-    phone: field(T("app.nutr.f.phone"), bind(h("input", { type: "tel", autocomplete: "tel", inputMode: "tel", placeholder: "+998 90 123 45 67", value: f.phone }), "phone")),
-    district: field(T("app.nutr.f.district"), choose("district", S.nutr.districts, "nutr.district.")),
+    ...person,
+    start_date: field(T("app.nutr.f.start"), bind(start, "start_date"), { hint: T("app.nutr.f.start_hint") }),
     delivery_time: h("div", { class: "field" }, h("span", null, T("app.nutr.f.time")), timeSeg, h("div", { class: "err", hidden: true })),
-    payment_pref: field(T("app.nutr.f.pay"), choose("payment_pref", S.nutr.payments, "nutr.pay.")),
-    allergies: field(T("app.nutr.f.allergies"), allergies, { hint: T("app.nutr.f.allergies_hint") }),
+    allergies: field(T("app.nutr.f.allergies"), bind(h("textarea", { maxLength: S.nutr.allergies_max, value: f.allergies }), "allergies"), { hint: T("app.nutr.f.allergies_hint") }),
+    payment_pref: h("div", { class: "field" }, h("span", null, T("app.nutr.f.pay")), payBox, h("div", { class: "err", hidden: true })),
   };
   fields.delivery_time.error = fields.delivery_time.lastChild;
+  fields.payment_pref.error = fields.payment_pref.lastChild;
   const pr = p.prices[S.nutrDays];
+  const submitLabel = () => T(f.payment_pref === "payme" && S.nutr.payme ? "app.nutr.submit_pay" : "app.nutr.submit", { total: money(pr.total) });
   const submit = (e) => busy(e.currentTarget, async () => {
+    let made;
     try {
-      await api("POST", "nutrition/leads", { program: p.code, days: S.nutrDays, name: f.name, phone: f.phone, district: f.district,
-        delivery_time: f.delivery_time, allergies: f.allergies, payment_pref: f.payment_pref });
+      made = await api("POST", "nutrition/leads", { program: p.code, days: S.nutrDays, ...f });
     } catch (err) {
       if (err.field) { showFieldError(fields, err); return; }
       throw err;
     }
     haptic("success");
-    replace({ name: "nthanks" });
+    S.nutr.orders = (S.nutr.orders || 0) + 1;
+    replace({ name: "norder", id: made.id, data: made.order });
+    if (made.order.pay_url) payInvoice(made.order.pay_url);
   });
+  const submitBtn = h("button", { class: "btn", type: "button", onclick: submit });
+  submitBtn.textContent = submitLabel();
   return [
     h("h1", null, T("app.nutr.form_title", { program: nutrName(p.code) })),
     h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.nutr.summary", { program: nutrName(p.code), days: S.nutrDays, total: money(pr.total) })),
     h("div", { class: "card" }, Object.values(fields)),
-    h("p", { class: "note", style: "margin:14px 4px" }, T("app.nutr.prelim")),
-    h("button", { class: "btn", type: "button", onclick: submit }, T("app.nutr.submit")),
+    h("p", { class: "note", style: "margin:14px 4px" }, T("app.nutr.rules"), " ", docLink("offer", "app.nutr.offer_link"), "."),
+    submitBtn,
   ];
 }
 
-function nthanksView() {
-  return [h("div", { class: "empty" },
-    h("div", { style: "font-size:56px;line-height:1;margin-bottom:16px", "aria-hidden": "true" }, "🥗"),
-    h("h1", { style: "color:var(--text)" }, T("app.nutr.thanks_title")),
-    h("p", null, T("app.nutr.thanks")),
-    h("p", { class: "note" }, T("app.nutr.thanks_note")),
-    h("button", { class: "btn", type: "button", onclick: () => switchTab("catalog") }, T("app.nutr.to_catalog")))];
+function nordersView(view, rev) {
+  const head = h("h1", null, T("app.nutr.orders_title"));
+  if (!view.data) {
+    load(rev, api("GET", "nutrition/orders"), (data) => { view.data = data; render(); });
+    return [head, skeletonRows(2)];
+  }
+  if (!view.data.items.length) return [head, h("div", { class: "empty" }, h("p", null, T("app.nutr.no_orders")))];
+  return [head, h("div", { class: "stack" }, view.data.items.map((o) =>
+    h("button", { class: "card", type: "button", style: "display:block;width:100%;text-align:left;padding:14px 16px", onclick: () => go({ name: "norder", id: o.id }) },
+      h("div", { class: "ord-head" }, h("span", { class: "title" }, T("app.nutr.order_n", { id: o.id }) + " · " + nutrName(o.program)), ostBadge(o.status)),
+      h("div", { class: "note", style: "margin:6px 0 0" }, T("app.nutr.days", { days: o.days }) + " · " + money(o.total) + " " + T("app.sum") + " · " + nDates(o)))))];
+}
+
+function norderView(view, rev) {
+  if (!view.data) {
+    load(rev, api("GET", "nutrition/orders/" + view.id).then((r) => r.order), (data) => { view.data = data; render(); });
+    return [skeletonRows(2)];
+  }
+  const o = view.data;
+  const line = (label, value) => h("div", { class: "ln" }, h("span", null, label), h("span", null, value));
+  const status = {
+    unpaid: o.payme ? T("app.nutr.st.unpaid") : T("app.nutr.st.manual"),
+    nasiya: T("app.nutr.st.nasiya"),
+    active: T("app.nutr.st.active", { done: o.delivered, days: o.days }),
+    finished: T("app.nutr.st.finished"),
+    cancelled: T("app.nutr.st.cancelled"),
+    refunded: T("app.nutr.st.refunded"),
+  }[o.status];
+  const pending = o.pending ? h("div", { class: "card st-warn" }, "⏳ " + (o.pending.kind === "freeze"
+    ? T("app.nutr.pending_freeze", { start: nDay(o.pending.from), days: o.pending.days })
+    : T("app.nutr.pending_transfer", { name: o.pending.name }))) : null;
+  const pay = (e) => busy(e.currentTarget, async () => { payInvoice((await api("POST", "nutrition/orders/" + o.id + "/pay")).url); });
+  const cancel = (e) => busy(e.currentTarget, async () => {
+    if (!(await ask(T("app.nutr.cancel_ask")))) return;
+    view.data = (await api("POST", "nutrition/orders/" + o.id + "/cancel")).order;
+    toast(T("app.nutr.cancelled")); render();
+  });
+  const buttons = [
+    o.status === "unpaid" && o.payme ? h("button", { class: "btn", type: "button", onclick: pay }, T("app.nutr.pay_btn", { total: money(o.total) })) : null,
+    o.can_freeze ? h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "nfreeze", order: o }) }, "❄️ " + T("app.nutr.freeze")) : null,
+    o.can_transfer ? h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "ntransfer", order: o }) }, "🔁 " + T("app.nutr.transfer")) : null,
+    o.can_cancel ? h("button", { class: "btn danger", type: "button", onclick: cancel }, T("app.nutr.cancel")) : null,
+    ["unpaid", "nasiya"].includes(o.status) || o.status === "active" ? operatorBtn() : null,
+  ].filter(Boolean);
+  return [
+    h("h1", null, T("app.nutr.order_n", { id: o.id })),
+    h("div", { class: "card hero" }, h("div", { class: "label" }, nutrName(o.program) + " · " + T("app.nutr.days", { days: o.days })),
+      h("div", { class: "value num" }, money(o.total) + " ", h("small", null, T("app.sum"))),
+      h("div", { class: "total" }, nDates(o)), ostBadge(o.status)),
+    h("p", { class: "note", style: "margin:10px 4px 14px" }, status),
+    pending,
+    h("h2", null, T("app.nutr.delivery")),
+    h("div", { class: "card ord-lines" },
+      line(T("app.nutr.f.name"), o.name), line(T("app.nutr.f.phone"), o.phone),
+      line(T("app.nutr.l.address"), T("nutr.district." + o.district) + ", " + o.address),
+      line(T("app.nutr.l.time"), T("nutr.time." + o.delivery_time)),
+      o.allergies ? line(T("app.nutr.allergies"), o.allergies) : null,
+      line(T("app.nutr.f.pay"), T("nutr.pay." + o.payment_pref)),
+      o.freezes.length ? line(T("app.nutr.frozen"), o.freezes.map((x) => nDay(x.from) + "–" + nDay(x.to)).join(", ")) : null,
+      o.transferred ? line(T("app.nutr.transferred"), "✓") : null),
+    o.status === "active" ? h("p", { class: "note", style: "margin:12px 4px 0" }, T("app.nutr.rules_short")) : null,
+    h("div", { class: "stack-btns" }, buttons),
+  ];
+}
+
+function nfreezeView(view, rev) {
+  const o = view.order;
+  view.from = view.from || o.left[0];
+  const maxDays = () => o.left.filter((d) => d >= view.from).length;
+  view.days = Math.min(view.days || 1, maxDays());
+  const from = h("select", null, o.left.map((d) => h("option", { value: d }, nDay(d, true))));
+  from.value = view.from;
+  const days = h("select");
+  const fillDays = () => {
+    days.replaceChildren(...Array.from({ length: maxDays() }, (_, i) => h("option", { value: i + 1 }, T("app.nutr.days", { days: i + 1 }))));
+    days.value = String(view.days);
+  };
+  fillDays();
+  from.addEventListener("change", () => { view.from = from.value; view.days = Math.min(view.days, maxDays()); fillDays(); });
+  days.addEventListener("change", () => { view.days = Number(days.value); });
+  const fields = { from: field(T("app.nutr.freeze_from"), from), days: field(T("app.nutr.freeze_days"), days, { hint: T("app.nutr.freeze_hint") }) };
+  const submit = (e) => busy(e.currentTarget, async () => {
+    let r;
+    try {
+      r = await api("POST", "nutrition/orders/" + o.id + "/freeze", { from: view.from, days: view.days });
+    } catch (err) {
+      if (err.field) { showFieldError(fields, err); return; }
+      throw err;
+    }
+    haptic("success"); toast(T("app.nutr.sent"), 4000);
+    back(); const top = S.stack[S.stack.length - 1]; if (top && top.name === "norder") { top.data = r.order; render(); }
+  });
+  return [h("h1", null, "❄️ " + T("app.nutr.freeze")), h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.nutr.freeze_intro")),
+    h("div", { class: "card" }, Object.values(fields)),
+    h("button", { class: "btn", type: "button", style: "margin-top:16px", onclick: submit }, T("app.nutr.send"))];
+}
+
+function ntransferView(view, rev) {
+  if (needNutr(rev)) return [skeletonRows(1)];
+  const o = view.order;
+  const f = view.f = view.f || { name: "", phone: "", district: "", address: "" };
+  const { fields } = nPersonFields(f);
+  const submit = (e) => busy(e.currentTarget, async () => {
+    let r;
+    try {
+      r = await api("POST", "nutrition/orders/" + o.id + "/transfer", f);
+    } catch (err) {
+      if (err.field) { showFieldError(fields, err); return; }
+      throw err;
+    }
+    haptic("success"); toast(T("app.nutr.sent"), 4000);
+    back(); const top = S.stack[S.stack.length - 1]; if (top && top.name === "norder") { top.data = r.order; render(); }
+  });
+  return [h("h1", null, "🔁 " + T("app.nutr.transfer")), h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.nutr.transfer_intro")),
+    h("div", { class: "card" }, Object.values(fields)),
+    h("button", { class: "btn", type: "button", style: "margin-top:16px", onclick: submit }, T("app.nutr.send"))];
 }
 
 /* ---------------------------------------------------------------- nutrition statistics (admins) */
@@ -1241,11 +1478,12 @@ function nstatsView(view, rev) {
   }
   const d = view.data;
   const [opened, viewed, clicked, sent] = d.steps;
-  const keys = ["opened", "viewed", "clicked", "leads"];
+  const keys = ["opened", "viewed", "clicked", "leads", "paid"];
   const tile = (step, i) => h("div", { class: "card st-tile" },
     h("div", { class: "k" }, T("app.nst.k." + keys[i])),
     h("div", { class: "v" }, money(step.people), h("small", null, T("app.nst.people_n"))),
-    h("div", { class: "s" }, i === 3 ? T("app.nst.leads_n", { n: d.leads_total }) : T("app.nst.times", { n: money(step.times) })));
+    h("div", { class: "s" }, i === 4 ? T("app.nst.paid_s", { pct: pct(step.people, sent.people) })
+      : i === 3 ? T("app.nst.leads_n", { n: d.leads_total }) : T("app.nst.times", { n: money(step.times) })));
   const funnel = h("div", { class: "card meters" }, d.steps.map((step, i) => meter(
     T("app.nst.k." + keys[i]), money(step.people) + " · " + pct(step.people, opened.people), opened.people ? step.people / opened.people : 0,
     i ? T("app.nst.of_prev", { pct: pct(step.people, d.steps[i - 1].people) }) : null)));
@@ -1270,10 +1508,12 @@ function nstatsView(view, rev) {
     d.people.items = d.people.items.concat(next.people.items); render();
   }) }, T("app.nst.more")) : null;
   const leadCard = (x) => h("div", { class: "card st-lead" },
-    h("div", { class: "name" }, "№" + x.id + " · " + x.name, h("small", null, fmtWhen(x.created_at) + " · " + T("app.nst.source." + x.source))),
+    h("div", { class: "ord-head" }, h("div", { class: "name" }, "№" + x.id + " · " + x.name, h("small", null, fmtWhen(x.created_at) + " · " + T("app.nst.source." + x.source))),
+      ostBadge(x.status)),
     h("div", { class: "line" }, h("a", { href: "tel:" + x.phone }, x.phone)),
     h("div", { class: "line" }, nutrName(x.program) + " · " + T("app.nutr.days", { days: x.days }) + " · " + money(x.total) + " " + T("app.sum")),
-    h("div", { class: "st-meta" }, [T("nutr.district." + x.district), T("nutr.time." + x.delivery_time), T("nutr.pay." + x.payment_pref)].join(" · ")),
+    h("div", { class: "st-meta" }, [T("nutr.district." + x.district) + (x.address ? ", " + x.address : ""), T("nutr.time." + x.delivery_time),
+      T("nutr.pay." + x.payment_pref), x.start_date ? T("nutr.from", { start: nDay(x.start_date) }) : null].filter(Boolean).join(" · ")),
     x.allergies ? h("div", { class: "st-meta" }, "⚠️ " + x.allergies) : null);
   return [head, filters,
     opened.people < d.min_views ? h("div", { class: "card st-warn" }, "⚠️ " + T("app.nst.few", { n: d.min_views })) : null,
@@ -2056,7 +2296,8 @@ function moreView() {
 function logout() { setSession(null); S.my = null; S.offers = null; S.deals = null; S.draft = null; S.stack = []; S.tab = "catalog"; login(); }
 
 const VIEWS = { deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, boost: boostView, pay: payView, more: moreView, alerts: alertsView,
-  nutrition: nutritionView, nprog: nprogView, nlead: nleadView, nthanks: nthanksView, nstats: nstatsView };
+  nutrition: nutritionView, nprog: nprogView, nlead: nleadView, norders: nordersView, norder: norderView, nfreeze: nfreezeView,
+  ntransfer: ntransferView, nstats: nstatsView };
 
 /* ---------------------------------------------------------------- start */
 function gate(lines, retry) {
@@ -2131,6 +2372,7 @@ async function start() {
   else if (linked > 0) S.stack = [{ name: "listing", id: linked }];
   else if (query.get("alerts")) S.stack = [{ name: "alerts" }];
   else if (query.get("nutrition")) S.stack = [{ name: "nutrition" }];  // a link to the «Питание» section
+  else if (Number(query.get("norder")) > 0) S.stack = [{ name: "norder", id: Number(query.get("norder")) }];  // the bot: an order
   else if (query.get("nstats") && B.is_admin) S.stack = [{ name: "nstats" }];  // the bot's «Open the statistics»
   render();
 }

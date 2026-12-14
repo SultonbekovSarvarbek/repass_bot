@@ -19,6 +19,7 @@ import hmac
 import json
 import logging
 import time
+from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
 from .config import Config
@@ -62,13 +63,37 @@ MESSAGES = {
 }
 
 
+@dataclass(frozen=True)
+class Desk:
+    """One Payme cash desk: Repass's own (the listings' fees and promotion) or «Питание»'s."""
+    name: str          # main | nutrition: which transactions are this desk's
+    merchant_id: str
+    key: str
+    test: bool
+    account: str       # the account field, as named in the desk's settings
+    ikpu: str
+    package_code: str
+    vat_percent: int
+
+
+def main_desk(cfg: Config) -> Desk:
+    return Desk("main", cfg.payme_merchant_id, cfg.payme_key, cfg.payme_test, cfg.payme_account, cfg.payme_ikpu,
+                cfg.payme_package_code, cfg.payme_vat_percent)
+
+
+def nutrition_desk(cfg: Config) -> Desk:
+    return Desk("nutrition", cfg.nutrition_payme_merchant_id, cfg.nutrition_payme_key, cfg.nutrition_payme_test,
+                cfg.nutrition_payme_account, cfg.nutrition_payme_ikpu, cfg.nutrition_payme_package_code,
+                cfg.nutrition_payme_vat_percent)
+
+
 class PaymeError(Exception):
     def __init__(self, code: int, data: str | None = None):
         super().__init__(code)
         self.code, self.data = code, data
 
-    def body(self) -> dict[str, Any]:
-        ru, uz, en = MESSAGES[self.code]
+    def body(self, messages: dict[int, tuple[str, str, str]] = MESSAGES) -> dict[str, Any]:
+        ru, uz, en = messages[self.code]
         error: dict[str, Any] = {"code": self.code, "message": {"ru": ru, "uz": uz, "en": en}}
         if self.data:
             error["data"] = self.data
@@ -79,14 +104,16 @@ def now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def checkout_url(cfg: Config, listing_id: int, amount: int, lang: str = "ru", return_url: str | None = None) -> str:
-    """Payme's checkout page for this listing's fee (``amount`` in сум)."""
-    params = [f"m={cfg.payme_merchant_id}", f"ac.{cfg.payme_account}={listing_id}", f"a={amount * SUBUNITS}",
+def checkout_url(cfg: Config, listing_id: int, amount: int, lang: str = "ru", return_url: str | None = None,
+                 desk: Desk | None = None) -> str:
+    """Payme's checkout page for this listing's fee (``amount`` in сум), or for whatever the desk's account names."""
+    desk = desk or main_desk(cfg)
+    params = [f"m={desk.merchant_id}", f"ac.{desk.account}={listing_id}", f"a={amount * SUBUNITS}",
               f"l={lang if lang in ('ru', 'uz', 'en') else 'ru'}"]
     if return_url:
         params.append(f"c={return_url}")
     token = base64.b64encode(";".join(params).encode()).decode()
-    return f"{CHECKOUT_TEST if cfg.payme_test else CHECKOUT}/{token}"
+    return f"{CHECKOUT_TEST if desk.test else CHECKOUT}/{token}"
 
 
 Paid = Callable[[dict[str, Any], bool, int], Awaitable[None]]      # listing, first time, amount in сум
@@ -103,8 +130,10 @@ class Payme:
     def __init__(self, repo: Repo, cfg: Config, receipt_title: Callable[[int], str],
                  on_paid: Paid | None = None, on_refunded: Refunded | None = None,
                  boost_title: Callable[[int], str] | None = None,
-                 on_boost_paid: BoostDone | None = None, on_boost_refunded: BoostDone | None = None):
+                 on_boost_paid: BoostDone | None = None, on_boost_refunded: BoostDone | None = None,
+                 desk: Desk | None = None):
         self.repo, self.cfg, self.receipt_title = repo, cfg, receipt_title
+        self.desk = desk or main_desk(cfg)
         self.on_paid, self.on_refunded = on_paid, on_refunded
         self.boost_title = boost_title or receipt_title
         self.on_boost_paid, self.on_boost_refunded = on_boost_paid, on_boost_refunded
@@ -140,17 +169,18 @@ class Payme:
             if e.code != E_AUTH:  # why a payment did not go through, for the log (never the key)
                 log.info("payme: %s refused: %s %s", body.get("method") if isinstance(body, dict) else "?",
                          e.code, MESSAGES.get(e.code, ("",))[0])
-            return {"id": request_id, "error": e.body()}
+            return {"id": request_id, "error": e.body(self.messages)}
         except Exception:  # noqa: BLE001
             log.exception("payme: request failed")
             return {"id": request_id, "error": PaymeError(E_SYSTEM).body()}
 
     def _key_setting(self) -> str:
         """…but only that .env key: a new PAYME_KEY (the live key after the sandbox) starts clean."""
-        return f"{KEY_SETTING}:{hashlib.sha256(self.cfg.payme_key.encode()).hexdigest()[:16]}"
+        name = KEY_SETTING if self.desk.name == "main" else f"{KEY_SETTING}.{self.desk.name}"
+        return f"{name}:{hashlib.sha256(self.desk.key.encode()).hexdigest()[:16]}"
 
     async def _key(self) -> str:
-        return (await self.repo.get_setting(self._key_setting())) or self.cfg.payme_key
+        return (await self.repo.get_setting(self._key_setting())) or self.desk.key
 
     async def _authorized(self, header: str | None) -> bool:
         scheme, _, value = (header or "").partition(" ")
@@ -183,7 +213,7 @@ class Payme:
         of a listing's fee or of a promotion order."""
         amount = self._int(params, "amount")
         account = params.get("account")
-        field = self.cfg.payme_account
+        field = self.desk.account
         raw = account.get(field) if isinstance(account, dict) else None
         try:
             listing_id = int(str(raw).strip())
@@ -212,22 +242,22 @@ class Payme:
         The fresh ones stay and do not block a new attempt: a seller who left the checkout page (no SMS
         code, the wrong card, the button pressed twice) pays at the next try. Whichever is performed
         first pays the listing; ``perform`` refuses the others, so it is never paid twice."""
-        for other in await self.repo.payme_active(target["account"]):
+        for other in await self.repo.payme_active(target["account"], self.desk.name):
             if self._expired(other):
                 await self._timeout(other)
 
     def _detail(self, target: dict[str, Any]) -> dict[str, Any] | None:
         """The fiscal receipt: one item — the listing fee or the promotion. Without an IKPU there is no
         receipt to send."""
-        if not self.cfg.payme_ikpu:
+        if not self.desk.ikpu:
             return None
         return {"receipt_type": 0, "items": [{
             "title": target["title"],
             "price": target["amount"] * SUBUNITS,
             "count": 1,
-            "code": self.cfg.payme_ikpu,
-            "package_code": self.cfg.payme_package_code,
-            "vat_percent": self.cfg.payme_vat_percent,
+            "code": self.desk.ikpu,
+            "package_code": self.desk.package_code,
+            "vat_percent": self.desk.vat_percent,
         }]}
 
     @staticmethod
@@ -255,14 +285,14 @@ class Payme:
     async def create(self, params: dict[str, Any]):
         payme_id, payme_time = self._str(params, "id"), self._int(params, "time")
         async with self.repo.tx():
-            tx = await self.repo.payme_get(payme_id)
+            tx = await self.repo.payme_get(payme_id, self.desk.name)
             if tx is None:
                 listing = await self._payable(params)
                 await self._sweep(listing)
                 if now_ms() - payme_time > TIMEOUT_MS:
                     raise PaymeError(E_CANT_PERFORM)
                 tx = await self.repo.payme_insert(payme_id, listing["account"], listing["amount"] * SUBUNITS,
-                                                  payme_time, now_ms())
+                                                  payme_time, now_ms(), self.desk.name)
             elif tx["state"] != CREATED:
                 raise PaymeError(E_CANT_PERFORM)
             elif self._expired(tx):
@@ -276,80 +306,94 @@ class Payme:
         payme_id = self._str(params, "id")
         after = None
         async with self.repo.tx():
-            tx = await self.repo.payme_get(payme_id)
+            tx = await self.repo.payme_get(payme_id, self.desk.name)
             if tx is None:
                 raise PaymeError(E_NO_TX)
             if tx["state"] == CREATED and self._expired(tx):
                 await self._timeout(tx)
                 tx = None  # the cancel is kept: the error goes out after the commit
-            elif tx["state"] == CREATED and tx["listing_id"] >= BOOST_BASE:  # a promotion order
-                order_id = tx["listing_id"] - BOOST_BASE
-                if await self.repo.boost_problem(order_id):
-                    # paid by another attempt meanwhile, or no longer on sale: Payme returns this money
-                    await self.repo.payme_update(payme_id, state=CANCELLED, cancel_time=now_ms(), reason=REASON_FAILED)
-                    tx = None
-                else:
-                    order, listing, _ = await self.repo._pay_boost(order_id, f"payme:{payme_id}")
-                    tx = await self.repo.payme_update(payme_id, state=PERFORMED, perform_time=now_ms())
-                    if self.on_boost_paid:
-                        after = lambda: self.on_boost_paid(order, listing)  # noqa: E731
-            elif tx["state"] == CREATED and not Repo.fee_due(await self.repo.get_listing(tx["listing_id"]) or {}):
-                # another attempt has paid it meanwhile: Payme gets the error and returns this money
-                await self.repo.payme_update(payme_id, state=CANCELLED, cancel_time=now_ms(), reason=REASON_FAILED)
-                tx = None
             elif tx["state"] == CREATED:
-                listing = await self.repo.get_listing(tx["listing_id"])
-                amount = tx["amount"] // SUBUNITS
-                listing, first = await self.repo._record_fee(
-                    tx["listing_id"], listing["seller_id"], amount, "UZS", f"payme:{payme_id}", payme_id)
-                tx = await self.repo.payme_update(payme_id, state=PERFORMED, perform_time=now_ms())
-                if self.on_paid:
-                    after = lambda: self.on_paid(listing, first, amount)  # noqa: E731
+                tx, after = await self._fulfil(tx)
             elif tx["state"] != PERFORMED:
                 raise PaymeError(E_CANT_PERFORM)
         if tx is None:
             raise PaymeError(E_CANT_PERFORM)
         return {"perform_time": tx["perform_time"], **self._state(tx)}, after
 
+    async def _fail(self, tx: dict[str, Any]) -> None:
+        """Paid by another attempt meanwhile, or no longer payable: Payme gets the error and returns this money."""
+        await self.repo.payme_update(tx["payme_id"], state=CANCELLED, cancel_time=now_ms(), reason=REASON_FAILED)
+
+    async def _fulfil(self, tx: dict[str, Any]):
+        """The money is in (inside ``tx()``): what it paid for comes true. Returns the transaction (None: refused,
+        Payme returns the money) and what to tell people after the commit."""
+        payme_id, after = tx["payme_id"], None
+        if tx["listing_id"] >= BOOST_BASE:  # a promotion order
+            order_id = tx["listing_id"] - BOOST_BASE
+            if await self.repo.boost_problem(order_id):  # paid by another attempt meanwhile, or no longer on sale
+                await self._fail(tx)
+                return None, None
+            order, listing, _ = await self.repo._pay_boost(order_id, f"payme:{payme_id}")
+            tx = await self.repo.payme_update(payme_id, state=PERFORMED, perform_time=now_ms())
+            if self.on_boost_paid:
+                after = lambda: self.on_boost_paid(order, listing)  # noqa: E731
+            return tx, after
+        if not Repo.fee_due(await self.repo.get_listing(tx["listing_id"]) or {}):  # another attempt has paid it
+            await self._fail(tx)
+            return None, None
+        listing = await self.repo.get_listing(tx["listing_id"])
+        amount = tx["amount"] // SUBUNITS
+        listing, first = await self.repo._record_fee(
+            tx["listing_id"], listing["seller_id"], amount, "UZS", f"payme:{payme_id}", payme_id)
+        tx = await self.repo.payme_update(payme_id, state=PERFORMED, perform_time=now_ms())
+        if self.on_paid:
+            after = lambda: self.on_paid(listing, first, amount)  # noqa: E731
+        return tx, after
+
+    async def _refund(self, tx: dict[str, Any]):
+        """A performed payment is cancelled (inside ``tx()``): the money goes back. Returns what to tell people."""
+        payme_id = tx["payme_id"]
+        if tx["listing_id"] >= BOOST_BASE:
+            # The money for a promotion goes back: the admins hear and take the promotion off by hand.
+            order = await self.repo.refund_boost(f"payme:{payme_id}")
+            if self.on_boost_refunded and order:
+                listing = await self.repo.get_listing(order["listing_id"])
+                return lambda: self.on_boost_refunded(order, listing)
+            return None
+        # The listing owes the fee again.
+        listing = await self.repo._refund_fee(tx["listing_id"], f"payme:{payme_id}")
+        if self.on_refunded and listing:
+            amount = tx["amount"] // SUBUNITS
+            return lambda: self.on_refunded(listing, amount)
+        return None
+
     async def cancel(self, params: dict[str, Any]):
         payme_id, reason = self._str(params, "id"), self._int(params, "reason")
         after = None
         async with self.repo.tx():
-            tx = await self.repo.payme_get(payme_id)
+            tx = await self.repo.payme_get(payme_id, self.desk.name)
             if tx is None:
                 raise PaymeError(E_NO_TX)
             if tx["state"] == CREATED:
                 tx = await self.repo.payme_update(payme_id, state=CANCELLED, cancel_time=now_ms(), reason=reason)
-            elif tx["state"] == PERFORMED and tx["listing_id"] >= BOOST_BASE:
-                # The money for a promotion goes back: the admins hear and take the promotion off by hand.
-                order = await self.repo.refund_boost(f"payme:{payme_id}")
-                tx = await self.repo.payme_update(payme_id, state=CANCELLED_AFTER_PERFORM, cancel_time=now_ms(),
-                                                  reason=reason)
-                if self.on_boost_refunded and order:
-                    listing = await self.repo.get_listing(order["listing_id"])
-                    after = lambda: self.on_boost_refunded(order, listing)  # noqa: E731
             elif tx["state"] == PERFORMED:
-                # The money goes back to the payer: the listing owes the fee again.
-                listing = await self.repo._refund_fee(tx["listing_id"], f"payme:{payme_id}")
+                after = await self._refund(tx)
                 tx = await self.repo.payme_update(payme_id, state=CANCELLED_AFTER_PERFORM, cancel_time=now_ms(),
                                                   reason=reason)
-                if self.on_refunded and listing:
-                    amount = tx["amount"] // SUBUNITS
-                    after = lambda: self.on_refunded(listing, amount)  # noqa: E731
         return {"cancel_time": tx["cancel_time"], **self._state(tx)}, after
 
     async def check(self, params: dict[str, Any]):
-        tx = await self.repo.payme_get(self._str(params, "id"))
+        tx = await self.repo.payme_get(self._str(params, "id"), self.desk.name)
         if tx is None:
             raise PaymeError(E_NO_TX)
         return {"create_time": tx["create_time"], "perform_time": tx["perform_time"],
                 "cancel_time": tx["cancel_time"], **self._state(tx), "reason": tx["reason"]}, None
 
     async def statement(self, params: dict[str, Any]):
-        rows = await self.repo.payme_statement(self._int(params, "from"), self._int(params, "to"))
+        rows = await self.repo.payme_statement(self._int(params, "from"), self._int(params, "to"), self.desk.name)
         return {"transactions": [{
             "id": tx["payme_id"], "time": tx["payme_time"], "amount": tx["amount"],
-            "account": {self.cfg.payme_account: str(tx["listing_id"])},
+            "account": {self.desk.account: str(tx["listing_id"])},
             "create_time": tx["create_time"], "perform_time": tx["perform_time"], "cancel_time": tx["cancel_time"],
             **self._state(tx), "reason": tx["reason"],
         } for tx in rows]}, None
@@ -358,6 +402,8 @@ class Payme:
         await self.repo.set_setting(self._key_setting(), self._str(params, "password"))
         log.warning("payme: the cash desk key was changed by Payme (ChangePassword)")
         return {"success": True}, None
+
+    messages = MESSAGES  # what the payer reads when Payme refuses
 
     METHODS = {
         "CheckPerformTransaction": check_perform,
@@ -368,3 +414,54 @@ class Payme:
         "GetStatement": statement,
         "ChangePassword": change_password,
     }
+
+
+# ------------------------------------------------------------------ «Питание»
+NutritionPaid = Callable[[dict[str, Any]], Awaitable[None]]  # the order
+
+
+class NutritionPayme(Payme):
+    """«Питание»'s own cash desk (POST /payme/nutrition): the account names an order of ``nutrition_leads``
+    paid «at once». Paid: the order is on (its start moved to the earliest day if that has passed meanwhile).
+    Cancelled after the payment (a refund in the Payme cabinet): the order is refunded, the admins hear."""
+    messages = {**MESSAGES,
+                E_NO_ORDER: ("Заказ не найден", "Буюртма топилмади", "Order not found"),
+                E_NOT_PAYABLE: ("Заказ уже оплачен или отменён", "Буюртма аллақачон тўланган ёки бекор қилинган",
+                                "Order is already paid or cancelled")}
+
+    def __init__(self, repo: Repo, cfg: Config, receipt_title: Callable[[dict[str, Any]], str],
+                 on_paid: NutritionPaid | None = None, on_refunded: NutritionPaid | None = None):
+        super().__init__(repo, cfg, lambda _: "", desk=nutrition_desk(cfg))
+        self.order_title, self.on_order_paid, self.on_order_refunded = receipt_title, on_paid, on_refunded
+
+    async def _payable(self, params: dict[str, Any]) -> dict[str, Any]:
+        from . import nutrition as nutr
+        amount = self._int(params, "amount")
+        account = params.get("account")
+        field = self.desk.account
+        raw = account.get(field) if isinstance(account, dict) else None
+        try:
+            order_id = int(str(raw).strip())
+        except ValueError:
+            raise PaymeError(E_NO_ORDER, field) from None
+        order = await self.repo.nutrition_order(order_id)
+        if not order or order["status"] == "new":  # the demand test's requests are not orders
+            raise PaymeError(E_NO_ORDER, field)
+        if amount != order["total"] * SUBUNITS:
+            raise PaymeError(E_AMOUNT, "amount")
+        if order["status"] != nutr.UNPAID:
+            raise PaymeError(E_NOT_PAYABLE, field)
+        return {"account": order_id, "amount": order["total"], "title": self.order_title(order)}
+
+    async def _fulfil(self, tx: dict[str, Any]):
+        from . import nutrition as nutr
+        order = await self.repo._nutrition_pay(tx["listing_id"], f"payme:{tx['payme_id']}", nutr.earliest_day())
+        if order is None:  # cancelled meanwhile, or paid by another attempt
+            await self._fail(tx)
+            return None, None
+        tx = await self.repo.payme_update(tx["payme_id"], state=PERFORMED, perform_time=now_ms())
+        return tx, ((lambda: self.on_order_paid(order)) if self.on_order_paid else None)
+
+    async def _refund(self, tx: dict[str, Any]):
+        order = await self.repo._nutrition_refund(tx["listing_id"])
+        return (lambda: self.on_order_refunded(order)) if self.on_order_refunded and order else None

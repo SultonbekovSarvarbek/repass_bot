@@ -383,6 +383,19 @@ CREATE TABLE IF NOT EXISTS nutrition_leads (
     status        TEXT NOT NULL DEFAULT 'new',
     created_at    TEXT NOT NULL
 );
+-- A paid order's freezes and its change of hands, asked by the person, confirmed or refused by an admin.
+CREATE TABLE IF NOT EXISTS nutrition_changes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id   INTEGER NOT NULL,
+    user_id    INTEGER NOT NULL,
+    kind       TEXT NOT NULL,      -- freeze | transfer
+    payload    TEXT NOT NULL,      -- JSON: freeze {from, days}; transfer {name, phone, district, address}
+    status     TEXT NOT NULL DEFAULT 'pending',  -- pending | approved | rejected
+    created_at TEXT NOT NULL,
+    decided_at TEXT,
+    decided_by INTEGER
+);
+CREATE INDEX IF NOT EXISTS nutrition_changes_order ON nutrition_changes(order_id, status);
 -- The price test: which group each person is in, for good (only while NUTRITION_AB is on).
 CREATE TABLE IF NOT EXISTS nutrition_ab (
     user_id    INTEGER PRIMARY KEY,
@@ -484,6 +497,15 @@ class Repo:
         async with self.db.execute("PRAGMA table_info(safe_deals)") as cur:
             if "buyer_fee" not in {r[1] for r in await cur.fetchall()}:  # deals made before the fee were free
                 await self.db.execute("ALTER TABLE safe_deals ADD COLUMN buyer_fee INTEGER NOT NULL DEFAULT 0")
+        async with self.db.execute("PRAGMA table_info(payme_transactions)") as cur:
+            if "desk" not in {r[1] for r in await cur.fetchall()}:  # one cash desk before «Питание» had its own
+                await self.db.execute("ALTER TABLE payme_transactions ADD COLUMN desk TEXT NOT NULL DEFAULT 'main'")
+        async with self.db.execute("PRAGMA table_info(nutrition_leads)") as cur:
+            nutr_columns = {r[1] for r in await cur.fetchall()}
+        for column, kind in (("address", "TEXT NOT NULL DEFAULT ''"), ("start_date", "TEXT"), ("paid_at", "TEXT"),
+                             ("paid_ref", "TEXT"), ("closed_at", "TEXT"), ("transferred", "INTEGER NOT NULL DEFAULT 0")):
+            if column not in nutr_columns:  # the demand test's requests became orders
+                await self.db.execute(f"ALTER TABLE nutrition_leads ADD COLUMN {column} {kind}")
         async with self.db.execute("PRAGMA table_info(fee_payments)") as cur:
             fee_columns = {r[1] for r in await cur.fetchall()}
         if "refunded_at" not in fee_columns:
@@ -1191,27 +1213,30 @@ class Repo:
 
     # ---------------------------------------------------------- Payme transactions
     # Callers hold ``tx()``: Payme's calls for one listing must not interleave.
-    async def payme_get(self, payme_id: str) -> dict[str, Any] | None:
-        return await self._one("SELECT * FROM payme_transactions WHERE payme_id=?", (payme_id,))
+    # ``desk``: which Payme cash desk (payme.Desk.name) — Repass's own (main) or «Питание»'s.
+    async def payme_get(self, payme_id: str, desk: str = "main") -> dict[str, Any] | None:
+        return await self._one("SELECT * FROM payme_transactions WHERE payme_id=? AND desk=?", (payme_id, desk))
 
-    async def payme_active(self, listing_id: int) -> list[dict[str, Any]]:
-        return await self._all("SELECT * FROM payme_transactions WHERE listing_id=? AND state=1", (listing_id,))
+    async def payme_active(self, listing_id: int, desk: str = "main") -> list[dict[str, Any]]:
+        return await self._all("SELECT * FROM payme_transactions WHERE listing_id=? AND state=1 AND desk=?",
+                               (listing_id, desk))
 
     async def payme_insert(self, payme_id: str, listing_id: int, amount: int, payme_time: int,
-                           create_time: int) -> dict[str, Any]:
+                           create_time: int, desk: str = "main") -> dict[str, Any]:
         await self.db.execute(
-            """INSERT INTO payme_transactions(payme_id, listing_id, amount, payme_time, create_time, state)
-               VALUES (?,?,?,?,?,1)""", (payme_id, listing_id, amount, payme_time, create_time))
-        return await self.payme_get(payme_id)
+            """INSERT INTO payme_transactions(payme_id, listing_id, amount, payme_time, create_time, state, desk)
+               VALUES (?,?,?,?,?,1,?)""", (payme_id, listing_id, amount, payme_time, create_time, desk))
+        return await self.payme_get(payme_id, desk)
 
     async def payme_update(self, payme_id: str, **fields: Any) -> dict[str, Any]:
         sets = ", ".join(f"{k}=?" for k in fields)
         await self.db.execute(f"UPDATE payme_transactions SET {sets} WHERE payme_id=?", (*fields.values(), payme_id))
-        return await self.payme_get(payme_id)
+        return await self._one("SELECT * FROM payme_transactions WHERE payme_id=?", (payme_id,))
 
-    async def payme_statement(self, start: int, end: int) -> list[dict[str, Any]]:
+    async def payme_statement(self, start: int, end: int, desk: str = "main") -> list[dict[str, Any]]:
         return await self._all(
-            "SELECT * FROM payme_transactions WHERE payme_time BETWEEN ? AND ? ORDER BY payme_time", (start, end))
+            "SELECT * FROM payme_transactions WHERE payme_time BETWEEN ? AND ? AND desk=? ORDER BY payme_time",
+            (start, end, desk))
 
     # ------------------------------------------------------------------ offers
     OFFER_ANSWER_HOURS = 72  # an offer nobody answered for this long is closed
@@ -1709,12 +1734,104 @@ class Repo:
 
     async def add_nutrition_lead(self, user_id: int, lead: dict[str, Any]) -> dict[str, Any]:
         cols = ("program", "days", "price_per_day", "total", "name", "phone", "district", "delivery_time",
-                "allergies", "payment_pref", "variant", "lang", "source")
+                "allergies", "payment_pref", "variant", "lang", "source", "address", "start_date", "status")
+        lead = {"address": "", "start_date": None, "status": "new", **lead}
         async with self.tx():
             cur = await self.db.execute(
                 f"INSERT INTO nutrition_leads(user_id, {', '.join(cols)}, created_at) VALUES ({', '.join('?' * (len(cols) + 2))})",
                 (user_id, *(lead[c] for c in cols), now_iso()))
             return await self._one("SELECT * FROM nutrition_leads WHERE id=?", (cur.lastrowid,))
+
+    # ------------------------------------------------------------------ nutrition orders
+    async def nutrition_order(self, order_id: int) -> dict[str, Any] | None:
+        return await self._one("SELECT * FROM nutrition_leads WHERE id=?", (int(order_id),))
+
+    async def nutrition_orders_of(self, user_id: int) -> list[dict[str, Any]]:
+        """The person's orders, newest first (the demand test's requests are not orders)."""
+        return await self._all("SELECT * FROM nutrition_leads WHERE user_id=? AND status!='new' ORDER BY id DESC", (user_id,))
+
+    async def nutrition_orders(self, statuses: tuple[str, ...], limit: int = 10, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
+        """For the admins: orders in these statuses, newest first, and how many there are."""
+        marks = ",".join("?" * len(statuses))
+        total = await self._scalar(f"SELECT COUNT(*) FROM nutrition_leads WHERE status IN ({marks})", statuses)
+        rows = await self._all(f"SELECT * FROM nutrition_leads WHERE status IN ({marks}) ORDER BY id DESC LIMIT ? OFFSET ?",
+                               (*statuses, int(limit), int(offset)))
+        return rows, total
+
+    async def _nutrition_pay(self, order_id: int, ref: str, earliest: date) -> dict[str, Any] | None:
+        """Inside ``tx()``: an order waiting for its money is on. A start that is already too close moves to
+        ``earliest``. None: not waiting (paid by another attempt, cancelled)."""
+        order = await self.nutrition_order(order_id)
+        if not order or order["status"] not in ("unpaid", "nasiya"):
+            return None
+        start = order["start_date"]
+        if not start or date.fromisoformat(start) < earliest:
+            start = earliest.isoformat()
+        await self.db.execute("UPDATE nutrition_leads SET status='active', paid_at=?, paid_ref=?, start_date=? WHERE id=?",
+                              (now_iso(), ref, start, order_id))
+        await self.db.execute(
+            """INSERT INTO nutrition_events(user_id, event, program, days, payload, variant, lang, source, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            (order["user_id"], "nutrition_order_paid", order["program"], order["days"],
+             json.dumps({"order": order_id, "ref": ref.split(":")[0]}), order["variant"], order["lang"], order["source"], now_iso()))
+        return await self.nutrition_order(order_id)
+
+    async def nutrition_pay(self, order_id: int, ref: str, earliest: date) -> dict[str, Any] | None:
+        async with self.tx():
+            return await self._nutrition_pay(order_id, ref, earliest)
+
+    async def _nutrition_refund(self, order_id: int) -> dict[str, Any] | None:
+        """Inside ``tx()``: Payme returned the money of a paid order."""
+        await self.db.execute("UPDATE nutrition_leads SET status='refunded', closed_at=? WHERE id=? AND status='active'",
+                              (now_iso(), order_id))
+        return await self.nutrition_order(order_id)
+
+    async def nutrition_cancel(self, order_id: int) -> dict[str, Any] | None:
+        """An order not paid yet is cancelled. None: it was not open any more."""
+        async with self.tx():
+            cur = await self.db.execute(
+                "UPDATE nutrition_leads SET status='cancelled', closed_at=? WHERE id=? AND status IN ('unpaid', 'nasiya')",
+                (now_iso(), order_id))
+            return await self.nutrition_order(order_id) if cur.rowcount else None
+
+    async def nutrition_changes(self, order_id: int) -> list[dict[str, Any]]:
+        rows = await self._all("SELECT * FROM nutrition_changes WHERE order_id=? ORDER BY id", (order_id,))
+        for r in rows:
+            r["payload"] = json.loads(r["payload"])
+        return rows
+
+    async def nutrition_change(self, change_id: int) -> dict[str, Any] | None:
+        row = await self._one("SELECT * FROM nutrition_changes WHERE id=?", (int(change_id),))
+        if row:
+            row["payload"] = json.loads(row["payload"])
+        return row
+
+    async def add_nutrition_change(self, order_id: int, user_id: int, kind: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+        """A freeze or a change of hands asked for. None: another one waits for an admin already."""
+        async with self.tx():
+            if await self._scalar("SELECT 1 FROM nutrition_changes WHERE order_id=? AND status='pending'", (order_id,)):
+                return None
+            cur = await self.db.execute(
+                "INSERT INTO nutrition_changes(order_id, user_id, kind, payload, created_at) VALUES (?,?,?,?,?)",
+                (order_id, user_id, kind, json.dumps(payload, ensure_ascii=False), now_iso()))
+            change_id = cur.lastrowid
+        return await self.nutrition_change(change_id)
+
+    async def decide_nutrition_change(self, change_id: int, approve: bool, admin_id: int) -> dict[str, Any] | None:
+        """An admin's answer; a change of hands confirmed puts the new person on the order. None: answered before."""
+        async with self.tx():
+            cur = await self.db.execute(
+                "UPDATE nutrition_changes SET status=?, decided_at=?, decided_by=? WHERE id=? AND status='pending'",
+                ("approved" if approve else "rejected", now_iso(), admin_id, change_id))
+            if not cur.rowcount:
+                return None
+            change = await self._one("SELECT * FROM nutrition_changes WHERE id=?", (change_id,))
+            p = json.loads(change["payload"])
+            if approve and change["kind"] == "transfer":
+                await self.db.execute(
+                    "UPDATE nutrition_leads SET name=?, phone=?, district=?, address=?, transferred=1 WHERE id=?",
+                    (p["name"], p["phone"], p["district"], p["address"], change["order_id"]))
+        return await self.nutrition_change(change_id)
 
     @staticmethod
     def _nutrition_where(since: str | None, lang: str | None, exclude: frozenset[int]) -> tuple[str, tuple]:
@@ -1917,7 +2034,7 @@ class Repo:
         rows = await self._all(
             f"""SELECT l.id, l.status, l.fee_amount, l.price, l.created_at, l.seller_id AS user_id,
                        l.seller_name AS contact_name, l.seller_phone AS contact_phone, u.username, u.tg_name,
-                       (SELECT COUNT(*) FROM payme_transactions p WHERE p.listing_id = l.id) AS payme
+                       (SELECT COUNT(*) FROM payme_transactions p WHERE p.listing_id = l.id AND p.desk='main') AS payme
                 FROM listings l LEFT JOIN users u ON u.id = l.seller_id
                 WHERE {due} ORDER BY l.id DESC LIMIT ? OFFSET ?""", (limit, offset)) if limit else []
         return rows, totals
