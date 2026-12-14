@@ -98,7 +98,8 @@ async def test_request_fields_are_checked(h, api):
     for over, field in (({"program": "x"}, "program"), ({"days": 5}, "days"), ({"days": True}, "days"),
                         ({"name": "A"}, "name"), ({"phone": "12"}, "phone"), ({"district": "moscow"}, "district"),
                         ({"delivery_time": "night"}, "delivery_time"), ({"payment_pref": "weekly"}, "payment_pref"),
-                        ({"address": "a"}, "address"), ({"address": "x" * (nutr.ADDRESS_MAX + 1)}, "address"),
+                        ({"address": "a"}, "location"), ({"address": "x" * (nutr.ADDRESS_MAX + 1)}, "address"),
+                        ({"location": {"lat": 55.75, "lng": 37.61}}, "location"), ({"location": {"lat": "x"}}, "location"),
                         ({"start_date": "2020-01-01"}, "start_date"), ({"start_date": None}, "start_date"),
                         ({"allergies": "x" * (nutr.ALLERGIES_MAX + 1)}, "allergies")):
         status, data = await api.call("POST", "/api/nutrition/leads", USER, lead(**over))

@@ -503,7 +503,8 @@ class Repo:
         async with self.db.execute("PRAGMA table_info(nutrition_leads)") as cur:
             nutr_columns = {r[1] for r in await cur.fetchall()}
         for column, kind in (("address", "TEXT NOT NULL DEFAULT ''"), ("start_date", "TEXT"), ("paid_at", "TEXT"),
-                             ("paid_ref", "TEXT"), ("closed_at", "TEXT"), ("transferred", "INTEGER NOT NULL DEFAULT 0")):
+                             ("paid_ref", "TEXT"), ("closed_at", "TEXT"), ("transferred", "INTEGER NOT NULL DEFAULT 0"),
+                             ("lat", "REAL"), ("lng", "REAL")):  # the point on the map
             if column not in nutr_columns:  # the demand test's requests became orders
                 await self.db.execute(f"ALTER TABLE nutrition_leads ADD COLUMN {column} {kind}")
         async with self.db.execute("PRAGMA table_info(fee_payments)") as cur:
@@ -1734,8 +1735,8 @@ class Repo:
 
     async def add_nutrition_lead(self, user_id: int, lead: dict[str, Any]) -> dict[str, Any]:
         cols = ("program", "days", "price_per_day", "total", "name", "phone", "district", "delivery_time",
-                "allergies", "payment_pref", "variant", "lang", "source", "address", "start_date", "status")
-        lead = {"address": "", "start_date": None, "status": "new", **lead}
+                "allergies", "payment_pref", "variant", "lang", "source", "address", "start_date", "status", "lat", "lng")
+        lead = {"address": "", "start_date": None, "status": "new", "lat": None, "lng": None, **lead}
         async with self.tx():
             cur = await self.db.execute(
                 f"INSERT INTO nutrition_leads(user_id, {', '.join(cols)}, created_at) VALUES ({', '.join('?' * (len(cols) + 2))})",
@@ -1829,8 +1830,8 @@ class Repo:
             p = json.loads(change["payload"])
             if approve and change["kind"] == "transfer":
                 await self.db.execute(
-                    "UPDATE nutrition_leads SET name=?, phone=?, district=?, address=?, transferred=1 WHERE id=?",
-                    (p["name"], p["phone"], p["district"], p["address"], change["order_id"]))
+                    "UPDATE nutrition_leads SET name=?, phone=?, district=?, address=?, lat=?, lng=?, transferred=1 WHERE id=?",
+                    (p["name"], p["phone"], p["district"], p["address"], p.get("lat"), p.get("lng"), change["order_id"]))
         return await self.nutrition_change(change_id)
 
     @staticmethod

@@ -56,6 +56,13 @@ ORDER_STATUSES = (UNPAID, NASIYA, ACTIVE, CANCELLED, REFUNDED)
 CUTOFF_HOUR = 20       # Tashkent time: a start, a freeze or a change for tomorrow is asked for before 20:00 today
 START_CHOICES = 14     # the days a person may start from, the earliest first
 ADDRESS_MAX = 200
+# The delivery point is picked on a map: Tashkent and the towns around it, nothing farther.
+AREA = (40.9, 41.65, 68.9, 69.9)  # south, north, west, east
+
+
+def map_url(lat: float, lng: float) -> str:
+    """The point on Yandex Maps (what couriers in Tashkent use); opens the app on a phone."""
+    return f"https://yandex.uz/maps/?pt={lng:.6f},{lat:.6f}&z=17&l=map"
 
 ALLERGIES_MAX = 300
 LEADS_PER_DAY = 5  # requests from one person a day: more is a mistake or spam

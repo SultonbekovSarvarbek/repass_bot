@@ -222,7 +222,7 @@ async def test_order_goes_to_another_person_once(h, api):
     oid, _ = await paid_order(api, h)
     url = f"/api/nutrition/orders/{oid}/transfer"
     friend = {"name": "Дилноза", "phone": "93 555 44 33", "district": "chilanzar", "address": "Чиланзар, 9-квартал, 12"}
-    assert (await api.call("POST", url, USER, {**friend, "address": ""}))[1]["field"] == "address"
+    assert (await api.call("POST", url, USER, {**friend, "address": ""}))[1]["field"] == "location"
     status, _ = await api.call("POST", url, USER, friend)
     assert status == 200
     change_id = (await h.repo.nutrition_changes(oid))[0]["id"]
@@ -262,3 +262,14 @@ async def test_admins_see_the_orders_and_tomorrows_deliveries(h, api):
     assert "— 1 заказ" in trip and "день 1 из 7" in trip and "Амира Темура" in trip and "⚠️ орехи" in trip
     card = (await h.click(ADMIN, AdmCb(action="no", id=oid).pack()))[-1]
     assert "Оплачен" in text_of(card) and "✅ Оплачено" not in [b.text for b in buttons_of(card)]
+
+
+async def test_order_point_on_the_map(h, api):
+    """A point on the map stands for the address; the words then are only the flat and the landmark."""
+    from tests.test_nutrition import lead
+    status, data = await api.call("POST", "/api/nutrition/leads", USER,
+                                  lead(address="", location={"lat": 41.2995, "lng": 69.2401}))
+    assert status == 201, data
+    order = await h.repo.nutrition_order(data["id"])
+    assert (order["lat"], order["lng"], order["address"]) == (41.2995, 69.2401, "")
+    assert nutr.map_url(order["lat"], order["lng"]) == "https://yandex.uz/maps/?pt=69.240100,41.299500&z=17&l=map"

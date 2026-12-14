@@ -85,6 +85,8 @@ def order_note(a: Ctx, order: dict[str, Any], user: dict[str, Any] | None,
     if state and state["freezes"]:
         text += "\n" + a.t("admin.nutr.freezes", list=", ".join(
             f"{fmt_day(f)}–{fmt_day(t)}" for f, t, _ in state["freezes"]))
+    if order.get("lat") is not None:
+        text += "\n" + a.t("admin.nutr.map", url=nutr.map_url(order["lat"], order["lng"]))
     if order.get("transferred"):
         text += "\n" + a.t("admin.nutr.transferred")
     rows = []
@@ -141,8 +143,11 @@ def change_text(a: Ctx, change: dict[str, Any]) -> str:
         start = date.fromisoformat(p["from"])
         return a.t("nutr.change.freeze", start=fmt_day(start), end=fmt_day(start + timedelta(days=p["days"] - 1)),
                    days=p["days"])
-    return a.t("nutr.change.transfer", name=esc(p["name"]), phone=esc(p["phone"]),
-               district=a.t(f"nutr.district.{p['district']}"), address=esc(p["address"]))
+    text = a.t("nutr.change.transfer", name=esc(p["name"]), phone=esc(p["phone"]),
+               district=a.t(f"nutr.district.{p['district']}"), address=esc(p["address"] or "—"))
+    if p.get("lat") is not None:
+        text += " · " + a.t("admin.nutr.map", url=nutr.map_url(p["lat"], p["lng"]))
+    return text
 
 
 def change_note(a: Ctx, change: dict[str, Any], order: dict[str, Any],
@@ -229,6 +234,8 @@ async def render_tomorrow(ctx: Ctx) -> tuple[str, InlineKeyboardMarkup]:
                                day_no=o["day_no"], days=o["days"], name=esc(o["name"]), phone=esc(o["phone"]),
                                district=ctx.t(f"nutr.district.{o['district']}"), address=esc(o["address"] or "—"),
                                allergies=(" ⚠️ " + esc(o["allergies"])) if o["allergies"] else ""))
+            if o.get("lat") is not None:
+                lines.append("   " + ctx.t("admin.nutr.map", url=nutr.map_url(o["lat"], o["lng"])))
         lines.append("")
     if not rows:
         lines.append(ctx.t("admin.empty"))
@@ -327,7 +334,7 @@ async def render_people(ctx: Ctx, extra: str, page: int) -> tuple[str, InlineKey
 
 
 CSV_COLUMNS = ("id", "created_at", "status", "name", "phone", "program", "days", "price_per_day", "total", "district",
-               "address", "delivery_time", "start_date", "payment_pref", "paid_at", "allergies", "variant", "lang",
+               "address", "lat", "lng", "delivery_time", "start_date", "payment_pref", "paid_at", "allergies", "variant", "lang",
                "source", "user_id")
 
 

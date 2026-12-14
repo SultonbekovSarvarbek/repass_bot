@@ -331,7 +331,24 @@ a.btn { text-decoration: none; }
 .paybox button { display: block; width: 100%; text-align: left; padding: 12px 14px; border-radius: 14px; background: var(--page);
   box-shadow: inset 0 0 0 1.5px var(--line); }
 .paybox button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
-.paybox b { display: block; }
+.paybox b { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.paybox .plogo { flex: none; height: 26px; padding: 4px 8px; border-radius: 8px; background: #fff; }
+.paybox .plogo img { display: block; height: 20px; width: auto; }
+.paybox .plogo img[alt="Uzum Nasiya"] { height: 22px; margin: -1px 0; }
+/* the delivery point: the map moves under a pin fixed in its middle */
+.lmapwrap { position: relative; height: 230px; margin-top: 6px; border-radius: 14px; overflow: hidden; background: var(--page);
+  box-shadow: inset 0 0 0 1.5px var(--line); isolation: isolate; }
+.lmapwrap .lmap { position: absolute; inset: 0; }
+.lmapwrap .lpin { position: absolute; left: 50%; top: 50%; z-index: 500; transform: translate(-50%, -100%); pointer-events: none;
+  color: #e5383b; filter: drop-shadow(0 2px 2px rgba(0,0,0,.35)); }
+.lmapwrap .lpin svg { width: 38px; height: 38px; fill: #fff; }
+.lmapwrap .lmine { position: absolute; right: 10px; bottom: 22px; z-index: 500; display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 12px; border-radius: 999px; background: var(--card); color: var(--text); font-size: 13.5px; font-weight: 600;
+  box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+.lmapwrap .lmine svg { width: 17px; height: 17px; }
+.lmapwrap .leaflet-control-attribution { font-size: 9px; }
+.field .lstate { margin-top: 6px; font-size: 13px; color: var(--hint); }
+.field .lstate.ok { color: var(--text); }
 .paybox small { display: block; color: var(--hint); font-size: 13px; margin-top: 2px; }
 .stack-btns { display: grid; gap: 10px; margin-top: 16px; }
 .item .desc { color: var(--hint); font-size: 13.5px; margin-top: 4px; }
@@ -542,6 +559,8 @@ const ICONS = {
   "truck": '<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>',
   "users": '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/>',
   "x": '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  "map-pin": '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+  "locate-fixed": '<line x1="2" x2="5" y1="12" y2="12"/><line x1="19" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="5"/><line x1="12" x2="12" y1="19" y2="22"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/>',
 };
 // The texts are shared with the bot, where an emoji is the only icon there is. On the page an emoji at the start
 // of a text becomes the matching drawn icon (iconize, after each render); an emoji not listed here stays as it is.
@@ -1380,6 +1399,79 @@ function nprogView(view, rev) {
   ];
 }
 
+// Payme's and Uzum Nasiya's logos on a white plate: they are drawn for a light background.
+const payLogo = (v) => h("span", { class: "plogo" }, h("img", { src: "/brand/" + (v === "payme" ? "payme" : "nasiya") + ".png", alt: v === "payme" ? "Payme" : "Uzum Nasiya" }));
+// Leaflet, served by us, loaded the first time a map is needed.
+let leafletP = null;
+function loadLeaflet() {
+  if (window.L) return Promise.resolve(window.L);
+  leafletP = leafletP || new Promise((ok, fail) => {
+    const js = h("script", { src: "/vendor/leaflet/leaflet.js" });
+    js.onload = () => ok(window.L);
+    js.onerror = () => { leafletP = null; fail(new Error(T("app.nutr.map.failed"))); };
+    document.head.append(h("link", { rel: "stylesheet", href: "/vendor/leaflet/leaflet.css" }), js);
+  });
+  return leafletP;
+}
+// Where the person is now: Telegram's own location (asks once), else the browser's.
+function locate() {
+  return new Promise((ok, fail) => {
+    const no = () => fail(new Error(T("app.nutr.map.no_geo")));
+    const lm = tg && tg.LocationManager;
+    if (IN_TG && lm && tg.isVersionAtLeast && tg.isVersionAtLeast("8.0")) {
+      const get = () => {
+        if (!lm.isLocationAvailable) { no(); return; }
+        lm.getLocation((d) => {
+          if (d) { ok([d.latitude, d.longitude]); return; }
+          if (lm.isAccessRequested && !lm.isAccessGranted) { try { lm.openSettings(); } catch (e) { /* older clients */ } }
+          fail(new Error(T("app.nutr.map.denied")));
+        });
+      };
+      if (lm.isInited) get(); else lm.init(get);
+      return;
+    }
+    if (!navigator.geolocation) { no(); return; }
+    navigator.geolocation.getCurrentPosition((pos) => ok([pos.coords.latitude, pos.coords.longitude]),
+      (e) => fail(new Error(T(e.code === 1 ? "app.nutr.map.denied" : "app.nutr.map.no_geo"))), { enableHighAccuracy: true, timeout: 12000 });
+  });
+}
+const TASHKENT = [41.3111, 69.2797];
+// The delivery point: a map under a fixed pin; moved by hand or by «My location», the middle is the point.
+function locationField(f) {
+  const box = h("div", { class: "lmap" });
+  const state = h("div", { class: "lstate" + (f.location ? " ok" : "") }, T(f.location ? "app.nutr.map.chosen" : "app.nutr.map.hint"));
+  const mine = h("button", { class: "lmine", type: "button" }, icon("locate-fixed"), T("app.nutr.map.mine"));
+  const err = h("div", { class: "err", hidden: true });
+  const wrap = h("div", { class: "field" }, h("span", null, T("app.nutr.f.location")),
+    h("div", { class: "lmapwrap" }, box, h("div", { class: "lpin" }, icon("map-pin")), mine), state, err);
+  wrap.error = err;
+  loadLeaflet().then((L) => {
+    const at = f.location ? [f.location.lat, f.location.lng] : TASHKENT;
+    const map = L.map(box, { zoomControl: false, attributionControl: true, tap: false }).setView(at, f.location ? 17 : 12);
+    map.attributionControl.setPrefix(false);
+    // OpenStreetMap's map; its servers want to know the site asking (our pages send no referrer otherwise): the origin only
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      { maxZoom: 19, attribution: "© OpenStreetMap", referrerPolicy: "strict-origin-when-cross-origin" }).addTo(map);
+    let ready = false;
+    const set = () => {
+      if (!ready) return;
+      const c = map.getCenter();
+      f.location = { lat: +c.lat.toFixed(6), lng: +c.lng.toFixed(6) };
+      state.textContent = T("app.nutr.map.chosen"); state.classList.add("ok");
+      setError(wrap, "");
+    };
+    map.on("moveend", set);
+    setTimeout(() => { map.invalidateSize(); ready = true; }, 60);
+    mine.onclick = () => {
+      state.textContent = T("app.nutr.map.finding"); state.classList.remove("ok");
+      locate().then(([lat, lng]) => { ready = true; map.setView([lat, lng], 17); set(); },
+        (e) => { state.textContent = T(f.location ? "app.nutr.map.chosen" : "app.nutr.map.hint"); state.classList.toggle("ok", !!f.location); toast(e.message); });
+    };
+  }, (e) => { state.textContent = e.message; });
+  return wrap;
+}
+// The point on Yandex Maps, as couriers in Tashkent see it.
+const mapUrl = (lat, lng) => "https://yandex.uz/maps/?pt=" + lng + "," + lat + "&z=17&l=map";
 // The person and the address: the order's form and a change of hands share them.
 function nPersonFields(f) {
   const bind = (el, key) => { el.addEventListener("input", () => { f[key] = el.value; }); el.addEventListener("change", () => { f[key] = el.value; }); return el; };
@@ -1390,6 +1482,7 @@ function nPersonFields(f) {
     name: field(T("app.nutr.f.name"), bind(h("input", { type: "text", autocomplete: "name", value: f.name }), "name")),
     phone: field(T("app.nutr.f.phone"), bind(h("input", { type: "tel", autocomplete: "tel", inputMode: "tel", placeholder: "+998 90 123 45 67", value: f.phone }), "phone")),
     district: field(T("app.nutr.f.district"), bind(district, "district")),
+    location: locationField(f),
     address: field(T("app.nutr.f.address"), bind(h("input", { type: "text", autocomplete: "street-address", maxLength: S.nutr.address_max, placeholder: T("app.nutr.f.address_ph"), value: f.address }), "address")),
   } };
 }
@@ -1402,7 +1495,7 @@ function needNutr(rev) {  // a screen opened from a link: the section's choices 
 function nleadView(view, rev) {
   const p = nutrProgram(view.code);
   if (!p) { load(rev, api("GET", "nutrition"), (data) => { S.nutr = data; render(); }); return [skeletonRows(1)]; }
-  const f = view.f = view.f || { name: B.user.name || "", phone: B.user.phone || "", district: "", address: "", start_date: S.nutr.starts[0],
+  const f = view.f = view.f || { name: B.user.name || "", phone: B.user.phone || "", district: "", address: "", location: null, start_date: S.nutr.starts[0],
     delivery_time: "", allergies: "", payment_pref: "payme" };
   const { bind, fields: person } = nPersonFields(f);
   const timeSeg = h("div", { class: "seg", role: "group", "aria-label": T("app.nutr.f.time") }, S.nutr.delivery.map((v) =>
@@ -1418,7 +1511,7 @@ function nleadView(view, rev) {
       f.payment_pref = v;
       payBox.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(S.nutr.payments[i] === v)));
       submitBtn.textContent = submitLabel();
-    } }, h("b", null, T("nutr.pay." + v)), h("small", null, T("app.nutr.pay_hint." + v)))));
+    } }, h("b", null, h("span", null, T("nutr.pay." + v)), payLogo(v)), h("small", null, T("app.nutr.pay_hint." + v)))));
   const fields = {
     ...person,
     start_date: field(T("app.nutr.f.start"), bind(start, "start_date"), { hint: T("app.nutr.f.start_hint") }),
@@ -1508,7 +1601,9 @@ function norderView(view, rev) {
     h("h2", null, T("app.nutr.delivery")),
     h("div", { class: "card ord-lines" },
       line(T("app.nutr.f.name"), o.name), line(T("app.nutr.f.phone"), o.phone),
-      line(T("app.nutr.l.address"), T("nutr.district." + o.district) + ", " + o.address),
+      line(T("app.nutr.l.address"), T("nutr.district." + o.district) + (o.address ? ", " + o.address : "")),
+      o.lat != null ? line(T("app.nutr.l.map"), h("a", { href: mapUrl(o.lat, o.lng), onclick: (e) => {
+        e.preventDefault(); try { tg.openLink(mapUrl(o.lat, o.lng)); } catch (x) { window.open(mapUrl(o.lat, o.lng), "_blank"); } } }, T("app.nutr.map.open"))) : null,
       line(T("app.nutr.l.time"), T("nutr.time." + o.delivery_time)),
       o.allergies ? line(T("app.nutr.allergies"), o.allergies) : null,
       line(T("app.nutr.f.pay"), T("nutr.pay." + o.payment_pref)),
@@ -1554,7 +1649,7 @@ function nfreezeView(view, rev) {
 function ntransferView(view, rev) {
   if (needNutr(rev)) return [skeletonRows(1)];
   const o = view.order;
-  const f = view.f = view.f || { name: "", phone: "", district: "", address: "" };
+  const f = view.f = view.f || { name: "", phone: "", district: "", address: "", location: null };
   const { fields } = nPersonFields(f);
   const submit = (e) => busy(e.currentTarget, async () => {
     let r;

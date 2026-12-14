@@ -262,6 +262,8 @@ class WebApp:
         r = app.router
         r.add_get("/", self.index)
         r.add_static("/clubs", STATIC_DIR / "clubs")  # the clubs' logos
+        r.add_static("/vendor", STATIC_DIR / "vendor")  # Leaflet (the map of the delivery point), served by us
+        r.add_static("/brand", STATIC_DIR / "pay")  # Payme's and Uzum Nasiya's logos
         r.add_static("/food", STATIC_DIR / "nutrition")  # «Питание»: a photo of each program's day, for illustration
         r.add_get("/offer", self.legal)  # opened in the browser: no Telegram login needed
         r.add_get("/terms", self.legal)
@@ -664,12 +666,23 @@ class WebApp:
         district = body.get("district")
         if district not in nutr.DISTRICTS:
             raise ApiError(400, "bad_district", ctx.t("app.nutr.err.district"), "district")
+        lat = lng = None
+        loc = body.get("location")
+        if loc is not None:  # the point on the map: in and around Tashkent
+            try:
+                lat, lng = float(loc["lat"]), float(loc["lng"])
+            except (TypeError, KeyError, ValueError):
+                raise ApiError(400, "bad_location", ctx.t("app.nutr.err.location"), "location") from None
+            south, north, west, east = nutr.AREA
+            if not (south <= lat <= north and west <= lng <= east):
+                raise ApiError(400, "far_location", ctx.t("app.nutr.err.far"), "location")
+            lat, lng = round(lat, 6), round(lng, 6)
         address = " ".join(str(body.get("address") or "").split())
-        if len(address) < 5:
-            raise ApiError(400, "bad_address", ctx.t("app.nutr.err.address"), "address")
+        if lat is None and len(address) < 5:  # no point: the words must say where
+            raise ApiError(400, "no_location", ctx.t("app.nutr.err.location"), "location")
         if len(address) > nutr.ADDRESS_MAX:
             raise ApiError(400, "too_long", ctx.t("app.nutr.err.too_long", max=nutr.ADDRESS_MAX), "address")
-        return {"name": name, "phone": phone, "district": district, "address": address}
+        return {"name": name, "phone": phone, "district": district, "address": address, "lat": lat, "lng": lng}
 
     async def nutrition_lead(self, request: web.Request) -> web.Response:
         """An order. The price is worked out here, from the person's group, never taken from the page. Paid at once:
@@ -722,7 +735,8 @@ class WebApp:
         pending = st["pending"]
         return {
             **{k: order[k] for k in ("id", "program", "days", "total", "price_per_day", "name", "phone", "district",
-                                     "address", "delivery_time", "allergies", "payment_pref", "created_at", "paid_at")},
+                                     "address", "delivery_time", "allergies", "payment_pref", "created_at", "paid_at",
+                                     "lat", "lng")},
             "transferred": bool(order["transferred"]),
             "status": st["status"], "start": iso(st["start"]), "end": iso(st["end"]),
             "delivered": st["delivered"], "left": [d.isoformat() for d in st["left"]],
