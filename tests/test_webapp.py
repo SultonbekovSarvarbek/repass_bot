@@ -12,7 +12,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from repass.i18n import I18n
 from repass.repo import LS, today_local
-from repass.webapp.server import create_webapp
+from repass.webapp.server import WebApp, create_webapp
 
 from .harness import Harness, buttons_of, text_of, texts
 
@@ -89,6 +89,60 @@ async def test_api_needs_valid_telegram_signature(api):
     assert status == 401  # an old initData string cannot be replayed forever
     status, _ = await api.call("GET", "/api/bootstrap", SELLER)
     assert status == 200
+
+
+def login_data(token: str, uid: int, *, age: int = 0, **extra) -> dict:
+    """What the Login Widget hands to the website: fields signed with SHA256(bot token)."""
+    fields = {"id": uid, "first_name": f"Name{uid}", "username": f"user{uid}", "auth_date": int(time.time()) - age, **extra}
+    check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
+    fields["hash"] = hmac.new(hashlib.sha256(token.encode()).digest(), check.encode(), hashlib.sha256).hexdigest()
+    return fields
+
+
+async def web_login(api, uid: int, **kw) -> tuple[int, dict]:
+    res = await api.client.post("/auth/telegram", json=login_data(api.token, uid, **kw))
+    return res.status, await res.json()
+
+
+async def test_website_signs_in_with_telegram(h, api):
+    """The website: the Login Widget's answer gives a session; the same account as in the bot and the Mini App."""
+    res = await api.client.get("/auth/bot")
+    assert res.status == 200 and (await res.json())["bot"]
+    lid = await publish(h, api)  # listed from the Mini App
+    status, data = await web_login(api, SELLER, last_name="Last")
+    assert status == 200 and data["token"]
+    assert (await h.repo.get_user(SELLER))["tg_name"] == "Name1 Last"
+    auth = {"Authorization": "session " + data["token"]}
+    res = await api.client.get("/api/my", headers=auth)
+    assert res.status == 200 and [x["id"] for x in (await res.json())["items"]] == [lid]
+    res = await api.client.post("/api/listings", json=draft(price="2 500 000", accepted_price=2_500_000), headers=auth)
+    assert res.status == 201  # listed from the website: the bot's rules and moderation
+    created = (await res.json())["id"]
+    assert (await h.repo.get_listing(created))["seller_id"] == SELLER
+    v = await h.repo.visit_stats()
+    assert v["today_web"] == 1
+
+
+async def test_website_rejects_forged_and_old_logins(h, api):
+    for body in ({**login_data(api.token, SELLER), "id": STRANGER},          # someone else's id
+                 login_data("42:OTHER", SELLER),                              # another bot's signature
+                 login_data(api.token, SELLER, age=2 * 24 * 3600),            # replayed days later
+                 {**login_data(api.token, SELLER), "extra": "x"},             # not what the widget sends
+                 {"id": SELLER}):
+        res = await api.client.post("/auth/telegram", json=body)
+        assert res.status == 401
+    assert await h.repo.get_user(SELLER) is None
+
+
+async def test_website_session_is_checked(h, api):
+    _, data = await web_login(api, SELLER)
+    uid, expires, sig = data["token"].split(".")
+    for token in (f"{BUYER}.{expires}.{sig}", f"{uid}.{int(expires) + 1}.{sig}", "garbage", ""):
+        res = await api.client.get("/api/my", headers={"Authorization": "session " + token})
+        assert res.status == 401
+    old = WebApp(h.repo, I18n(), h.cfg, h.bot, h.dp["notifier"]).session_token(SELLER, now=time.time() - 31 * 24 * 3600)
+    res = await api.client.get("/api/my", headers={"Authorization": "session " + old})
+    assert res.status == 401  # a month on: sign in again
 
 
 async def test_tampered_user_is_rejected(api):

@@ -98,11 +98,11 @@ CREATE TABLE IF NOT EXISTS users (
     updated_at    TEXT NOT NULL
 );
 
--- Who came on which day (Tashkent time), through the bot or the Mini App: one row per person, day and way.
+-- Who came on which day (Tashkent time), through the bot, the Mini App or the website: one row per person, day and way.
 CREATE TABLE IF NOT EXISTS visits (
     day      TEXT NOT NULL,      -- YYYY-MM-DD
     user_id  INTEGER NOT NULL,
-    source   TEXT NOT NULL,      -- bot | app
+    source   TEXT NOT NULL,      -- bot | app | web (the website, signed in with Telegram)
     PRIMARY KEY (day, user_id, source)
 );
 
@@ -549,6 +549,12 @@ class Repo:
                 (user_id, username, tg_name, ts, ts),
             )
             return await self._one("SELECT * FROM users WHERE id=?", (user_id,))
+
+    async def visit(self, user_id: int, source: str) -> None:
+        """Today's visit of a known user (counted once a day): the website, where nothing else touches the profile."""
+        async with self.tx():
+            await self.db.execute("INSERT OR IGNORE INTO visits(day, user_id, source) VALUES (?,?,?)",
+                                  (today_local().isoformat(), user_id, source))
 
     async def get_user(self, user_id: int) -> dict[str, Any] | None:
         return await self._one("SELECT * FROM users WHERE id=?", (user_id,))
@@ -1807,9 +1813,10 @@ class Repo:
             "users": await self._scalar(f"SELECT COUNT(*) FROM users WHERE 1=1{skip_users}", ex),
             "new_today": await new(day(0)), "new_7": await new(day(6)), "new_30": await new(day(29)),
             "today": await came(day(0)), "today_bot": await came(day(0), source="bot"),
-            "today_app": await came(day(0), source="app"),
+            "today_app": await came(day(0), source="app"), "today_web": await came(day(0), source="web"),
             "yesterday": await came(day(1), day(1)),
             "d7": await came(day(6)), "d7_app": await came(day(6), source="app"),
+            "d7_web": await came(day(6), source="web"),
             "d30": await came(day(29)),
             "days": days,
             "since": since_row["d"] if since_row else None,  # counting started that day

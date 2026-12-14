@@ -208,7 +208,7 @@ async def test_seller_gets_payme_checkout(env):
     lid = made["id"]
     url = made["invoice_url"]
     assert url.startswith(payme.CHECKOUT + "/")
-    assert decode(url) == f"m=m-123;ac.order_id={lid};a={TIYIN};l=ru"
+    assert decode(url) == f"m=m-123;ac.order_id={lid};a={TIYIN};l=ru;c=https://t.me/repass_test_bot"  # back to the bot
     _, mine = await api.call("GET", "/api/my", SELLER)
     assert mine["items"][0]["can_pay"] is True
     # the bot's «Pay» sends a button to Payme instead of a Telegram invoice
@@ -217,7 +217,7 @@ async def test_seller_gets_payme_checkout(env):
     ctx = Ctx(h.repo, I18n(), h.cfg, {"id": SELLER, "lang": "uz"})
     await send_fee_invoice(h.bot, ctx, SELLER, await h.repo.get_listing(lid))
     button, = buttons_of(h.session.calls[-1])
-    assert "Payme" in button.text and decode(button.url).endswith(";l=uz")
+    assert "Payme" in button.text and decode(button.url).endswith(";l=uz;c=https://t.me/repass_test_bot")
 
 
 def test_checkout_url_in_the_sandbox():

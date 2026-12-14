@@ -583,6 +583,19 @@ async def test_blocked_before_is_found_when_a_message_fails(h):
     assert (await h.repo.get_listing(1))["status"] == LS.REMOVED
 
 
+async def test_never_started_is_not_taken_for_a_block(h):
+    """Signed in on the website and never opened the chat: a message that cannot go is no block, the listings stay."""
+    await choose_lang(h, SELLER, "uz")
+    await choose_lang(h, ADMIN, "ru")
+    await create_listing(h)
+    await h.repo.approve(1, ADMIN)
+    h.session.never_started.add(SELLER)
+    await h.send(ADMIN, "/promote")
+    done = texts(await h.click(ADMIN, "ad:promo!:0:0:"))
+    assert "Не доставлено: 1" in done and "заблокировал(а) бота" not in done
+    assert (await h.repo.get_listing(1))["status"] == LS.APPROVED
+
+
 async def test_other_club_membership_has_no_1fit_questions(h):
     """UFC Gym, Ozone, Fitness Embassy: no 1Fit tariff, installments, bonus days or suggested price."""
     await choose_lang(h, SELLER, "ru")
@@ -633,6 +646,7 @@ async def test_admin_sees_how_many_people_come(h, tmp_path):
     await choose_lang(h, ADMIN, "ru")
     v = await h.repo.visit_stats(exclude=h.cfg.admin_ids)
     assert (v["today"], v["today_bot"], v["today_app"], v["d7"], v["d7_app"]) == (3, 2, 2, 4, 2)
+    assert (v["today_web"], v["d7_web"]) == (0, 0)
     assert v["new_today"] == 3 and v["days"][3]["came"] == 1
     text = texts(await h.click(ADMIN, "ad:stats:0:0:"))
     assert "• сегодня: <b>3</b>\n   бот: 2\n   Mini App: 2" in text and "• за 7 дней: 4\n" in text

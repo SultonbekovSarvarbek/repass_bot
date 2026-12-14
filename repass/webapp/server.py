@@ -1,8 +1,11 @@
 """Telegram Mini App: one static page plus a JSON API.
 
 The API is a thin layer over ``Repo`` — the same rules as in the bot apply (who may do what,
-the listing fee before moderation, no contacts in descriptions). Every request is authenticated with the
-``initData`` string signed by Telegram; nothing else identifies the user.
+the listing fee before moderation, no contacts in descriptions). Every request is authenticated by Telegram:
+inside Telegram with the signed ``initData`` string (``Authorization: tma …``); in an ordinary browser the user
+signs in with the Telegram Login Widget (``POST /auth/telegram``, checked with the bot token) and gets a session
+token of ours (``Authorization: session …``). The same Telegram id either way: one account in the bot,
+the Mini App and on the website.
 """
 from __future__ import annotations
 
@@ -81,6 +84,9 @@ a {{ color: inherit; }} .langs {{ color: var(--muted); font-size: 14px; }}
 </style></head><body><main><p class="langs"><a href="?lang=ru">Русский</a> · <a href="?lang=uz">Ўзбекча</a></p>
 {body}</main></body></html>"""
 INIT_DATA_MAX_AGE = 24 * 3600  # seconds; Telegram re-signs initData on every launch
+LOGIN_MAX_AGE = 24 * 3600  # seconds: a Login Widget answer older than this is not taken
+SESSION_DAYS = 30  # a website session: then the user signs in with Telegram again
+LOGIN_FIELDS = frozenset({"id", "first_name", "last_name", "username", "photo_url", "auth_date", "hash"})
 SCREENSHOT_MAX_BYTES = 10 * 1024 * 1024
 MY_LIMIT = 100
 CATALOG_PAGE_MAX = 50
@@ -249,6 +255,8 @@ class WebApp:
         r.add_static("/clubs", STATIC_DIR / "clubs")  # the clubs' logos
         r.add_get("/offer", self.legal)  # opened in the browser: no Telegram login needed
         r.add_get("/terms", self.legal)
+        r.add_get("/auth/bot", self.auth_bot)  # the website's sign-in: no session yet
+        r.add_post("/auth/telegram", self.auth_telegram)
         r.add_get("/api/bootstrap", self.bootstrap)
         r.add_post("/api/lang", self.set_lang)
         r.add_get("/api/catalog", self.catalog)
@@ -303,6 +311,8 @@ class WebApp:
             return await handler(request)
         scheme, _, init_data = request.headers.get("Authorization", "").partition(" ")
         denied = ApiError(401, "unauthorized", self.i18n.t(None, "app.err.auth"))
+        if scheme.lower() == "session" and init_data:
+            return await self._web_request(request, handler, init_data, denied)
         if scheme.lower() != "tma" or not init_data:
             raise denied
         try:
@@ -319,6 +329,78 @@ class WebApp:
             # Opened before choosing a language in the chat: follow the Telegram client language
             # for this request only — the bot will still ask once.
             user = {**user, "lang": "uz" if tg_user.language_code == "uz" else "ru", "lang_guessed": True}
+        request[CTX] = Ctx(self.repo, self.i18n, self.cfg, user)
+        return await handler(request)
+
+    # ------------------------------------------------------------------ website sign-in
+    def _session_sig(self, payload: str) -> str:
+        key = hashlib.sha256(b"web-session:" + self.cfg.bot_token.encode()).digest()
+        return hmac.new(key, payload.encode(), hashlib.sha256).hexdigest()
+
+    def session_token(self, user_id: int, now: float | None = None) -> str:
+        """``id.expires.signature``: nothing stored on the server; a new bot token signs everyone out."""
+        expires = int((now if now is not None else datetime.now(timezone.utc).timestamp()) + SESSION_DAYS * 86400)
+        payload = f"{int(user_id)}.{expires}"
+        return f"{payload}.{self._session_sig(payload)}"
+
+    def session_user(self, token: str) -> int | None:
+        uid, _, rest = token.partition(".")
+        expires, _, sig = rest.partition(".")
+        if not (uid.isdigit() and expires.isdigit() and sig):
+            return None
+        if not hmac.compare_digest(sig, self._session_sig(f"{uid}.{expires}")):
+            return None
+        if int(expires) < datetime.now(timezone.utc).timestamp():
+            return None
+        return int(uid)
+
+    def check_login(self, data: dict[str, Any]) -> dict[str, Any] | None:
+        """The Login Widget's answer, checked as Telegram says: HMAC-SHA256 of the sorted fields, keyed with
+        SHA256(bot token). None when it is forged, too old or not what the widget sends."""
+        if not isinstance(data.get("hash"), str) or not set(data) <= LOGIN_FIELDS:
+            return None
+        if any(not isinstance(v, (str, int)) or isinstance(v, bool) for v in data.values()):
+            return None
+        check = "\n".join(f"{k}={data[k]}" for k in sorted(data) if k != "hash")
+        secret = hashlib.sha256(self.cfg.bot_token.encode()).digest()
+        if not hmac.compare_digest(data["hash"], hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()):
+            return None
+        try:
+            uid, auth_date = int(data["id"]), int(data["auth_date"])
+        except (KeyError, ValueError):
+            return None
+        age = datetime.now(timezone.utc).timestamp() - auth_date
+        if uid <= 0 or not -300 <= age <= LOGIN_MAX_AGE:
+            return None
+        return {**data, "id": uid}
+
+    async def auth_bot(self, request: web.Request) -> web.Response:
+        """The bot the Login Widget signs in with (its domain is set in @BotFather → /setdomain)."""
+        try:
+            username = (await self.bot.me()).username
+        except TelegramAPIError:
+            username = None
+        if not username:
+            raise ApiError(503, "unavailable", self.i18n.t(None, "app.err.network"))
+        return web.json_response({"bot": username}, headers={"Cache-Control": "no-store"})
+
+    async def auth_telegram(self, request: web.Request) -> web.Response:
+        tg_user = self.check_login(await self._json(request))
+        if tg_user is None:
+            raise ApiError(401, "unauthorized", self.i18n.t(None, "app.err.auth"))
+        full_name = " ".join(str(tg_user[k]) for k in ("first_name", "last_name") if tg_user.get(k))
+        await self.repo.touch_user(tg_user["id"], tg_user.get("username"), full_name, source="web")
+        return web.json_response({"token": self.session_token(tg_user["id"])}, headers={"Cache-Control": "no-store"})
+
+    async def _web_request(self, request: web.Request, handler, token: str, denied: ApiError):
+        uid = self.session_user(token)
+        user = await self.repo.get_user(uid) if uid else None
+        if user is None:
+            raise denied
+        await self.repo.visit(uid, "web")
+        if user["lang"] is None:  # never chose one in the chat: the browser's language, for this request only
+            accept = request.headers.get("Accept-Language", "").lower()
+            user = {**user, "lang": "uz" if accept.startswith("uz") else "ru", "lang_guessed": True}
         request[CTX] = Ctx(self.repo, self.i18n, self.cfg, user)
         return await handler(request)
 

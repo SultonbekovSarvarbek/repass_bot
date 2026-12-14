@@ -8,8 +8,8 @@ from typing import Any
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.base import BaseSession
-from aiogram.methods import EditMessageReplyMarkup, EditMessageText, SendMessage, SendPhoto, TelegramMethod
-from aiogram.types import Chat, Message, PhotoSize, Update
+from aiogram.methods import EditMessageReplyMarkup, EditMessageText, GetMe, SendMessage, SendPhoto, TelegramMethod
+from aiogram.types import Chat, Message, PhotoSize, Update, User
 
 from repass.app import create_dispatcher
 from repass.config import Config
@@ -24,11 +24,17 @@ class FakeSession(BaseSession):
         super().__init__()
         self.calls: list[TelegramMethod] = []
         self.blocked: set[int] = set()  # users who blocked the bot: a message to them fails
+        self.never_started: set[int] = set()  # signed in on the website, never opened the chat: the bot may not write
 
     async def make_request(self, bot: Bot, method: TelegramMethod, timeout: int | None = None) -> Any:
         if getattr(method, "chat_id", None) in self.blocked:
             from aiogram.exceptions import TelegramForbiddenError
             raise TelegramForbiddenError(method, "Forbidden: bot was blocked by the user")
+        if getattr(method, "chat_id", None) in self.never_started:
+            from aiogram.exceptions import TelegramForbiddenError
+            raise TelegramForbiddenError(method, "Forbidden: bot can't initiate conversation with a user")
+        if isinstance(method, GetMe):
+            return User(id=42, is_bot=True, first_name="Repass", username="repass_test_bot")
         self.calls.append(method)
         if isinstance(method, (SendMessage, SendPhoto)):
             photo = [PhotoSize(file_id=f"ph{next(_ids)}", file_unique_id="u", width=640, height=360)] \

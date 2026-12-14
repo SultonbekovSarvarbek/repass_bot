@@ -267,6 +267,9 @@ a.btn { text-decoration: none; }
 .empty { text-align: center; color: var(--hint); padding: 56px 24px 24px; }
 .empty .logo { margin: 0 auto 22px; }
 .empty .btn { margin-top: 18px; }
+/* The website (an ordinary browser): the Telegram sign-in and an in-page «Back» in place of Telegram's own. */
+.login { display: flex; justify-content: center; min-height: 48px; margin-top: 22px; }
+.webback { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 14px; padding: 8px 2px; font: 600 15px/1 var(--body); color: var(--text); }
 .done { text-align: center; padding: 40px 8px 8px; }
 .done .mark { width: 68px; height: 68px; margin: 0 auto 18px; border-radius: 50%; background: var(--green); color: var(--ink); display: grid; place-items: center; }
 .done .mark svg { width: 32px; height: 32px; stroke-width: 2.6; }
@@ -332,7 +335,23 @@ body.pushed #toast, body.typing #toast { bottom: calc(var(--safe-b) + 16px); }
 
 <script>
 "use strict";
-const tg = window.Telegram && window.Telegram.WebApp;
+// Inside Telegram: its WebApp object. In an ordinary browser (the website, signed in with Telegram) a stand-in
+// with the same calls: links open in a new tab, an invoice opens in Telegram, the rest does nothing.
+const TWA = window.Telegram && window.Telegram.WebApp;
+const IN_TG = !!(TWA && TWA.initData);
+const openTab = (url) => { window.open(url, "_blank", "noopener"); };
+const tg = IN_TG ? TWA : {
+  initData: "", openLink: openTab, openTelegramLink: openTab,
+  openInvoice() { throw new Error("not in Telegram"); },  // payInvoice then opens the t.me link in a new tab
+  isVersionAtLeast: () => false, BackButton: { show() {}, hide() {}, onClick() {} },
+};
+// The website's session (POST auth/telegram): kept in this browser until «Log out» or until it expires.
+const SESSION_KEY = "session";
+function session() { try { return localStorage.getItem(SESSION_KEY); } catch (e) { return null; } }
+function setSession(token) {
+  try { token ? localStorage.setItem(SESSION_KEY, token) : localStorage.removeItem(SESSION_KEY); } catch (e) { /* storage may be blocked */ }
+}
+const authHeader = () => (IN_TG ? "tma " + tg.initData : "session " + session());
 const $view = document.getElementById("view");
 const $tabs = document.getElementById("tabs");
 const $toast = document.getElementById("toast");
@@ -392,7 +411,7 @@ const dmy = (iso) => { const [y, m, d] = iso.split("-").map(Number); return d + 
 const city = (code) => T("city." + code);
 
 async function api(method, path, body) {
-  const opt = { method, headers: { Authorization: "tma " + tg.initData } };
+  const opt = { method, headers: { Authorization: authHeader() } };
   if (body instanceof FormData) opt.body = body;
   else if (body) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   let res, data = null;
@@ -400,6 +419,9 @@ async function api(method, path, body) {
     res = await fetch(new URL("api/" + path, document.baseURI), opt);
     data = await res.json();
   } catch (e) { /* network or non-JSON answer: handled below */ }
+  if (!IN_TG && res && res.status === 401) {  // expired or signed out: the sign-in takes the screen; the caller never hears back
+    setSession(null); login(); return new Promise(() => {});
+  }
   if (!res || !res.ok || !data) {
     const err = new Error((data && data.message) || T("app.err.network"));
     err.code = data && data.error; err.field = data && data.field; err.status = res && res.status;
@@ -487,7 +509,7 @@ function trackContact(id, action) {
   try {
     fetch(new URL("api/listings/" + id + "/contact", document.baseURI), {
       method: "POST", keepalive: true,
-      headers: { Authorization: "tma " + tg.initData, "Content-Type": "application/json" },
+      headers: { Authorization: authHeader(), "Content-Type": "application/json" },
       body: JSON.stringify({ action }),
     }).catch(() => {});
   } catch (e) { /* offline: the tap still works */ }
@@ -787,7 +809,10 @@ function render() {
   document.body.classList.toggle("pushed", S.stack.length > 0);
   try { S.stack.length ? tg.BackButton.show() : tg.BackButton.hide(); } catch (e) { /* older clients */ }
   drawTabs();
-  $view.replaceChildren(...[S.stack.length ? null : brand(), VIEWS[view.name](view, rev)].flat().filter(Boolean));  // views leave null for absent parts
+  // In the browser there is no Telegram «Back» button above the page: one in the page instead.
+  const webBack = !IN_TG && S.stack.length
+    ? h("button", { class: "webback", type: "button", onclick: back }, h("span", { "aria-hidden": "true" }, "‹"), T("app.back")) : null;
+  $view.replaceChildren(...[S.stack.length ? webBack : brand(), VIEWS[view.name](view, rev)].flat().filter(Boolean));  // views leave null for absent parts
   window.scrollTo(0, 0);
 }
 // Run an async load for the view that is on screen now; ignore the result if the user moved on.
@@ -1729,8 +1754,15 @@ function moreView() {
     h("div", { class: "stack" },
       h("button", { class: "btn ghost", type: "button", onclick: () => openDoc("offer") }, T("app.legal.offer_title")),
       h("button", { class: "btn ghost", type: "button", onclick: () => openDoc("terms") }, T("app.legal.terms_title"))),
+    ...(IN_TG ? [] : [  // the website: who is signed in, and «Log out»
+      h("h2", null, T("app.web.account")),
+      h("div", { class: "stack" },
+        h("p", { class: "note", style: "margin-top:0" }, T("app.web.signed_in") + (B.user && B.user.username ? " · @" + B.user.username : "")),
+        h("button", { class: "btn ghost", type: "button", onclick: logout }, T("app.web.logout"))),
+    ]),
   ];
 }
+function logout() { setSession(null); S.my = null; S.offers = null; S.deals = null; S.draft = null; S.stack = []; S.tab = "catalog"; login(); }
 
 const VIEWS = { deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, boost: boostView, pay: payView, more: moreView, alerts: alertsView };
 
@@ -1740,11 +1772,53 @@ function gate(lines, retry) {
   $view.replaceChildren(h("div", { class: "empty" }, logo(true), lines.map((x) => h("p", { style: "margin-bottom:8px" }, x)),
     retry ? h("button", { class: "btn ghost", type: "button", onclick: start }, "↻") : null));
 }
-async function start() {
-  if (!tg || !tg.initData) {
-    gate(["Откройте Repass внутри Telegram — через кнопку в чате с ботом.", "Repass иловасини Telegram ичида, бот билан чатдаги тугма орқали очинг."]);
+// The website: «Log in with Telegram» (Telegram's Login Widget; the bot's domain is set in @BotFather → /setdomain).
+// Telegram hands the page the signed user; the server checks it and answers with our session.
+let loginBusy = false;
+async function login() {
+  B = null;
+  document.body.classList.add("gate");
+  const box = h("div", { class: "login" }, spinner());
+  $view.replaceChildren(h("div", { class: "empty" }, logo(true),
+    h("p", { style: "margin-bottom:8px" }, SPLASH[splashLang()]),
+    h("p", { style: "margin-bottom:8px" }, splashLang() === "uz"
+      ? "Кириш учун Telegram орқали киринг: эълонлар бот, илова ва сайтда бир хил."
+      : "Войдите через Telegram: объявления те же, что в боте и в приложении."),
+    box));
+  let bot;
+  try { bot = (await (await fetch(new URL("auth/bot", document.baseURI))).json()).bot; } catch (e) { bot = null; }
+  if (!bot) {
+    gate(["Нет связи с сервером. Попробуйте ещё раз.", "Сервер билан алоқа йўқ. Қайтадан уриниб кўринг."], true);
     return;
   }
+  window.onTelegramAuth = async (user) => {
+    if (loginBusy) return;
+    loginBusy = true;
+    try {
+      const res = await fetch(new URL("auth/telegram", document.baseURI), {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(user) });
+      const data = await res.json();
+      if (!res.ok || !data.token) throw new Error(data.message || "");
+      setSession(data.token);
+      start();
+    } catch (e) {
+      toast(e.message || "Не удалось войти. Попробуйте ещё раз. · Кириб бўлмади. Қайтадан уриниб кўринг.", 4000);
+    } finally { loginBusy = false; }
+  };
+  const widget = document.createElement("script");
+  widget.async = true;
+  widget.src = "https://telegram.org/js/telegram-widget.js?22";
+  widget.setAttribute("data-telegram-login", bot);
+  widget.setAttribute("data-size", "large");
+  widget.setAttribute("data-radius", "12");
+  widget.setAttribute("data-userpic", "false");
+  widget.setAttribute("data-lang", splashLang());
+  widget.setAttribute("data-request-access", "write");  // so the bot may write: offers, moderation, alerts
+  widget.setAttribute("data-onauth", "onTelegramAuth(user)");
+  box.replaceChildren(widget);
+}
+async function start() {
+  if (!IN_TG && !session()) { login(); return; }
   $view.replaceChildren(splash());
   try {
     B = await api("GET", "bootstrap");
@@ -1776,7 +1850,7 @@ function applyTheme() {
     try { paint(); } catch (e) { /* older clients */ }
   }
 }
-if (tg) {
+if (IN_TG) {
   try {
     tg.ready(); tg.expand();
     tg.BackButton.onClick(back);

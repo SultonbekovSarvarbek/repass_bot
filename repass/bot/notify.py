@@ -28,8 +28,11 @@ class Notifier:
             return True
         except TelegramForbiddenError as e:  # blocked the bot: their listings go out of the catalog
             log.warning("notify user %s failed: %s", user_id, e)
-            from .blocked import take_down
-            await take_down(self, ctx, user_id)
+            # Only a block or a deleted account. Someone who signed in on the website and never opened the chat
+            # gets «bot can't initiate conversation»: they did not block anything, their listings stay.
+            if "blocked" in e.message or "deactivated" in e.message:
+                from .blocked import take_down
+                await take_down(self, ctx, user_id)
             return False
         except TelegramAPIError as e:  # user blocked the bot, etc. — never break the flow
             log.warning("notify user %s failed: %s", user_id, e)
