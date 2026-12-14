@@ -1208,5 +1208,6 @@
   "app.filters.pay": "Тўлов",
   "app.filters.reset": "Тозалаш",
   "app.filters.show": "Кўрсатиш",
-  "app.filters.close": "Ёпиш"
+  "app.filters.close": "Ёпиш",
+  "app.catalog.group_short": "Repass гуруҳи"
 }

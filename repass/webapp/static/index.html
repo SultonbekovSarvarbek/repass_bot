@@ -110,16 +110,20 @@ p { margin: 0; }
 .chip .n { opacity: 0.6; margin-left: 5px; }
 .chip .clogo { width: 18px; height: 18px; margin: -3px 6px -3px -6px; vertical-align: middle; }
 /* drawn icons (Lucide) in place of the emoji of the texts: the size of the text, a little space after */
+.ilabel { min-width: 0; }
+.empty .btn { padding-left: 14px; padding-right: 14px; }  /* «Tell me about new ones» in one line on a phone */
 svg.ico { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; margin-right: 0.4em; }
 .btn svg.ico, .chip svg.ico { margin-right: 0.45em; }
-/* the catalog's filters: one row — the club, the city, the payment; each shows what is chosen and opens the panel */
-.fbar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 12px; }
-.fbar .fsel { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 10px 10px 10px 14px; border-radius: 999px;
-  background: var(--card); font-size: 13.5px; font-weight: 600; text-align: left; box-shadow: inset 0 0 0 1.5px var(--line); }
-.fbar .fsel .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fbar .fsel svg { width: 16px; height: 16px; flex: none; opacity: 0.7; }
-.fbar .fsel .clogo { width: 18px; height: 18px; flex: none; margin: -2px 0; }
-.fbar .fsel[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+/* the catalog's filters: one row — the «Filters» button, then the filters on as chips (× takes one off); a panel from the right */
+.fbar { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px 12px; padding: 2px 16px; scrollbar-width: none; align-items: center; }
+.fbar::-webkit-scrollbar { display: none; }
+.fbar .fbtn { flex: none; display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 999px; background: var(--card);
+  font-size: 14.5px; font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--line); }
+.fbar .fbtn svg { width: 17px; height: 17px; }
+.fbar .fbtn .cnt { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--on-accent);
+  font-size: 12px; line-height: 20px; text-align: center; }
+.fbar .chip { display: inline-flex; align-items: center; }
+.fbar .chip svg { width: 15px; height: 15px; margin-left: 6px; opacity: 0.75; }
 .drawer-bg { position: fixed; inset: 0; z-index: 50; background: rgba(0, 8, 20, 0.55); opacity: 0; transition: opacity 0.2s; }
 .drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 51; width: min(86vw, 380px); display: flex; flex-direction: column;
   background: var(--page); box-shadow: -8px 0 30px rgba(0, 0, 0, 0.3); transform: translateX(100%); transition: transform 0.22s ease-out; }
@@ -603,7 +607,11 @@ function iconize(root) {
     const m = n.data.match(EMOJI_RE);
     const name = EMOJI_ICONS[m[1]] || EMOJI_ICONS[m[1] + "\uFE0F"];
     n.data = n.data.slice(m[0].length);
-    n.parentNode.insertBefore(icon(name, "ico"), n);
+    // the icon and its words as one piece: in a flex button they stay together, centred, the words wrap after the icon
+    const label = document.createElement("span");
+    label.className = "ilabel";
+    n.parentNode.insertBefore(label, n);
+    label.append(icon(name, "ico"), n);
   }
 }
 
@@ -1191,14 +1199,14 @@ function catalogView(view, rev) {
   const head = h("div", { class: "titlebar" }, h("h1", null, T("app.catalog.title")), langSwitch());
   if (!c.loaded) {
     load(rev, fetchCatalog(true), render);
-    return [head, filterBar(c), groupLink(), nutrTile(), skeletonRows()];
+    return [head, filterBar(c), nutrTile(), skeletonRows()];
   }
   const filters = filterBar(c);
   // «Tell me when one appears»: opens with the club and the city of the filter.
   const alertBtn = (ghost) => h("button", { class: ghost ? "btn ghost" : "btn", type: "button",
     onclick: () => go({ name: "alerts", club: c.club, city: c.city }) }, "🔔 " + T("app.alerts.btn"));
   if (!c.items.length) {
-    return [head, filters, groupLink(), nutrTile(), h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), alertBtn(), operatorBtn())];
+    return [head, filters, nutrTile(), h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), alertBtn(), operatorBtn())];
   }
   const more = c.items.length < c.total
     ? h("button", { class: "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => { await fetchCatalog(false); render(); }) }, T("app.catalog.more"))
@@ -1207,7 +1215,7 @@ function catalogView(view, rev) {
   // The VIP block: paid, above the list whatever the filter.
   const vip = (c.vip || []).length ? h("div", null, h("h2", null, "⭐ " + T("app.catalog.vip")), h("div", { class: "stack", style: "margin-bottom:18px" },
     c.vip.map((l) => { const row = listingRow(l, () => go({ name: "listing", id: l.id })); row.classList.add("vip"); return row; }))) : null;
-  return [head, filters, groupLink(), nutrTile(), vip, h("div", { class: "stack" }, rows, more, alertBtn(true))];
+  return [head, filters, nutrTile(), vip, h("div", { class: "stack" }, rows, more, alertBtn(true))];
 }
 
 /* ---------------------------------------------------------------- catalog filters */
@@ -1218,19 +1226,18 @@ function applyFilters(c, next) {
   c.club = next.club; c.city = next.city; c.pay = next.pay; c.loaded = false; render();
 }
 function filterBar(c) {
-  // nothing chosen: the filter's name; chosen: what is chosen, the button lit
-  const clubName = ((B.vars.clubs || []).find((x) => x.code === c.club) || { name: c.club }).name;
-  const payKey = c.pay ? (PAY_FILTERS.find(([code]) => code === c.pay) || [])[1] : null;
-  const sel = (section, chosen, logo) => {
-    const label = chosen || T("app.filters." + section);
-    return h("button", { class: "fsel", type: "button", "aria-haspopup": "dialog", "aria-pressed": String(!!chosen),
-      "aria-label": T("app.filters." + section) + (chosen ? ": " + chosen : ""), onclick: () => openFilters(c, section) },
-      logo || null, h("span", { class: "t" }, label), icon("chevron-down"));
-  };
+  const on = [
+    c.club ? [((B.vars.clubs || []).find((x) => x.code === c.club) || { name: c.club }).name, { ...c, club: "" }, clubLogo(c.club)] : null,
+    c.city ? [city(c.city), { ...c, city: "" }] : null,
+    c.pay ? [T(PAY_FILTERS.find(([code]) => code === c.pay)[1]), { ...c, pay: "" }] : null,
+  ].filter(Boolean);
   return h("div", { class: "fbar" },
-    sel("club", c.club ? clubName : "", c.club ? clubLogo(c.club) : null),
-    sel("city", c.city ? city(c.city) : ""),
-    sel("pay", payKey ? T(payKey).replace(EMOJI_RE, "") : ""));
+    h("button", { class: "fbtn", type: "button", "aria-haspopup": "dialog", onclick: () => openFilters(c) },
+      icon("sliders-horizontal"), T("app.filters.title"), on.length ? h("span", { class: "cnt num" }, on.length) : null),
+    B.group_url ? h("button", { class: "fbtn", type: "button", "aria-label": T("app.more.group"), onclick: openGroup },
+      icon("users"), T("app.catalog.group_short")) : null,
+    on.map(([label, next, logo]) => h("button", { class: "chip", type: "button", "aria-pressed": "true", "aria-label": label + " ✕",
+      onclick: () => applyFilters(c, next) }, logo || null, label, icon("x"))));
 }
 function openFilters(c, section) {
   const draft = { club: c.club || "", city: c.city || "", pay: c.pay || "" };

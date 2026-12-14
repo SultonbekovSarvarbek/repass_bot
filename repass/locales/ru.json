@@ -1208,5 +1208,6 @@
   "app.filters.pay": "Оплата",
   "app.filters.reset": "Сбросить",
   "app.filters.show": "Показать",
-  "app.filters.close": "Закрыть"
+  "app.filters.close": "Закрыть",
+  "app.catalog.group_short": "Группа Repass"
 }
