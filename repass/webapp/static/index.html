@@ -273,16 +273,67 @@ a.btn { text-decoration: none; }
 .nutr-tile { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 16px; margin: 0 0 14px; text-align: left;
   box-shadow: inset 0 0 0 1.5px var(--accent); }
 .nutr-tile:active { opacity: 0.6; }
-.nutr-tile .emoji { font-size: 30px; line-height: 1; flex: none; }
+.nutr-tile .thumb { width: 56px; height: 56px; border-radius: 14px; object-fit: cover; flex: none; background: var(--page); }
 .nutr-tile .grow { flex: 1; min-width: 0; }
 .nutr-tile .t { font-weight: 700; }
 .nutr-tile .s { color: var(--hint); font-size: 13.5px; margin-top: 2px; }
 .badge.soon { background: var(--accent); color: var(--on-accent); font-weight: 700; }
 .item .desc { color: var(--hint); font-size: 13.5px; margin-top: 4px; }
+/* a program: its photo on top, the ticket below (no notch at the top: the photo is there) */
+.nutr-item { display: block; width: 100%; padding: 0; overflow: hidden; text-align: left; }
+.nutr-item:active { opacity: 0.6; }
+.nutr-item > img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; background: var(--page); }
+.nutr-item .item .price::before { display: none; }
+.nutr-photo { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: 18px; background: var(--card); }
+.photo-note { font-size: 12px; color: var(--hint); margin: 6px 4px 14px; }
+/* 3 / 7 / 14 days: the days on top, the discount small below; never wrapped, all three the same height */
+.seg.days { border-radius: 16px; }
+.seg.days button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  padding: 8px 4px; border-radius: 12px; line-height: 1.2; white-space: nowrap; }
+.seg.days small { font-size: 12px; font-weight: 500; opacity: 0.7; }
 .hero .total { font-size: 14.5px; font-weight: 500; margin-top: 6px; }
 .hero .badge.soon { background: var(--ink); color: var(--green); }
 .nutr-lines { padding: 6px 16px; }
 .nutr-lines p { margin: 8px 0; }
+/* The admins' statistics of «Питание»: the key numbers as tiles, the funnel as bars, tables */
+.st-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.st-filters .seg { background: var(--card); }
+.st-hero { padding: 18px 18px 16px; margin-bottom: 10px; }
+.st-hero .k { font-size: 13.5px; color: var(--hint); }
+.st-hero .v { font: 700 48px/1.05 var(--display); letter-spacing: -0.03em; margin: 6px 0 4px; font-variant-numeric: tabular-nums; }
+.st-hero .s { font-size: 12.5px; color: var(--hint); }
+.st-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.st-tile { padding: 14px 14px 13px; min-width: 0; }
+.st-tile .k { font-size: 12.5px; color: var(--hint); min-height: 2.6em; }
+.st-tile .v { font: 700 26px/1.1 var(--display); letter-spacing: -0.02em; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.st-tile .v small { font: 500 13px var(--body); color: var(--hint); letter-spacing: 0; margin-left: 4px; }
+.st-tile .s { font-size: 12px; color: var(--hint); margin-top: 2px; }
+.st-warn { padding: 12px 14px; margin-bottom: 10px; background: var(--bad-tint); font-size: 13.5px; }
+.meters { padding: 6px 16px; }
+.meter { padding: 10px 0; }
+.meter + .meter { border-top: 1px solid var(--line); }
+.meter .top { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
+.meter .top b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.meter .bar { height: 8px; border-radius: 999px; background: var(--line); margin-top: 7px; overflow: hidden; }
+.meter .bar i { display: block; height: 100%; min-width: 0; border-radius: 999px; background: var(--mark); }
+.meter .sub { font-size: 12px; color: var(--hint); margin-top: 4px; }
+.st-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.st-table th, .st-table td { padding: 11px 8px; text-align: right; font-variant-numeric: tabular-nums; }
+.st-table th:first-child, .st-table td:first-child { text-align: left; padding-left: 16px; }
+.st-table th:last-child, .st-table td:last-child { padding-right: 16px; }
+.st-table th { font-size: 12px; font-weight: 500; color: var(--hint); }
+.st-table tr + tr td, .st-table tbody tr:first-child td { border-top: 1px solid var(--line); }
+.st-person, .st-lead { padding: 13px 16px; }
+.st-person .name, .st-lead .name { font-weight: 600; overflow-wrap: anywhere; }
+.st-person .name small, .st-lead .name small { font-weight: 400; color: var(--hint); margin-left: 6px; }
+.st-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+.st-counts div { background: var(--page); border-radius: 12px; padding: 7px 4px 6px; text-align: center; }
+.st-counts b { display: block; font: 700 17px/1.1 var(--display); font-variant-numeric: tabular-nums; }
+.st-counts span { display: block; font-size: 10.5px; color: var(--hint); margin-top: 3px; line-height: 1.2; }
+.st-meta { font-size: 12.5px; color: var(--hint); margin-top: 8px; }
+.st-person .row2 { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.st-lead .line { font-size: 14px; margin-top: 4px; }
+.st-lead a { color: inherit; }
 .webback { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 14px; padding: 8px 2px; font: 600 15px/1 var(--body); color: var(--text); }
 .done { text-align: center; padding: 40px 8px 8px; }
 .done .mark { width: 68px; height: 68px; margin: 0 auto 18px; border-radius: 50%; background: var(--green); color: var(--ink); display: grid; place-items: center; }
@@ -1022,30 +1073,31 @@ function catalogView(view, rev) {
 // Opening the section, a program looked at, «Order» pressed and the request are the funnel the admins read.
 function nutrTile() {
   return h("button", { class: "card nutr-tile", type: "button", onclick: () => go({ name: "nutrition" }) },
-    h("span", { class: "emoji", "aria-hidden": "true" }, "🥗"),
+    h("img", { class: "thumb", src: foodPhoto("cover"), alt: "", width: 56, height: 56, loading: "lazy", decoding: "async" }),
     h("div", { class: "grow" }, h("div", { class: "t" }, T("app.nutr.tile")), h("div", { class: "s" }, T("app.nutr.tile_sub"))),
     h("span", { class: "badge soon", style: "margin-top:0" }, T("app.nutr.soon")));
 }
 const nutrName = (code) => T("nutr.p." + code + ".name");
+const foodPhoto = (code) => new URL("food/" + code + ".jpg", document.baseURI).href;  // illustrations, not the real food yet
 const perDayUnit = () => T("app.nutr.per_day", { price: "" }).trim();
 // 3 / 7 / 14 days: the totals on screen change in place (a full render would scroll the page to the top).
 function nutrDaysSeg(onChange) {
-  const seg = h("div", { class: "seg", role: "group", "aria-label": T("app.nutr.term") }, S.nutr.days.map((x) =>
+  const seg = h("div", { class: "seg days", role: "group", "aria-label": T("app.nutr.term") }, S.nutr.days.map((x) =>
     h("button", { type: "button", "aria-pressed": String(S.nutrDays === x.days), onclick: () => {
       S.nutrDays = x.days;
       seg.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(S.nutr.days[i].days === x.days)));
       onChange();
-    } }, T("app.nutr.days", { days: x.days }) + (x.discount ? " · −" + x.discount + "%" : ""))));
+    } }, h("span", null, T("app.nutr.days", { days: x.days })),
+      h("small", null, x.discount ? "−" + x.discount + "%" : "\u00a0"))));  // an empty line keeps the heights equal
   return seg;
 }
-const nutrTotal = (p) => {
-  const pr = p.prices[S.nutrDays];
-  return T("app.nutr.total", { days: S.nutrDays, total: money(pr.total) }) + (pr.discount ? " · " + T("app.nutr.discount", { pct: pr.discount }) : "");
-};
+// The discount is on the days' button: the total alone here.
+const nutrTotal = (p) => T("app.nutr.total", { days: S.nutrDays, total: money(p.prices[S.nutrDays].total) });
 const nutrProgram = (code) => S.nutr && S.nutr.programs.find((p) => p.code === code);
 
 function nutritionView(view, rev) {
-  const head = [h("h1", null, "🥗 " + T("app.nutr.title")), h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.nutr.intro"))];
+  const head = [h("h1", null, "🥗 " + T("app.nutr.title")), h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.nutr.intro") + " " + T("app.nutr.photo_note") + "."),
+    B.is_admin ? h("button", { class: "btn ghost", type: "button", style: "margin-bottom:14px", onclick: () => go({ name: "nstats" }) }, T("app.nst.entry")) : null];
   if (!view.data) {  // fetched on every visit: opening the section is the funnel's first step
     load(rev, api("GET", "nutrition"), (data) => { S.nutr = view.data = data; render(); });
     return [...head, skeletonRows()];
@@ -1054,14 +1106,15 @@ function nutritionView(view, rev) {
   const rows = S.nutr.programs.map((p) => {
     const total = h("div", { class: "sub" }, nutrTotal(p));
     totals.push([total, p]);
-    return h("button", { class: "card item", type: "button", onclick: () => go({ name: "nprog", code: p.code }) },
-      h("div", { class: "main" },
+    return h("button", { class: "card nutr-item", type: "button", onclick: () => go({ name: "nprog", code: p.code }) },
+      h("img", { src: foodPhoto(p.code), alt: nutrName(p.code), width: 720, height: 405, loading: "lazy", decoding: "async" }),
+      h("div", { class: "item" }, h("div", { class: "main" },
         h("div", { class: "title" }, nutrName(p.code)),
         h("div", { class: "sub" }, T("app.nutr.kcal", { kcal: money(p.kcal), meals: p.meals })),
         h("div", { class: "desc" }, T("nutr.p." + p.code + ".desc")),
         total,
         h("span", { class: "badge soon" }, T("app.nutr.soon"))),
-      h("div", { class: "price num" }, money(p.prices[S.nutrDays].per_day), h("small", null, perDayUnit())));
+      h("div", { class: "price num" }, money(p.prices[S.nutrDays].per_day), h("small", null, perDayUnit()))));
   });
   const seg = nutrDaysSeg(() => totals.forEach(([el, p]) => { el.textContent = nutrTotal(p); }));
   return [...head, h("div", { class: "card", style: "margin-bottom:14px" }, h("div", { class: "field" }, h("span", null, T("app.nutr.term")), seg)),
@@ -1088,6 +1141,8 @@ function nprogView(view, rev) {
   const lines = (text) => h("div", { class: "card nutr-lines" }, text.split("\n").map((x) => h("p", null, x)));
   return [
     h("h1", null, nutrName(p.code)),
+    h("img", { class: "nutr-photo", src: foodPhoto(p.code), alt: nutrName(p.code), width: 720, height: 720, decoding: "async" }),
+    h("p", { class: "photo-note" }, T("app.nutr.photo_note")),
     h("div", { class: "card hero" }, h("div", { class: "label" }, T("app.nutr.kcal", { kcal: money(p.kcal), meals: p.meals })), perDay, total,
       h("span", { class: "badge soon" }, T("app.nutr.soon"))),
     h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "field" }, h("span", null, T("app.nutr.term")), seg)),
@@ -1153,6 +1208,87 @@ function nthanksView() {
     h("p", null, T("app.nutr.thanks")),
     h("p", { class: "note" }, T("app.nutr.thanks_note")),
     h("button", { class: "btn", type: "button", onclick: () => switchTab("catalog") }, T("app.nutr.to_catalog")))];
+}
+
+/* ---------------------------------------------------------------- nutrition statistics (admins) */
+// The same numbers as /admin → «🥗 Питание» in the bot, as blocks: the key numbers as tiles, the funnel as bars,
+// the programs as a table, who came and the latest requests as cards. The server checks the admin again.
+const pct = (part, whole) => (whole ? (Math.round((part * 1000) / whole) / 10).toString().replace(".", ",") + "%" : "—");
+function fmtWhen(iso) {
+  const d = new Date(iso), p = (n) => String(n).padStart(2, "0");
+  return p(d.getDate()) + "." + p(d.getMonth() + 1) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+}
+function meter(label, value, share, sub, title) {  // a name, its figure, a bar; the bar's width is its share
+  return h("div", { class: "meter", title: title || label + ": " + value },
+    h("div", { class: "top" }, h("span", null, label), h("b", null, value)),
+    h("div", { class: "bar", role: "img", "aria-label": label + ": " + value }, h("i", { style: "width:" + Math.max(0, Math.min(100, share * 100)) + "%" })),
+    sub ? h("div", { class: "sub" }, sub) : null);
+}
+function nstatsView(view, rev) {
+  view.period = view.period || "7";
+  view.lang = view.lang || "";
+  const head = h("h1", null, T("app.nst.title"));
+  const refilter = (key, value) => { view[key] = value; view.data = null; render(); };
+  const segOf = (key, items) => h("div", { class: "seg mini", role: "group" }, items.map(([code, label]) =>
+    h("button", { type: "button", "aria-pressed": String(view[key] === code), onclick: () => refilter(key, code) }, label)));
+  const filters = h("div", { class: "st-filters" },
+    segOf("period", ["1", "7", "30", "all"].map((p) => [p, T("app.nst.p." + p)])),
+    segOf("lang", [["", T("app.nst.lang_all")], ["ru", "RU"], ["uz", "UZ"]]));
+  const query = () => "admin/nutrition?period=" + view.period + "&lang=" + view.lang;
+  if (!view.data) {
+    load(rev, api("GET", query()), (data) => { view.data = data; render(); });
+    return [head, filters, skeletonRows(2)];
+  }
+  const d = view.data;
+  const [opened, viewed, clicked, sent] = d.steps;
+  const keys = ["opened", "viewed", "clicked", "leads"];
+  const tile = (step, i) => h("div", { class: "card st-tile" },
+    h("div", { class: "k" }, T("app.nst.k." + keys[i])),
+    h("div", { class: "v" }, money(step.people), h("small", null, T("app.nst.people_n"))),
+    h("div", { class: "s" }, i === 3 ? T("app.nst.leads_n", { n: d.leads_total }) : T("app.nst.times", { n: money(step.times) })));
+  const funnel = h("div", { class: "card meters" }, d.steps.map((step, i) => meter(
+    T("app.nst.k." + keys[i]), money(step.people) + " · " + pct(step.people, opened.people), opened.people ? step.people / opened.people : 0,
+    i ? T("app.nst.of_prev", { pct: pct(step.people, d.steps[i - 1].people) }) : null)));
+  const programs = h("div", { class: "card", style: "overflow-x:auto" }, h("table", { class: "st-table" },
+    h("thead", null, h("tr", null, ["program", "viewed", "clicked", "leads"].map((c) => h("th", { scope: "col" }, T("app.nst.col." + c))))),
+    h("tbody", null, d.programs.map((p) => h("tr", null, h("td", null, nutrName(p.code)), h("td", null, p.viewed), h("td", null, p.clicked), h("td", null, h("b", null, p.leads)))))));
+  const shareList = (rows, label) => h("div", { class: "card meters" }, rows.map((r) => meter(label(r), String(r.n) + " · " + pct(r.n, d.leads_total), d.leads_total ? r.n / d.leads_total : 0)));
+  const ab = d.ab ? [h("h2", null, T("app.nst.ab", { pct: d.ab_discount })), h("div", { class: "st-grid" }, d.variants.map((v) => h("div", { class: "card st-tile" },
+    h("div", { class: "k" }, T("app.nst.ab_group", { v: v.variant.toUpperCase() })),
+    h("div", { class: "v" }, pct(v.leads, v.opened)),
+    h("div", { class: "s" }, T("app.nst.ab_line", { opened: v.opened, leads: v.leads })))))] : [];
+  const counts = (r) => h("div", { class: "st-counts" }, [["opened", "🚪"], ["viewed", "👀"], ["clicked", "🛒"], ["leads", "✅"]].map(([k, e]) =>
+    h("div", { title: T("app.nst.c." + k) }, h("b", null, r[k]), h("span", null, e + " " + T("app.nst.c." + k)))));
+  const person = (r) => h("div", { class: "card st-person" },
+    h("div", { class: "row2" },
+      h("div", { class: "name" }, r.name || "id " + r.user_id, r.username ? h("small", null, "@" + r.username) : null),
+      r.username ? h("button", { class: "btn small ghost", type: "button", onclick: () => openTg(r.username) }, T("app.nst.write")) : null),
+    counts(r),
+    h("div", { class: "st-meta" }, (r.programs.length ? r.programs.map(nutrName).join(", ") + " · " : "") + T("app.nst.last", { when: fmtWhen(r.last_at) })));
+  const morePeople = d.people.items.length < d.people.total ? h("button", { class: "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => {
+    const next = await api("GET", query() + "&offset=" + d.people.items.length);
+    d.people.items = d.people.items.concat(next.people.items); render();
+  }) }, T("app.nst.more")) : null;
+  const leadCard = (x) => h("div", { class: "card st-lead" },
+    h("div", { class: "name" }, "№" + x.id + " · " + x.name, h("small", null, fmtWhen(x.created_at) + " · " + T("app.nst.source." + x.source))),
+    h("div", { class: "line" }, h("a", { href: "tel:" + x.phone }, x.phone)),
+    h("div", { class: "line" }, nutrName(x.program) + " · " + T("app.nutr.days", { days: x.days }) + " · " + money(x.total) + " " + T("app.sum")),
+    h("div", { class: "st-meta" }, [T("nutr.district." + x.district), T("nutr.time." + x.delivery_time), T("nutr.pay." + x.payment_pref)].join(" · ")),
+    x.allergies ? h("div", { class: "st-meta" }, "⚠️ " + x.allergies) : null);
+  return [head, filters,
+    opened.people < d.min_views ? h("div", { class: "card st-warn" }, "⚠️ " + T("app.nst.few", { n: d.min_views })) : null,
+    h("div", { class: "card st-hero" }, h("div", { class: "k" }, T("app.nst.conversion")), h("div", { class: "v" }, pct(sent.people, opened.people)),
+      h("div", { class: "s" }, T("app.nst.scale"))),
+    h("div", { class: "st-grid" }, d.steps.map(tile)),
+    h("h2", null, T("app.nst.funnel")), funnel,
+    h("h2", null, T("app.nst.programs")), programs,
+    h("h2", null, T("app.nst.prefs_pay")), d.leads_total ? shareList(d.payments, (r) => T("nutr.pay." + r.code)) : h("p", { class: "note" }, T("app.nst.no_leads")),
+    h("h2", null, T("app.nst.prefs_days")), d.leads_total ? shareList(d.days, (r) => T("app.nutr.days", { days: r.days })) : h("p", { class: "note" }, T("app.nst.no_leads")),
+    ...ab,
+    h("h2", null, T("app.nst.people") + " · " + d.people.total), h("div", { class: "stack" }, d.people.items.map(person), morePeople),
+    h("h2", null, T("app.nst.leads")), d.leads.length ? h("div", { class: "stack" }, d.leads.map(leadCard)) : h("p", { class: "note" }, T("app.nst.no_leads")),
+    h("p", { class: "note", style: "margin:16px 4px" }, T("app.nst.csv_hint")),
+  ];
 }
 
 /* ---------------------------------------------------------------- alerts */
@@ -1897,6 +2033,7 @@ function openDoc(name) {
 const docLink = (name, key) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); openDoc(name); } }, T(key));
 function moreView() {
   return [
+    B.is_admin ? h("button", { class: "btn ghost", type: "button", style: "margin-bottom:8px", onclick: () => go({ name: "nstats" }) }, T("app.nst.entry")) : null,
     h("h2", { style: "margin-top:0" }, T("app.more.how")),
     h("div", { class: "card" }, h("ol", { class: "steps" }, ["1", B.vars.auto_price ? "price" : null, "2", "3", "4", "pay", "5", "6"].filter(Boolean).map((i) => h("li", null, T("app.how." + i))))),
     h("p", { class: "note" }, T("app.how.note1")),
@@ -1919,7 +2056,7 @@ function moreView() {
 function logout() { setSession(null); S.my = null; S.offers = null; S.deals = null; S.draft = null; S.stack = []; S.tab = "catalog"; login(); }
 
 const VIEWS = { deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, boost: boostView, pay: payView, more: moreView, alerts: alertsView,
-  nutrition: nutritionView, nprog: nprogView, nlead: nleadView, nthanks: nthanksView };
+  nutrition: nutritionView, nprog: nprogView, nlead: nleadView, nthanks: nthanksView, nstats: nstatsView };
 
 /* ---------------------------------------------------------------- start */
 function gate(lines, retry) {
@@ -1994,6 +2131,7 @@ async function start() {
   else if (linked > 0) S.stack = [{ name: "listing", id: linked }];
   else if (query.get("alerts")) S.stack = [{ name: "alerts" }];
   else if (query.get("nutrition")) S.stack = [{ name: "nutrition" }];  // a link to the «Питание» section
+  else if (query.get("nstats") && B.is_admin) S.stack = [{ name: "nstats" }];  // the bot's «Open the statistics»
   render();
 }
 // Brand colours for the page and for Telegram's own chrome around it; follows the user's light/dark theme.

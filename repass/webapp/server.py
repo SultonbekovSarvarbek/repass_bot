@@ -35,7 +35,7 @@ from ..bot import boosts
 from ..bot import offers as offer_msgs
 from ..bot import safe as safe_msgs
 from ..bot.payments import announce_awaiting, announce_paid, announce_refunded, fee_invoice_link
-from ..bot.nutrition import nutrition_lead_note
+from ..bot.nutrition import MIN_VIEWS, PEOPLE_PAGE, nutrition_lead_note, parse_filter, since_of
 from ..bot.ui import btn, kb, price_advice
 from ..config import Config
 from .. import nutrition as nutr
@@ -256,6 +256,7 @@ class WebApp:
         r = app.router
         r.add_get("/", self.index)
         r.add_static("/clubs", STATIC_DIR / "clubs")  # the clubs' logos
+        r.add_static("/food", STATIC_DIR / "nutrition")  # «Питание»: a photo of each program's day, for illustration
         r.add_get("/offer", self.legal)  # opened in the browser: no Telegram login needed
         r.add_get("/terms", self.legal)
         r.add_get("/auth/bot", self.auth_bot)  # the website's sign-in: no session yet
@@ -288,6 +289,7 @@ class WebApp:
         r.add_get("/api/nutrition", self.nutrition)
         r.add_post("/api/nutrition/event", self.nutrition_event)
         r.add_post("/api/nutrition/leads", self.nutrition_lead)
+        r.add_get("/api/admin/nutrition", self.admin_nutrition)  # the admins' statistics page
         if self.cfg.payme_enabled:
             r.add_post("/payme", self.payme_rpc)  # Payme's own Basic auth, not initData
         return app
@@ -490,6 +492,7 @@ class WebApp:
             "support_url": self.cfg.support_url,
             "group_url": self.cfg.group_url,  # the official Telegram group; empty: not shown
             "cities": list(CITIES),
+            "is_admin": ctx.user_id in self.cfg.admin_ids,  # the statistics page; the API checks it again
             "user": {"name": ctx.user.get("contact_name") or ctx.user.get("tg_name") or "",
                      "phone": ctx.user.get("contact_phone") or "", "username": ctx.user.get("username") or ""},
             "limits": {
@@ -670,6 +673,41 @@ class WebApp:
                                             variant=variant, program=program.code, days=days)
         await self.notifier.admins(ctx, lambda a: nutrition_lead_note(a, lead, ctx.user))
         return web.json_response({"ok": True, "id": lead["id"], "total": p["total"]}, status=201)
+
+    async def admin_nutrition(self, request: web.Request) -> web.Response:
+        """«Питание»'s statistics for the admins' page: the funnel (people and every tap), by program, what people
+        prefer, the price groups, who came (a page of people) and the latest requests. The admins' own taps are not counted."""
+        ctx = request[CTX]
+        if ctx.user_id not in self.cfg.admin_ids:
+            raise ApiError(403, "forbidden", ctx.t("app.err.forbidden"))
+        period, lang = parse_filter(f'{request.query.get("period", "")}.{request.query.get("lang", "")}')
+        try:
+            offset = max(0, int(request.query.get("offset", "0")))
+        except ValueError:
+            raise ApiError(400, "bad_request", "Bad request") from None
+        since, lang_or_none, exclude = since_of(period), lang or None, self.cfg.admin_ids
+        f = await self.repo.nutrition_funnel(since, lang_or_none, exclude)
+        leads = await self.repo.nutrition_leads(since, lang_or_none, exclude)
+        people, people_total = await self.repo.nutrition_people(since, lang_or_none, exclude, PEOPLE_PAGE, offset)
+        return web.json_response({
+            "period": period, "lang": lang, "min_views": MIN_VIEWS, "ab": self.cfg.nutrition_ab or "b" in f["by_variant"],
+            "ab_discount": nutr.AB_DISCOUNT,
+            "steps": [{"event": e, "people": f["steps"].get(e, 0), "times": f["times"].get(e, 0)} for e in nutr.FUNNEL],
+            "leads_total": f["leads"],
+            "programs": [{"code": c, "viewed": f["by_program"].get(c, {}).get(nutr.E_VIEWED, 0),
+                          "clicked": f["by_program"].get(c, {}).get(nutr.E_CLICKED, 0),
+                          "leads": f["leads_by_program"].get(c, 0)} for c in nutr.PROGRAMS],
+            "payments": [{"code": k, "n": sum(1 for x in leads if x["payment_pref"] == k)} for k in nutr.PAYMENTS],
+            "days": [{"days": d, "n": sum(1 for x in leads if x["days"] == d)} for d in nutr.DAYS],
+            "variants": [{"variant": v, "opened": f["by_variant"].get(v, {}).get(nutr.E_OPENED, 0),
+                          "leads": f["by_variant"].get(v, {}).get(nutr.E_LEAD, 0)} for v in nutr.VARIANTS],
+            "people": {"total": people_total, "offset": offset, "size": PEOPLE_PAGE, "items": [
+                {"user_id": r["user_id"], "name": r["tg_name"] or "", "username": r["username"] or "",
+                 "opened": r["opened"], "viewed": r["viewed"], "clicked": r["clicked"], "leads": r["leads"],
+                 "programs": [c for c in (r["programs"] or "").split(",") if c], "last_at": r["last_at"]} for r in people]},
+            "leads": [{k: x[k] for k in ("id", "created_at", "name", "phone", "program", "days", "total", "district",
+                                        "delivery_time", "payment_pref", "allergies", "source")} for x in leads[:20]],
+        })
 
     async def listing(self, request: web.Request) -> web.Response:
         ctx = request[CTX]

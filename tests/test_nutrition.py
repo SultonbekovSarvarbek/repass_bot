@@ -152,14 +152,14 @@ async def test_admin_reads_the_funnel_by_period_and_language(h, api):
 
     out = await h.click(ADMIN, AdmCb(action="nut").pack())
     text = text_of(out[-1])
-    assert "Открыли раздел: <b>4</b>" in text and "Смотрели программу: <b>2</b> (50,0%)" in text
-    assert "Нажали «Заказать»: <b>1</b> (50,0%)" in text and "Оставили заявку: <b>1</b> (100,0%)" in text
+    assert "Открыли раздел: <b>4</b> чел. · всего 4" in text and "Смотрели программу: <b>2</b> чел. (50,0%) · всего 2" in text
+    assert "Нажали «Заказать»: <b>1</b> чел. (50,0%) · всего 1" in text and "Оставили заявку: <b>1</b> чел. (100,0%)" in text
     assert "Заявок от открывших: 25,0%" in text and "меньше 100 человек" in text
     assert "• Баланс: 2 · 1 · 1" in text and "По неделям — 1" in text and "3 дн. — 1" in text
     assert "A/B" not in text  # the price test is off
 
     uz = text_of((await h.click(ADMIN, AdmCb(action="nut", extra="all.uz").pack()))[-1])
-    assert "Открыли раздел: <b>1</b>" in uz and "Заявок пока нет" in uz
+    assert "Открыли раздел: <b>1</b> чел." in uz and "Заявок пока нет" in uz
 
     await h.click(ADMIN, AdmCb(action="nutcsv", extra="7.").pack())
     doc = next(m for m in h.session.calls if isinstance(m, SendDocument))
@@ -174,3 +174,72 @@ async def test_admin_home_has_the_section(h):
     out = await h.send(ADMIN, "/admin")
     buttons = [b.text for m in out for b in buttons_of(m)]
     assert "🥗 Питание: тест спроса" in buttons
+
+
+async def test_admin_sees_who_came_and_how_many_times(h, api):
+    """Each person: how many times they opened the section, looked at programs (which), pressed «Order», requests."""
+    for _ in range(3):
+        await api.call("GET", "/api/nutrition", 1)
+    for code in ("sport", "massa", "sport"):
+        await api.call("POST", "/api/nutrition/event", 1, {"event": "viewed", "program": code})
+    await api.call("POST", "/api/nutrition/event", 1, {"event": "clicked", "program": "sport", "days": 7})
+    await api.call("POST", "/api/nutrition/leads", 1, lead())
+    await api.call("GET", "/api/nutrition", 2)
+    await api.call("GET", "/api/nutrition", ADMIN)  # not counted
+
+    funnel = await h.click(ADMIN, AdmCb(action="nut").pack())
+    assert "Открыли раздел: <b>2</b> чел. · всего 4" in text_of(funnel[-1])
+    assert "Смотрели программу: <b>1</b> чел. (50,0%) · всего 3" in text_of(funnel[-1])
+    assert "👥 Кто заходил (2)" in [b.text for b in buttons_of(funnel[-1])]
+
+    text = text_of((await h.click(ADMIN, AdmCb(action="nutppl", extra="7.").pack()))[-1])
+    assert "— 2 чел." in text
+    first, second = text.split("\n\n")[2:4]  # the latest first: user 2 came after user 1
+    assert 'tg://user?id=2' in first and "🚪 1 · 👀 0 · 🛒 0 · ✅ 0" in first
+    assert 'tg://user?id=1' in second and "@user1" in second
+    assert "🚪 3 · 👀 3 (" in second and "Спорт" in second and "Масса" in second and "🛒 1 · ✅ 1" in second
+    assert "id=900" not in text
+
+    for uid in range(10, 22):  # more than a page
+        await api.call("GET", "/api/nutrition", uid)
+    page = (await h.click(ADMIN, AdmCb(action="nutppl", extra="7.").pack()))[-1]
+    assert "— 14 чел." in text_of(page) and "1/2" in " ".join(b.text for b in buttons_of(page))
+    page2 = text_of((await h.click(ADMIN, AdmCb(action="nutppl", page=1, extra="7.").pack()))[-1])
+    assert page2.count("tg://user?id=") == 4 and "11. " in page2
+
+
+async def test_statistics_page_is_for_admins_only(h, api):
+    for uid in (1, 2):
+        await api.call("GET", "/api/nutrition", uid)
+    await api.call("POST", "/api/nutrition/event", 1, {"event": "viewed", "program": "sport"})
+    await api.call("POST", "/api/nutrition/leads", 1, lead(payment_pref="now", days=14))
+
+    status, data = await api.call("GET", "/api/admin/nutrition", USER)
+    assert status == 403
+    _, boot = await api.call("GET", "/api/bootstrap", USER)
+    assert boot["is_admin"] is False
+    _, boot = await api.call("GET", "/api/bootstrap", ADMIN)
+    assert boot["is_admin"] is True
+
+    status, data = await api.call("GET", "/api/admin/nutrition?period=all", ADMIN)
+    assert status == 200 and data["period"] == "all" and data["lang"] == ""
+    assert [(s["people"], s["times"]) for s in data["steps"]] == [(2, 2), (1, 1), (0, 0), (1, 1)]
+    assert data["leads_total"] == 1
+    assert {p["code"]: (p["viewed"], p["leads"]) for p in data["programs"]}["sport"] == (1, 1)
+    assert [p["n"] for p in data["payments"]] == [1, 0, 0] and [x["n"] for x in data["days"]] == [0, 0, 1]
+    assert data["people"]["total"] == 2 and data["people"]["items"][0]["user_id"] == 1  # the latest first
+    assert data["people"]["items"][0]["programs"] == ["sport"] and data["people"]["items"][0]["username"] == "user1"
+    lead_row, = data["leads"]
+    assert lead_row["phone"] == "+998901112233" and lead_row["allergies"] == "орехи"
+    assert data["ab"] is False
+
+    _, uz = await api.call("GET", "/api/admin/nutrition?period=bad&lang=uz", ADMIN)
+    assert uz["period"] == "7" and uz["lang"] == "uz" and uz["steps"][0]["people"] == 0
+    assert (await api.call("GET", "/api/admin/nutrition?offset=x", ADMIN))[0] == 400
+
+
+async def test_program_photos_are_served(api):
+    for code in [*nutr.PROGRAMS, "cover"]:
+        res = await api.client.get(f"/food/{code}.jpg")  # images: no sign-in needed, like the clubs' logos
+        assert res.status == 200 and res.content_type == "image/jpeg", code
+        assert len(await res.read()) < 200_000  # small enough for a phone

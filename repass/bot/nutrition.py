@@ -13,7 +13,7 @@ from ..money import fmt_money
 from ..repo import TZ, today_local
 from .callbacks import AdmCb
 from .context import Ctx
-from .ui import btn, esc, fmt_dt, kb
+from .ui import app_btn, btn, esc, fmt_dt, kb, pager, pages_count
 
 PERIODS = ("1", "7", "30", "all")  # today, 7 days, 30 days, everything
 LANG_FILTERS = ("", "ru", "uz")
@@ -62,15 +62,13 @@ async def render_nutrition(ctx: Ctx, extra: str) -> tuple[str, InlineKeyboardMar
     exclude = ctx.cfg.admin_ids  # the admins' own clicks are not demand
     f = await ctx.repo.nutrition_funnel(since_of(period), lang or None, exclude)
     leads = await ctx.repo.nutrition_leads(since_of(period), lang or None, exclude)
-    steps = f["steps"]
+    steps, times = f["steps"], f["times"]
     opened, viewed, clicked, sent = (steps.get(e, 0) for e in nutr.FUNNEL)
-    lines = [ctx.t("admin.nutr.title"),
-             ctx.t("admin.nutr.filter", period=ctx.t(f"admin.nutr.period.{period}"),
-                   lang=ctx.t(f"admin.nutr.lang.{lang or 'all'}")),
-             "",
+    lines = [ctx.t("admin.nutr.title"), filter_line(ctx, period, lang), "",
              ctx.t("admin.nutr.funnel", opened=opened, viewed=viewed, viewed_pct=_pct(viewed, opened),
                    clicked=clicked, clicked_pct=_pct(clicked, viewed), sent=sent, sent_pct=_pct(sent, clicked),
-                   leads=f["leads"], conversion=_pct(sent, opened))]
+                   leads=f["leads"], conversion=_pct(sent, opened), opened_times=times.get(nutr.E_OPENED, 0),
+                   viewed_times=times.get(nutr.E_VIEWED, 0), clicked_times=times.get(nutr.E_CLICKED, 0))]
     if opened < MIN_VIEWS:
         lines.append(ctx.t("admin.nutr.few", n=MIN_VIEWS))
     lines += ["", ctx.t("admin.nutr.by_program")]
@@ -103,10 +101,43 @@ async def render_nutrition(ctx: Ctx, extra: str) -> tuple[str, InlineKeyboardMar
         [btn(mark(ctx.t(f"admin.nutr.lang.{lg or 'all'}"), lg == lang), AdmCb(action="nut", extra=f"{period}.{lg}"))
          for lg in LANG_FILTERS],
     ]
+    _, people = await ctx.repo.nutrition_people(since_of(period), lang or None, exclude, limit=1)
+    if people:
+        rows.append([btn(ctx.t("admin.nutr.people_btn", n=people), AdmCb(action="nutppl", extra=f"{period}.{lang}"))])
     if leads:
         rows.append([btn(ctx.t("admin.nutr.csv", n=len(leads)), AdmCb(action="nutcsv", extra=f"{period}.{lang}"))])
+    if ctx.cfg.webapp_url:  # the same numbers as blocks: tiles, the funnel's bars, tables
+        rows.append([app_btn(ctx, ctx.t("admin.nutr.open_app"), "nstats=1")])
     rows.append([btn(ctx.t("admin.btn.home"), AdmCb(action="home"))])
     return "\n".join(lines), kb(*rows)
+
+
+def filter_line(ctx: Ctx, period: str, lang: str) -> str:
+    return ctx.t("admin.nutr.filter", period=ctx.t(f"admin.nutr.period.{period}"), lang=ctx.t(f"admin.nutr.lang.{lang or 'all'}"))
+
+
+PEOPLE_PAGE = 10
+
+
+async def render_people(ctx: Ctx, extra: str, page: int) -> tuple[str, InlineKeyboardMarkup]:
+    """Who came to the section, one by one: the opens, the programs looked at (which), «Order» taps, requests."""
+    period, lang = parse_filter(extra)
+    rows, total = await ctx.repo.nutrition_people(since_of(period), lang or None, ctx.cfg.admin_ids,
+                                                  PEOPLE_PAGE, page * PEOPLE_PAGE)
+    lines = [ctx.t("admin.nutr.people_title", n=total, filter=filter_line(ctx, period, lang)), ""]
+    for i, r in enumerate(rows, start=page * PEOPLE_PAGE + 1):
+        programs = [program_name(ctx, c) for c in (r["programs"] or "").split(",") if c]
+        lines.append(ctx.t("admin.nutr.person", i=i, who=who_link(r, r["user_id"]), opened=r["opened"], viewed=r["viewed"],
+                           programs=f" ({', '.join(programs)})" if programs else "", clicked=r["clicked"],
+                           leads=r["leads"], last=fmt_dt(r["last_at"])))
+        lines.append("")
+    if not rows:
+        lines.append(ctx.t("admin.empty"))
+    f = f"{period}.{lang}"
+    return "\n".join(lines).rstrip(), kb(
+        pager(ctx, page, pages_count(total, PEOPLE_PAGE), lambda p: AdmCb(action="nutppl", page=p, extra=f)),
+        [btn(ctx.t("admin.back"), AdmCb(action="nut", extra=f)), btn(ctx.t("admin.btn.home"), AdmCb(action="home"))],
+    )
 
 
 CSV_COLUMNS = ("id", "created_at", "name", "phone", "program", "days", "price_per_day", "total", "district",

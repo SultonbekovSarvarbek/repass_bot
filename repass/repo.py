@@ -1735,8 +1735,11 @@ class Repo:
                                exclude: frozenset[int] = frozenset()) -> dict[str, Any]:
         """Unique people at each step; by program; by price group. Leads count requests, not people."""
         where, args = self._nutrition_where(since, lang, exclude)
-        steps = {r["event"]: r["n"] for r in await self._all(
-            f"SELECT event, COUNT(DISTINCT user_id) AS n FROM nutrition_events WHERE {where} GROUP BY event", args)}
+        rows = await self._all(
+            f"SELECT event, COUNT(DISTINCT user_id) AS n, COUNT(*) AS times FROM nutrition_events WHERE {where} GROUP BY event",
+            args)
+        steps = {r["event"]: r["n"] for r in rows}
+        times = {r["event"]: r["times"] for r in rows}  # every open and every tap, not people
         by_program = {}
         for r in await self._all(
                 f"""SELECT program, event, COUNT(DISTINCT user_id) AS n FROM nutrition_events
@@ -1752,11 +1755,32 @@ class Repo:
             by_variant.setdefault(r["variant"], {})[r["event"]] = r["n"]
         return {
             "steps": steps,
+            "times": times,
             "leads": await self._scalar(f"SELECT COUNT(*) FROM nutrition_leads WHERE {where}", args),
             "by_program": by_program,
             "leads_by_program": leads_by_program,
             "by_variant": by_variant,
         }
+
+    async def nutrition_people(self, since: str | None = None, lang: str | None = None,
+                               exclude: frozenset[int] = frozenset(), limit: int = 10,
+                               offset: int = 0) -> tuple[list[dict[str, Any]], int]:
+        """Who came to the section and what each did: how many times they opened it, looked at programs (which),
+        pressed «Order», left requests; when they were last there. The latest first."""
+        where, args = self._nutrition_where(since, lang, exclude)
+        total = await self._scalar(f"SELECT COUNT(DISTINCT user_id) FROM nutrition_events WHERE {where}", args)
+        rows = await self._all(
+            f"""SELECT e.user_id, u.tg_name, u.username,
+                       SUM(e.event='nutrition_section_opened') AS opened,
+                       SUM(e.event='nutrition_program_viewed') AS viewed,
+                       SUM(e.event='nutrition_order_clicked') AS clicked,
+                       SUM(e.event='nutrition_lead_submitted') AS leads,
+                       GROUP_CONCAT(DISTINCT CASE WHEN e.event='nutrition_program_viewed' THEN e.program END) AS programs,
+                       MAX(e.created_at) AS last_at, MIN(e.created_at) AS first_at
+                  FROM (SELECT * FROM nutrition_events WHERE {where}) e LEFT JOIN users u ON u.id=e.user_id
+                 GROUP BY e.user_id ORDER BY MAX(e.id) DESC LIMIT ? OFFSET ?""",
+            args + (int(limit), int(offset)))
+        return rows, total
 
     async def nutrition_leads(self, since: str | None = None, lang: str | None = None,
                               exclude: frozenset[int] = frozenset(), limit: int | None = None) -> list[dict[str, Any]]:

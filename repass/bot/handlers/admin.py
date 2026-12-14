@@ -25,7 +25,7 @@ from ..offers import listing_line
 from ..safe import announce as announce_safe, money as deal_money
 from ..middlewares import IsAdmin
 from ..notify import Notifier
-from ..nutrition import leads_csv, render_nutrition
+from ..nutrition import leads_csv, render_nutrition, render_people
 from ..payments import announce_paid
 from ..ui import (
     btn, esc, fmt_date, fmt_dt, kb, listing_public, pager, pages_count, status_label, tg_ref,
@@ -449,6 +449,9 @@ async def on_admin(call: CallbackQuery, callback_data: AdmCb, state: FSMContext,
         elif a == "nut":
             await call.answer()
             await _show(call, *await render_nutrition(ctx, extra))
+        elif a == "nutppl":
+            await call.answer()
+            await _show(call, *await render_people(ctx, extra, max(0, page)))
         elif a == "nutcsv":
             await call.answer()
             data, name = await leads_csv(ctx, extra)
