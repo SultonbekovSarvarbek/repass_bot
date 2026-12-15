@@ -204,9 +204,12 @@ svg.ico { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; mar
 .bopt .bdesc { margin-top: 4px; color: var(--hint); font-size: 13.5px; }
 .bopt .chips { margin: 8px 0 0; }
 /* «✓ Проверено»: the placement is paid */
-.vbadge { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; padding: 2px 8px 2px 6px; border-radius: 999px;
-  background: var(--green); color: var(--ink); font-size: 11.5px; font-weight: 700; letter-spacing: 0.01em; }
-.vbadge svg { width: 12px; height: 12px; }
+/* a mark, not a pill: a lime circle with a tick and the word, so it never looks like the price badges below */
+.vbadge { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; color: var(--text); font-size: 12px; font-weight: 600; }
+.vbadge svg { width: 15px; height: 15px; padding: 3px; border-radius: 50%; background: var(--green); color: var(--ink); box-sizing: border-box; }
+.hero .vbadge svg { background: var(--ink); color: var(--green); }
+/* «договорная» under the sum in a row, where the price is */
+.item .price small.deal { color: var(--text); font-weight: 600; margin-top: 0; }
 .field .seg { margin-top: 8px; background: var(--page); }
 .field[hidden], .card[hidden] { display: none; }
 
@@ -1136,8 +1139,9 @@ function listingRow(l, onclick, extra) {
       clubTag(l),
       h("div", { class: "title" }, isPromo(l) ? l.tariff : leftText(l, "app.left_title")),
       h("div", { class: "sub" }, city(l.city) + " · " + T("app.until", { date: dmy(l.end_date) })),
-      extra || (l.sold ? soldBadge() : [boostBadges(l), promoBadge(l), payBadge(l)])),  // how to pay, right in the list: «By the month from …» / «Paid in full»
-    h("div", { class: "price num" }, money(l.price), h("small", null, T("app.sum"))));
+      extra || (l.sold ? soldBadge() : [boostBadges(l), promoBadge(l), l.fee_on_top ? payBadge(l) : rowOldBadge(l)])),  // how to pay, right in the list: «By the month from …» / «Paid in full»
+    h("div", { class: "price num" }, money(l.price), h("small", null, T("app.sum")),
+      !l.fee_on_top && l.price_negotiable && !extra ? h("small", { class: "deal" }, T("app.negotiable")) : null));
 }
 // Paid promotion: «VIP» and «TOP» on the listings whose sellers paid for it.
 const boostBadges = (l) => [l.vip ? [h("span", { class: "badge vip" }, "⭐ " + T("app.badge.vip")), " "] : null,
@@ -1156,6 +1160,8 @@ const isPromo = (l) => l.kind === "promo";
 const oldBadge = (l) => [h("span", { class: "badge ptype " + (l.price_negotiable ? "deal" : "fixed") },
   T(l.price_negotiable ? "app.badge.negotiable" : "app.badge.fixed")),
   l.installment ? [" ", h("span", { class: "badge ptype inst" }, "📆 " + T("app.badge.inst", { monthly: money(l.installment.monthly) }))] : null];
+// In a row an old listing's «Negotiable» / «Fixed price» pill is gone: «договорная» sits under the sum instead.
+const rowOldBadge = (l) => l.installment ? h("span", { class: "badge ptype inst" }, "📆 " + T("app.badge.inst", { monthly: money(l.installment.monthly) })) : null;
 const payBadge = (l) => !l.fee_on_top ? oldBadge(l) : isPromo(l) ? null : h("span", { class: "badge ptype " + (l.installment ? "deal" : "fixed") },
   l.installment ? T("app.badge.inst", { monthly: money(l.installment.monthly) }) : T("app.badge.full"));
 // «сум · договорная»: next to the price of a listing made before the commission went on top

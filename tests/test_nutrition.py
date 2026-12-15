@@ -158,7 +158,7 @@ async def test_admin_reads_the_funnel_by_period_and_language(h, api):
     out = await h.click(ADMIN, AdmCb(action="nut").pack())
     text = text_of(out[-1])
     assert "Открыли раздел: <b>4</b> чел. · всего 4" in text and "Смотрели программу: <b>2</b> чел. (50,0%) · всего 2" in text
-    assert "Нажали «Заказать»: <b>1</b> чел. (50,0%) · всего 1" in text and "Оформили заказ: <b>1</b> чел. (100,0%)" in text
+    assert "Нажали «Купить подписку»: <b>1</b> чел. (50,0%) · всего 1" in text and "Оформили заказ: <b>1</b> чел. (100,0%)" in text
     assert "Заказов от открывших: 25,0%" in text and "меньше 100 человек" in text and "Оплатили: <b>0</b>" in text
     assert "• Баланс: 2 · 1 · 1" in text and "Сразу — Payme — 1" in text and "3 дн. — 1" in text
     assert "A/B" not in text  # the price test is off
