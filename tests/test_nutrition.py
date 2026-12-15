@@ -107,10 +107,12 @@ async def test_request_fields_are_checked(h, api):
     assert await h.repo.nutrition_leads() == [] and admin_texts(h) == []
 
 
-async def test_installment_interest_and_the_daily_limit(h, api):
-    await api.call("POST", "/api/nutrition/leads", USER, lead(payment_pref="nasiya"))
-    assert (await h.repo.nutrition_funnel())["steps"][nutr.E_INSTALLMENT] == 1
-    for _ in range(nutr.LEADS_PER_DAY - 1):
+async def test_no_instalments_and_the_daily_limit(h, api):
+    status, data = await api.call("POST", "/api/nutrition/leads", USER, lead(payment_pref="nasiya"))
+    assert status == 400 and data["field"] == "payment_pref"  # Payme only: the instalments were taken away
+    _, section = await api.call("GET", "/api/nutrition", USER)
+    assert section["payments"] == ["payme"]
+    for _ in range(nutr.LEADS_PER_DAY):
         assert (await api.call("POST", "/api/nutrition/leads", USER, lead()))[0] == 201
     status, _ = await api.call("POST", "/api/nutrition/leads", USER, lead())
     assert status == 429
@@ -231,7 +233,7 @@ async def test_statistics_page_is_for_admins_only(h, api):
     assert [(s["people"], s["times"]) for s in data["steps"]] == [(2, 2), (1, 1), (0, 0), (1, 1), (0, 0)]
     assert data["leads_total"] == 1
     assert {p["code"]: (p["viewed"], p["leads"]) for p in data["programs"]}["sport"] == (1, 1)
-    assert [p["n"] for p in data["payments"]] == [1, 0] and [x["n"] for x in data["days"]] == [0, 0, 0, 1]
+    assert [p["n"] for p in data["payments"]] == [1] and [x["n"] for x in data["days"]] == [0, 0, 0, 1]
     assert data["people"]["total"] == 2 and data["people"]["items"][0]["user_id"] == 1  # the latest first
     assert data["people"]["items"][0]["programs"] == ["sport"] and data["people"]["items"][0]["username"] == "user1"
     lead_row, = data["leads"]

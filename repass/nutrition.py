@@ -1,8 +1,8 @@
 """«Питание»: ready daily meal plans, sold by Repass.
 
 A person picks a program and the days, fills in the delivery (who, where, from which day) and pays:
-at once through Payme (its own cash desk, ``NUTRITION_PAYME_*``), or in instalments through Uzum Nasiya,
-arranged by an operator by hand for now. The order (a row of ``nutrition_leads``; the old requests of the
+at once through Payme (its own cash desk, ``NUTRITION_PAYME_*``); no instalments (the Uzum Nasiya ones were
+dropped: orders made with them before keep the status ``nasiya`` until an admin closes them). The order (a row of ``nutrition_leads``; the old requests of the
 demand test stay there with the status ``new``) is delivered every day from its start; a paid order can be
 frozen (its days move to the end) and given to another person once; the admins confirm both.
 The funnel (``nutrition_events``) still counts every step, now up to the payment.
@@ -52,9 +52,9 @@ DELIVERY = ("morning", "evening")
 # The photos (illustrations) under static/nutrition/<code>/1.jpg…: each program's dishes, and the section's cover.
 # Their names are nutr.dish.<code>.<n> in the texts.
 PHOTOS = {"ofis": 3, "balans": 4, "sport": 5, "massa": 5, "cover": 4}
-# How the order is paid: Payme at once, or Uzum Nasiya instalments (an operator arranges them by hand).
-# The demand test's requests kept the preferences «now», «weekly», «installment»: their texts stay in the locales.
-PAYMENTS = ("payme", "nasiya")
+# How the order is paid: Payme at once, nothing else. «nasiya» (Uzum Nasiya instalments) was taken away: old
+# orders may still have it. The demand test's requests kept «now», «weekly», «installment»: their texts stay.
+PAYMENTS = ("payme",)
 
 # An order's life: unpaid (waits for Payme) or nasiya (waits for the operator) → active → cancelled / refunded.
 # «finished» is not stored: an active order whose last day has passed.

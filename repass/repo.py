@@ -832,7 +832,7 @@ class Repo:
                 raise RepoError("not_found")
             if listing["status"] not in LS.SELLER_EDITABLE:
                 raise RepoError("bad_status")
-            if listing["status"] not in LS.LIVE:  # a withdrawn, removed or rejected one goes back on sale
+            if not self.is_live(listing):  # a withdrawn, removed, rejected or run-out one goes back on sale
                 await self._check_limit(seller_id, listing_id)
             # Paid once, edited for free: only a listing still waiting for its fee stays unpaid.
             status = LS.UNPAID if self.fee_due(listing) else LS.PENDING
@@ -854,22 +854,21 @@ class Repo:
             )
             await self._log(listing_id, seller_id, "edited", price=draft["price"])
 
-    async def live_listing(self, seller_id: int, exclude: int = 0) -> dict[str, Any] | None:
-        """The seller's newest listing on sale or on its way there (LS.LIVE), other than ``exclude``."""
-        marks = ",".join("?" * len(LS.LIVE))
-        return await self._one(
-            f"SELECT * FROM listings WHERE seller_id=? AND id!=? AND deleted_at IS NULL AND status IN ({marks})"
-            " ORDER BY id DESC LIMIT 1", (seller_id, exclude, *LS.LIVE))
+    @classmethod
+    def is_live(cls, listing: dict[str, Any], today: date | None = None) -> bool:
+        """On sale or on its way there (LS.LIVE), and not over yet: what the one-listing limit counts."""
+        return listing["status"] in LS.LIVE and not cls.is_expired(listing, today) and not listing["deleted_at"]
 
     async def listing_limit_hit(self, seller_id: int, exclude: int = 0) -> dict[str, Any] | None:
-        """The listing that keeps this seller from placing another (``listings_max`` reached), or None."""
+        """The seller's newest live listing (``is_live``) other than ``exclude`` when they have ``listings_max``
+        of them already, so may not place another; None when they may (or there is no limit)."""
         if not self.listings_max:
             return None
         marks = ",".join("?" * len(LS.LIVE))
-        n = await self._scalar(
-            f"SELECT COUNT(*) FROM listings WHERE seller_id=? AND id!=? AND deleted_at IS NULL AND status IN ({marks})",
-            (seller_id, exclude, *LS.LIVE))
-        return await self.live_listing(seller_id, exclude) if n >= self.listings_max else None
+        rows = await self._all(
+            f"SELECT * FROM listings WHERE seller_id=? AND id!=? AND deleted_at IS NULL AND status IN ({marks})"
+            " AND end_date>=? ORDER BY id DESC", (seller_id, exclude, *LS.LIVE, today_local().isoformat()))
+        return rows[0] if len(rows) >= self.listings_max else None
 
     async def _check_limit(self, seller_id: int, exclude: int = 0) -> None:
         """Inside ``tx()``: RepoError("limit") when the seller has as many live listings as allowed."""

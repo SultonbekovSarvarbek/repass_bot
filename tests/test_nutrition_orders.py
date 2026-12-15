@@ -137,15 +137,15 @@ async def test_without_the_cash_desk_the_operator_takes_the_money(h, api):
     assert "Касса Payme для питания не подключена" in note
 
 
-# ------------------------------------------------------------------ Uzum Nasiya, by hand
+# ------------------------------------------------------------------ Uzum Nasiya, by hand (orders made before it was taken away)
 async def test_admin_arranges_the_instalments_and_the_order_is_on(h, api):
-    made = await order(api, payment_pref="nasiya", start_date=nutr.start_choices()[3].isoformat())
-    assert made["order"]["status"] == "nasiya" and made["order"]["pay_url"] is None
-    note = [m for m in h.session.calls if getattr(m, "chat_id", None) == ADMIN][-1]
+    made = await order(api, start_date=nutr.start_choices()[3].isoformat())
+    async with h.repo.tx():  # an order placed while instalments were still offered
+        await h.repo.db.execute("UPDATE nutrition_leads SET status='nasiya', payment_pref='nasiya' WHERE id=?", (made["id"],))
+    note = (await h.click(ADMIN, AdmCb(action="no", id=made["id"]).pack()))[-1]
     assert "Uzum Nasiya" in text_of(note)
     labels = [b.text for b in buttons_of(note)]
     assert "✅ Рассрочка оформлена" in labels and "✖ Отменить подписку" in labels
-    assert (await h.repo.nutrition_funnel())["steps"][nutr.E_INSTALLMENT] == 1
 
     ask = await h.click(ADMIN, AdmCb(action="nopay", id=made["id"]).pack())
     assert "Отменить это нельзя" in text_of(ask[-1])
@@ -160,7 +160,7 @@ async def test_admin_arranges_the_instalments_and_the_order_is_on(h, api):
 
 
 async def test_a_start_that_has_passed_moves_to_the_earliest_day(h, api):
-    made = await order(api, payment_pref="nasiya")
+    made = await order(api)
     async with h.repo.tx():
         await h.repo.db.execute("UPDATE nutrition_leads SET start_date='2020-01-01' WHERE id=?", (made["id"],))
     paid = await h.repo.nutrition_pay(made["id"], "admin:900", nutr.earliest_day())
@@ -252,7 +252,7 @@ async def test_admins_see_the_orders_and_tomorrows_deliveries(h, api):
     if starts[0] != tomorrow:  # after 20:00 the earliest start is the day after tomorrow: start it tomorrow by hand
         async with h.repo.tx():
             await h.repo.db.execute("UPDATE nutrition_leads SET start_date=? WHERE id=?", (tomorrow.isoformat(), oid))
-    await order(api, OTHER, payment_pref="nasiya")
+    await order(api, OTHER)
 
     waiting = text_of((await h.click(ADMIN, AdmCb(action="nords", extra="open").pack()))[-1])
     assert "ждут оплаты</b> — 1" in waiting and "№2" in waiting
@@ -291,7 +291,7 @@ async def test_trial_set_once_a_person_paid_at_once_no_freeze(h, api):
     assert {p["code"]: p["trial"]["total"] for p in section["programs"]}["sport"] == TRIAL
 
     status, data = await api.call("POST", "/api/nutrition/leads", USER, lead(days=1, payment_pref="nasiya"))
-    assert status == 400 and data["error"] == "trial_payment"
+    assert status == 400 and data["field"] == "payment_pref"
 
     made = await order(api, days=1)
     assert made["total"] == TRIAL and made["order"]["trial"] is True

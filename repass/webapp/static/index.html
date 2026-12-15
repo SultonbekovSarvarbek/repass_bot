@@ -312,7 +312,7 @@ a.btn { text-decoration: none; }
 .nutr-tile { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 16px; margin: 0 0 14px; text-align: left;
   box-shadow: inset 0 0 0 1.5px var(--accent); }
 .nutr-tile:active { opacity: 0.6; }
-/* «можно в рассрочку»: Uzum Nasiya's logo small, on a white plate (it is drawn for a light background) */
+/* «Первый день — со скидкой 10%» under the tile's words */
 .nutr-tile .inst { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12.5px; color: var(--hint); }
 .nutr-tile .inst .plate { display: inline-flex; padding: 2px 6px; border-radius: 6px; background: #fff; box-shadow: inset 0 0 0 1px var(--line); }
 .nutr-tile .inst img { display: block; height: 16px; width: auto; }
@@ -1378,15 +1378,14 @@ function openFilters(c, section) {
 
 /* ---------------------------------------------------------------- nutrition */
 // «Питание»: ready daily meal plans sold by Repass. A program, the days, the delivery and the payment: Payme at once
-// (its page opens; the bot writes once the money is in) or Uzum Nasiya instalments (an operator arranges them).
+// (its page opens; the bot writes once the money is in); no instalments any more.
 // «My orders»: what is paid, the days, a freeze and a change of hands (an admin confirms both).
 // Opening the section, a program looked at, «Order» pressed, the order and the payment are the admins' funnel.
 function nutrTile() {
   return h("button", { class: "card nutr-tile", type: "button", onclick: () => go({ name: "nutrition" }) },
     h("img", { class: "thumb", src: foodPhoto("cover"), alt: "", width: 56, height: 56, loading: "lazy", decoding: "async" }),
     h("div", { class: "grow" }, h("div", { class: "t" }, T("app.nutr.tile")), h("div", { class: "s" }, T("app.nutr.tile_sub")),
-      h("div", { class: "inst" }, h("span", { class: "plate" }, h("img", { src: "/brand/nasiya.png", alt: "Uzum Nasiya", width: 50, height: 16 })),
-        T("app.nutr.tile_inst"))),
+      h("div", { class: "inst" }, "🎁 " + T("app.nutr.tile_trial"))),
     h("span", { class: "go", "aria-hidden": "true" }, "›"));
 }
 // «Питание» offered where people think of training: a listing's page and the «More» tab.
@@ -2518,7 +2517,24 @@ function payView(view) {
         : h("p", { class: "note", style: "margin:0 4px" }, T("app.payv.note"))),
   ];
 }
-function sellView() {
+// One listing at a time (LISTINGS_MAX): the seller's listing on sale or on its way there that keeps them from
+// placing another, or null. The server checks it again on sending.
+function liveListing() {
+  const max = B.vars.listings_max, live = (S.my || []).filter((l) => l.live);
+  return max && live.length >= max ? live[0] : null;
+}
+function sellView(view, rev) {
+  if (B.vars.listings_max && !S.my) {
+    load(rev, api("GET", "my"), (my) => { S.my = my.items; render(); });
+    return [h("h1", null, T("app.sell.title")), skeletonRows(2)];
+  }
+  const live = liveListing();
+  if (live) {
+    return [h("h1", null, T("app.sell.title")),
+      h("div", { class: "callout" }, T("app.sell.limit", { id: live.id, status: T("status." + live.status) })),
+      h("button", { class: "btn", type: "button", style: "margin-top:12px", onclick: () => go({ name: "mine", id: live.id, listing: live }) },
+        T("app.sell.limit_btn", { id: live.id }))];
+  }
   if (!S.draft) S.draft = newDraft(null);
   // The title and the intro follow the choice: a membership or a promo code.
   const title = h("h1"), intro = h("p", { class: "note", style: "margin:0 4px 14px" });

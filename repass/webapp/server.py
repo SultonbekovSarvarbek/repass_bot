@@ -226,6 +226,7 @@ def own_view(ctx: Ctx, listing: dict[str, Any]) -> dict[str, Any]:
         "has_screenshot": bool(listing["screenshot_file_id"]),
         "screenshot_count": len(Repo.screenshot_ids(listing)),
         "can_edit": status in LS.SELLER_EDITABLE,
+        "live": Repo.is_live(listing),  # counts toward the one-listing limit (LISTINGS_MAX)
         "can_withdraw": status in LS.SELLER_WITHDRAWABLE,
         "can_sold": status in LS.SELLER_SELLABLE and not expired,
         "can_delete": status in LS.SELLER_DELETABLE,
@@ -505,6 +506,7 @@ class WebApp:
                      "pay_manual": self.cfg.fee_manual and self.cfg.fee_enabled,
                      "commission": self.cfg.commission_percent, "promo_commission": self.cfg.promo_commission_percent,
                      "installment_fee": self.cfg.installment_fee, "safe_fee": self.cfg.safe_fee,
+                     "listings_max": self.repo.listings_max,  # one listing at a time
                      "boost": boost.price_list(), "pay_mode": self.cfg.pay_mode},
             "offers_waiting": await self._waiting(ctx),  # the dot on the «My» tab
             "support_url": self.cfg.support_url,
@@ -722,12 +724,9 @@ class WebApp:
         order = await self.repo.add_nutrition_lead(ctx.user_id, {
             "program": program.code, "days": days, "price_per_day": p["per_day"], "total": p["total"], **person,
             "delivery_time": delivery, "allergies": allergies, "payment_pref": pay, "variant": variant, "lang": ctx.lang,
-            "source": source, "start_date": body["start_date"], "status": nutr.UNPAID if pay == "payme" else nutr.NASIYA})
+            "source": source, "start_date": body["start_date"], "status": nutr.UNPAID})
         await self.repo.nutrition_event(ctx.user_id, nutr.E_LEAD, lang=ctx.lang, source=source, variant=variant,
                                         program=program.code, days=days, payload={"payment_pref": pay, "lead": order["id"]})
-        if pay == "nasiya":
-            await self.repo.nutrition_event(ctx.user_id, nutr.E_INSTALLMENT, lang=ctx.lang, source=source,
-                                            variant=variant, program=program.code, days=days)
         await self.notifier.admins(ctx, lambda a: nutrition_lead_note(a, order, ctx.user))
         view = await self._order_view(ctx, order)
         return web.json_response({"ok": True, "id": order["id"], "total": p["total"], "order": view}, status=201)
@@ -1315,10 +1314,7 @@ class WebApp:
     async def my(self, request: web.Request) -> web.Response:
         ctx = request[CTX]
         rows, total = await self.repo.seller_listings(ctx.user_id, MY_LIMIT, 0)
-        # One listing at a time (LISTINGS_MAX): the one that keeps the seller from placing another, if any.
-        block = await self.repo.listing_limit_hit(ctx.user_id)
-        return web.json_response({"items": [own_view(ctx, r) for r in rows], "total": total,
-                                  "limit": own_view(ctx, block) if block else None})
+        return web.json_response({"items": [own_view(ctx, r) for r in rows], "total": total})
 
     async def _limit_error(self, ctx: Ctx, exclude: int = 0) -> ApiError:
         block = await self.repo.listing_limit_hit(ctx.user_id, exclude)
