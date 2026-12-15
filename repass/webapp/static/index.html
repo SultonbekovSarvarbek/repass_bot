@@ -363,6 +363,38 @@ a.btn { text-decoration: none; }
 .stack-btns { display: grid; gap: 10px; margin-top: 16px; }
 .item .desc { color: var(--hint); font-size: 13.5px; margin-top: 4px; }
 /* a program: its photo on top, the ticket below (no notch at the top: the photo is there) */
+/* «Питание»: the programs as plan cards, swiped sideways; the popular one wears a lime tab and outline */
+.np-track { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none;
+  margin: 0 -16px; padding: 0 16px 4px; scroll-padding: 0 16px; }
+.np-track::-webkit-scrollbar { display: none; }
+.np-card { flex: 0 0 84%; scroll-snap-align: start; display: flex; flex-direction: column; cursor: pointer;
+  --pc: #3C6E96; }
+.np-card.balans { --pc: #4A7A2E; } .np-card.sport { --pc: #B0522F; } .np-card.massa { --pc: #7A3E6A; } .np-card.ofis { --pc: #3C6E96; }
+:root[data-theme="dark"] .np-card.ofis { --pc: #8FB8DA; } :root[data-theme="dark"] .np-card.balans { --pc: #A5D27F; }
+:root[data-theme="dark"] .np-card.sport { --pc: #F09A74; } :root[data-theme="dark"] .np-card.massa { --pc: #D99BC8; }
+.np-tab { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 14px; border-radius: 18px 18px 0 0;
+  background: var(--green); color: var(--ink); font-size: 12.5px; font-weight: 700; margin-bottom: -12px; padding-bottom: 12px; box-sizing: content-box; }
+.np-tab.empty { visibility: hidden; }
+.np-tab svg { width: 14px; height: 14px; }
+.np-body { flex: 1; display: flex; flex-direction: column; padding: 10px 10px 12px; border-radius: 20px; background: var(--card); position: relative; }
+.np-card.pop .np-body { box-shadow: inset 0 0 0 2px var(--green); }
+.np-card:active .np-body { opacity: 0.85; }
+.np-img { position: relative; border-radius: 14px; overflow: hidden; background: var(--page); }
+.np-img img { display: block; width: 100%; height: auto; aspect-ratio: 5 / 3; object-fit: cover; }
+.np-kcal { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: #fff; text-shadow: 0 1px 12px rgba(0, 0, 0, 0.25); }
+.np-kcal b { display: block; font: 700 30px/1 var(--display); letter-spacing: -0.02em; }
+.np-kcal span { display: block; margin-top: 4px; font-size: 12.5px; font-weight: 600; opacity: 0.92; }
+.np-name { margin: 12px 4px 0; font: 700 19px/1.2 var(--display); color: var(--pc); }
+.np-desc { margin: 4px 4px 0; color: var(--hint); font-size: 13px; line-height: 1.35; min-height: 2.7em; }
+.np-price { margin: 10px 4px 0; }
+.np-price .big { font: 700 20px/1.2 var(--display); letter-spacing: -0.01em; }
+.np-price .big small { font: 500 13px var(--body); color: var(--hint); letter-spacing: 0; }
+.np-price .tot { margin-top: 3px; color: var(--hint); font-size: 13px; }
+.np-price .tot s { opacity: 0.8; }
+.np-perks { list-style: none; margin: 12px 4px 14px; padding: 0; display: grid; gap: 7px; font-size: 13.5px; flex: 1; align-content: start; }
+.np-perks li { display: flex; align-items: center; gap: 8px; }
+.np-perks svg { width: 17px; height: 17px; flex: none; color: var(--pc); }
+.np-body .btn { margin-top: auto; }
 .nutr-item { display: block; width: 100%; padding: 0; overflow: hidden; text-align: left; }
 .nutr-item:active { opacity: 0.6; }
 .nutr-item > img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; background: var(--page); }
@@ -1413,6 +1445,28 @@ function slider(slides, cls) {
 const dishSlides = (code) => Array.from({ length: (S.nutr.photos || {})[code] || 0 }, (x, i) =>
   ({ src: new URL("food/" + code + "/" + (i + 1) + ".jpg", document.baseURI).href, cap: T("nutr.dish." + code + "." + (i + 1)) }));
 
+// A program as a plan card: its photo with the calories on it, the name in its colour, the price for the days chosen,
+// what it brings, «Выбрать». «Баланс» is marked the most popular. On a phone the cards swipe sideways.
+const NUTR_POPULAR = "balans";
+function nutrCard(p, price) {
+  const open = () => go({ name: "nprog", code: p.code });
+  const perk = (ic, text) => h("li", null, icon(ic), h("span", null, text));
+  return h("div", { class: "np-card " + p.code + (p.code === NUTR_POPULAR ? " pop" : ""), onclick: open },
+    p.code === NUTR_POPULAR ? h("div", { class: "np-tab" }, icon("star"), T("app.nutr.popular")) : h("div", { class: "np-tab empty", "aria-hidden": "true" }),
+    h("div", { class: "np-body" },
+      h("div", { class: "np-img" },
+        h("img", { src: new URL("food/cards/" + p.code + ".jpg", document.baseURI).href, alt: "", width: 960, height: 576, loading: "lazy", decoding: "async" }),
+        h("div", { class: "np-kcal" }, h("b", { class: "num" }, money(p.kcal)), h("span", null, T("app.nutr.c.kcal_day")))),
+      h("div", { class: "np-name" }, nutrName(p.code)),
+      h("div", { class: "np-desc" }, T("nutr.p." + p.code + ".desc")),
+      price,
+      h("ul", { class: "np-perks" },
+        perk("salad", T("app.nutr.c.meals", { meals: p.meals })),
+        perk("truck", T("app.nutr.c.delivery")),
+        perk("snowflake", T("app.nutr.c.freeze"))),
+      h("button", { class: "btn ghost", type: "button", onclick: (e) => { e.stopPropagation(); open(); } }, T("app.nutr.choose"))));
+}
+
 function nutritionView(view, rev) {
   const head = [h("h1", null, "🥗 " + T("app.nutr.title")), h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.nutr.intro") + " " + T("app.nutr.photo_note") + "."),
     B.is_admin ? h("button", { class: "btn ghost", type: "button", style: "margin-bottom:14px", onclick: () => go({ name: "nstats" }) }, T("app.nst.entry")) : null];
@@ -1422,22 +1476,23 @@ function nutritionView(view, rev) {
   }
   const mine = S.nutr.orders ? h("button", { class: "btn ghost", type: "button", style: "margin-bottom:14px", onclick: () => go({ name: "norders" }) },
     T("app.nutr.my_orders", { n: S.nutr.orders })) : null;
-  const totals = [];
-  const rows = S.nutr.programs.map((p) => {
-    const total = h("div", { class: "sub" }, nutrTotal(p));
-    totals.push([total, p]);
-    return h("button", { class: "card nutr-item", type: "button", onclick: () => go({ name: "nprog", code: p.code }) },
-      h("img", { src: foodPhoto(p.code), alt: nutrName(p.code), width: 720, height: 405, loading: "lazy", decoding: "async" }),
-      h("div", { class: "item" }, h("div", { class: "main" },
-        h("div", { class: "title" }, nutrName(p.code)),
-        h("div", { class: "sub" }, T("app.nutr.kcal", { kcal: money(p.kcal), meals: p.meals })),
-        h("div", { class: "desc" }, T("nutr.p." + p.code + ".desc")),
-        total),
-      h("div", { class: "price num" }, money(p.prices[S.nutrDays].per_day), h("small", null, perDayUnit()))));
+  const prices = [];
+  const cards = S.nutr.programs.map((p) => {
+    const price = h("div", { class: "np-price" });
+    prices.push([price, p]);
+    return nutrCard(p, price);
   });
-  const seg = nutrDaysSeg(() => totals.forEach(([el, p]) => { el.textContent = nutrTotal(p); }));
+  const drawPrices = () => prices.forEach(([el, p]) => {
+    const pr = p.prices[S.nutrDays];
+    el.replaceChildren(
+      h("div", { class: "big num" }, money(pr.per_day) + " " + T("app.sum"), h("small", null, " " + T("app.nutr.c.day"))),
+      h("div", { class: "tot num" }, T("app.nutr.c.total", { total: money(pr.total), days: T("app.nutr.days", { days: S.nutrDays }) }),
+        pr.discount ? [" ", h("s", null, money(pr.full))] : null));
+  });
+  drawPrices();
+  const seg = nutrDaysSeg(drawPrices);
   return [...head, slider(dishSlides("cover"), "wide"), mine, h("div", { class: "card", style: "margin-bottom:14px" }, h("div", { class: "field" }, h("span", null, T("app.nutr.term")), seg)),
-    h("div", { class: "stack" }, rows)];
+    h("div", { class: "np-track" }, cards)];
 }
 
 function nprogView(view, rev) {
