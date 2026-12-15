@@ -41,6 +41,18 @@ document.documentElement.dataset.theme = scheme();
   --body: "Onest", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --safe-b: max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px));
   --tabbar: 62px;
+  /* The scales: every size, gap and corner of the page comes from here, not a number made up on the spot.
+     Text: 11 tab labels · 12 captions, badges, section titles · 13.5 secondary text · 14.5 controls, callouts ·
+     16 body · 17 small titles · 20 card titles · 22 page titles (the big display numbers keep their own). */
+  --fs-2xs: 11px; --fs-xs: 12px; --fs-sm: 13.5px; --fs-md: 14.5px; --fs-base: 16px; --fs-lg: 17px; --fs-xl: 20px; --fs-2xl: 22px;
+  /* Space: a 4px step. Blocks one under another are --gap apart, a new section (h2) --gap-lg;
+     what is inside a card sits --pad-y / --pad-x from its edges. */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px;
+  --gap: var(--sp-3); --gap-lg: var(--sp-6); --pad-y: 14px; --pad-x: var(--sp-4);
+  /* Corners: cards and callouts, things inside a card, small plates, pills; the bottom sheet */
+  --r-lg: 18px; --r-md: 14px; --r-sm: 8px; --r-pill: 999px; --r-xl: 22px;
+  /* Buttons: the main one, and the small one in a row or two side by side */
+  --btn-h: 52px; --btn-h-sm: 40px;
   color-scheme: light;
 }
 :root[data-theme="dark"] {
@@ -71,40 +83,40 @@ button { cursor: pointer; border: 0; background: none; padding: 0; text-align: i
 #view { max-width: 560px; margin: 0 auto; padding: 16px 16px calc(var(--tabbar) + var(--safe-b) + 24px); }
 body.pushed #view, body.typing #view { padding-bottom: calc(var(--safe-b) + 28px); }
 
-h1 { font: 700 22px/1.2 var(--display); letter-spacing: -0.02em; margin: 6px 0 16px; text-wrap: balance; overflow-wrap: anywhere; }
-h2 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--hint); margin: 26px 4px 8px; }
+h1 { font: 700 var(--fs-2xl)/1.2 var(--display); letter-spacing: -0.02em; margin: 6px 0 16px; text-wrap: balance; overflow-wrap: anywhere; }
+h2 { font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--hint); margin: var(--gap-lg) 4px var(--sp-2); }
 p { margin: 0; }
 .muted { color: var(--hint); }
-.small { font-size: 13.5px; line-height: 1.35; }
-.note { color: var(--hint); font-size: 13.5px; line-height: 1.4; margin: 8px 4px 0; }
+.small { font-size: var(--fs-sm); line-height: 1.35; }
+.note { color: var(--hint); font-size: var(--fs-sm); line-height: 1.4; margin: 8px 4px 0; }
 /* the fee is paid through Payme: its logo inside the pay buttons */
 .payme { flex: none; width: 64px; aspect-ratio: 1045 / 344; background: var(--payme) center/contain no-repeat; }
 .num { font-variant-numeric: tabular-nums; }
 
-.card { background: var(--card); border-radius: 18px; }
-.stack > * + * { margin-top: 10px; }
-.stack > h2 { margin-top: 24px; }
+.card { background: var(--card); border-radius: var(--r-lg); }
+.stack > * + * { margin-top: var(--gap); }
+.stack > h2 { margin-top: var(--gap-lg); }
 
 /* logo + brand bar */
 .logo { display: block; flex: none; width: 40px; height: 40px; border-radius: 23%; background: #fff var(--logo) center/cover no-repeat; }
 :root[data-theme="dark"] .logo { box-shadow: 0 0 0 1px var(--line); }
 .logo.big { width: 88px; height: 88px; }
 .brand { display: flex; align-items: center; gap: 11px; margin: 0 0 20px; }
-.brand .wordmark { font: 700 17px/1 var(--display); letter-spacing: -0.02em; }
-.brand .tag { margin-left: auto; font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 999px; background: var(--green); color: var(--ink); }
+.brand .wordmark { font: 700 var(--fs-lg)/1 var(--display); letter-spacing: -0.02em; }
+.brand .tag { margin-left: auto; font-size: var(--fs-xs); font-weight: 600; padding: 5px 10px; border-radius: var(--r-pill); background: var(--green); color: var(--ink); }
 .splash { display: flex; flex-direction: column; align-items: center; padding-top: 22vh; }
 /* the full logo (mark + name); its ink lettering needs a white plate on the dark theme */
 .logo-wide { display: block; box-sizing: content-box; width: 210px; aspect-ratio: 420 / 107; background: var(--logo-wide) center/contain no-repeat; background-origin: content-box; }
-:root[data-theme="dark"] .logo-wide { padding: 14px 18px; border-radius: 18px; background-color: #fff; }
-.splash .tagline { margin-top: 22px; max-width: 300px; padding: 0 16px; text-align: center; font-size: 16px; font-weight: 600; line-height: 1.35; text-wrap: balance; }
-.splash .clubs { margin-top: 8px; padding: 0 16px; text-align: center; color: var(--hint); font-size: 13.5px; line-height: 1.4; }
+:root[data-theme="dark"] .logo-wide { padding: 14px 18px; border-radius: var(--r-lg); background-color: #fff; }
+.splash .tagline { margin-top: 22px; max-width: 300px; padding: 0 16px; text-align: center; font-size: var(--fs-base); font-weight: 600; line-height: 1.35; text-wrap: balance; }
+.splash .clubs { margin-top: 8px; padding: 0 16px; text-align: center; color: var(--hint); font-size: var(--fs-sm); line-height: 1.4; }
 .splash .spinner { margin-top: 32px; }
 
 /* city filter */
-.chips { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px 14px; padding: 2px 16px; scrollbar-width: none; }
+.chips { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px var(--gap); padding: 2px 16px; scrollbar-width: none; }
 .chips::-webkit-scrollbar { display: none; }
 .chip {
-  flex: none; padding: 8px 14px; border-radius: 999px; background: var(--card); font-size: 14.5px; font-weight: 500; white-space: nowrap;
+  flex: none; padding: 8px 14px; border-radius: var(--r-pill); background: var(--card); font-size: var(--fs-md); font-weight: 500; white-space: nowrap;
 }
 .chip[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 .chip .n { opacity: 0.6; margin-left: 5px; }
@@ -115,13 +127,13 @@ p { margin: 0; }
 svg.ico { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; margin-right: 0.4em; }
 .btn svg.ico, .chip svg.ico { margin-right: 0.45em; }
 /* the catalog's filters: one row — the «Filters» button, then the filters on as chips (× takes one off); a panel from the right */
-.fbar { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px 12px; padding: 2px 16px; scrollbar-width: none; align-items: center; }
+.fbar { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px var(--gap); padding: 2px 16px; scrollbar-width: none; align-items: center; }
 .fbar::-webkit-scrollbar { display: none; }
-.fbar .fbtn { flex: none; display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 999px; background: var(--card);
-  font-size: 14.5px; font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--line); }
+.fbar .fbtn { flex: none; display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: var(--r-pill); background: var(--card);
+  font-size: var(--fs-md); font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--line); }
 .fbar .fbtn svg { width: 17px; height: 17px; }
-.fbar .fbtn .cnt { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--on-accent);
-  font-size: 12px; line-height: 20px; text-align: center; }
+.fbar .fbtn .cnt { min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--r-pill); background: var(--accent); color: var(--on-accent);
+  font-size: var(--fs-xs); line-height: 20px; text-align: center; }
 .fbar .chip { display: inline-flex; align-items: center; }
 .fbar .chip svg { width: 15px; height: 15px; margin-left: 6px; opacity: 0.75; }
 .drawer-bg { position: fixed; inset: 0; z-index: 50; background: rgba(0, 8, 20, 0.55); opacity: 0; transition: opacity 0.2s; }
@@ -130,20 +142,20 @@ svg.ico { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; mar
 .drawer.on { transform: none; }
 .drawer-bg.on { opacity: 1; }
 .drawer .dhead { display: flex; align-items: center; justify-content: space-between; padding: 18px 16px 8px; }
-.drawer .dhead h2 { margin: 0; font-size: 22px; text-transform: none; letter-spacing: normal; color: var(--text); }
+.drawer .dhead h2 { margin: 0; font-size: var(--fs-2xl); text-transform: none; letter-spacing: normal; color: var(--text); }
 .drawer .dclose { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--card); }
 .drawer .dclose svg { width: 20px; height: 20px; }
 .drawer .dbody { flex: 1; overflow-y: auto; padding: 0 16px 16px; }
-.drawer .dbody h3 { margin: 18px 4px 8px; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--hint); }
-.drawer .opts { background: var(--card); border-radius: 16px; overflow: hidden; }
-.drawer .opt { display: flex; align-items: center; gap: 10px; width: 100%; padding: 13px 14px; text-align: left; border-bottom: 1px solid var(--line); }
+.drawer .dbody h3 { margin: var(--gap-lg) 4px var(--sp-2); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--hint); }
+.drawer .opts { background: var(--card); border-radius: var(--r-lg); overflow: hidden; }
+.drawer .opt { display: flex; align-items: center; gap: 10px; width: 100%; padding: var(--pad-y) var(--pad-x); text-align: left; border-bottom: 1px solid var(--line); }
 .drawer .opt:last-child { border-bottom: 0; }
 .drawer .opt .grow { flex: 1; min-width: 0; }
-.drawer .opt .n { color: var(--hint); font-size: 13.5px; }
+.drawer .opt .n { color: var(--hint); font-size: var(--fs-sm); }
 .drawer .opt .clogo { width: 22px; height: 22px; }
 .drawer .opt .mark { width: 20px; height: 20px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--line); }
 .drawer .opt[aria-checked="true"] .mark { box-shadow: inset 0 0 0 6px var(--accent); }
-.drawer .dfoot { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.drawer .dfoot { display: grid; grid-template-columns: 1fr 1.4fr; gap: var(--gap); padding: var(--sp-3) var(--pad-x) calc(var(--sp-3) + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
 @media (prefers-reduced-motion: reduce) { .drawer, .drawer-bg { transition: none; } }
 /* club logos: the clubs' own pictures, 1Fit as a word mark */
 .clogo { display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: 50%; overflow: hidden;
@@ -151,37 +163,38 @@ svg.ico { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; mar
 .clogo img { width: 100%; height: 100%; object-fit: cover; }
 .clogo.fit { background: #3447F6; }
 .clogo.fit img { object-fit: contain; padding: 0 1px; }  /* 1Fit's mark is a wide pill: fit it whole into the circle */
-.club-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.club-tag { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); font-weight: 600; margin-bottom: 4px; }
 .club-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.club-grid button { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px; text-align: left;
-  background: var(--bg); border: 1.5px solid transparent; font-weight: 600; font-size: 14px; min-width: 0; }
-.club-grid button .clogo { width: 36px; height: 36px; font-size: 12px; }
+.club-grid button { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--r-md); text-align: left;
+  background: var(--page); border: 1.5px solid transparent; font-weight: 600; font-size: var(--fs-md); min-width: 0; }
+.club-grid button .clogo { width: 36px; height: 36px; font-size: var(--fs-xs); }
 .club-grid button span:last-child { overflow: hidden; text-overflow: ellipsis; }
 .club-grid button[aria-pressed="true"] { border-color: var(--accent); }
-.legal { font-size: 13px; text-align: center; margin: 0 8px; }
+.legal { font-size: var(--fs-sm); text-align: center; margin: 0 8px; }
 .legal a { color: inherit; text-decoration: underline; }
 
 /* listing rows — a ticket: details on the left, price on the tear-off stub */
-.item { position: relative; overflow: hidden; display: flex; align-items: stretch; gap: 14px; width: 100%; padding: 15px 16px; }
+.item { position: relative; overflow: hidden; display: flex; align-items: stretch; gap: 14px; width: 100%; padding: var(--pad-y) var(--pad-x); }
 .item:active { opacity: 0.6; }
 .item .main { flex: 1; min-width: 0; align-self: center; }
 .item .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.item .sub { color: var(--hint); font-size: 13.5px; margin-top: 2px; }
+.item .sub { color: var(--hint); font-size: var(--fs-sm); margin-top: 2px; }
 .item .price {
   position: relative; flex: none; display: flex; flex-direction: column; justify-content: center;
   padding-left: 14px; border-left: 1.5px dashed var(--line);
-  text-align: right; font: 700 14px/1.25 var(--display); letter-spacing: -0.01em; white-space: nowrap;
+  text-align: right; font: 700 var(--fs-md)/1.25 var(--display); letter-spacing: -0.01em; white-space: nowrap;
 }
 .item .price::before, .item .price::after {
   content: ""; position: absolute; left: -8px; width: 14px; height: 14px; border-radius: 50%; background: var(--page);
 }
-.item .price::before { top: -22px; }
-.item .price::after { bottom: -22px; }
-.item .price small { display: block; font: 400 12px/1.3 var(--body); letter-spacing: 0; color: var(--hint); margin-top: 2px; }
-.badge { display: inline-block; font-size: 12.5px; padding: 3px 9px; border-radius: 999px; background: var(--page); margin-top: 6px; }
+/* the notches sit on the card's edge: the padding above the stub plus half a notch */
+.item .price::before { top: calc(-1 * var(--pad-y) - 7px); }
+.item .price::after { bottom: calc(-1 * var(--pad-y) - 7px); }
+.item .price small { display: block; font: 400 var(--fs-xs)/1.3 var(--body); letter-spacing: 0; color: var(--hint); margin-top: 2px; }
+.badge { display: inline-block; font-size: var(--fs-xs); padding: 3px 9px; border-radius: var(--r-pill); background: var(--page); margin-top: 6px; }
 .hero { position: relative; }
 .hero /* how to pay: month by month stands out in lime, paid in full stays quiet (old listings: negotiable / fixed) */
-.badge.ptype { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 12px; letter-spacing: 0.01em; padding: 4px 10px 4px 8px; }
+.badge.ptype { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: var(--fs-xs); letter-spacing: 0.01em; padding: 4px 10px 4px 8px; }
 .badge.ptype::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .badge.deal { background: var(--green); color: var(--ink); }
 .badge.fixed { background: var(--page); color: var(--hint); }
@@ -200,12 +213,12 @@ svg.ico { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; mar
 .bopt[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--green); }
 .bopt .bhead { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-weight: 700; }
 .bopt .bhead .num { white-space: nowrap; }
-.bopt ul { margin: 6px 0 0; padding-left: 18px; color: var(--hint); font-size: 13.5px; }
-.bopt .bdesc { margin-top: 4px; color: var(--hint); font-size: 13.5px; }
+.bopt ul { margin: 6px 0 0; padding-left: 18px; color: var(--hint); font-size: var(--fs-sm); }
+.bopt .bdesc { margin-top: 4px; color: var(--hint); font-size: var(--fs-sm); }
 .bopt .chips { margin: 8px 0 0; }
 /* «✓ Проверено»: the placement is paid */
 /* a mark, not a pill: a lime circle with a tick and the word, so it never looks like the price badges below */
-.vbadge { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; color: var(--text); font-size: 12px; font-weight: 600; }
+.vbadge { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; color: var(--text); font-size: var(--fs-xs); font-weight: 600; }
 .vbadge svg { width: 15px; height: 15px; padding: 3px; border-radius: 50%; background: var(--green); color: var(--ink); box-sizing: border-box; }
 .hero .vbadge svg { background: var(--ink); color: var(--green); }
 /* «договорная» under the sum in a row, where the price is */
@@ -215,37 +228,39 @@ svg.ico { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; mar
 
 /* detail */
 .hero { padding: 18px 18px 20px; background: var(--green); color: var(--ink); }
-.hero .label { font-size: 13.5px; font-weight: 500; opacity: 0.66; }
+.hero .label { font-size: var(--fs-sm); font-weight: 500; opacity: 0.66; }
 .hero .value { font: 700 28px/1.15 var(--display); letter-spacing: -0.03em; margin-top: 4px; }
-.hero .value small { font: 500 15px var(--body); letter-spacing: 0; opacity: 0.66; }
+.hero .value small { font: 500 var(--fs-md) var(--body); letter-spacing: 0; opacity: 0.66; }
 /* used share of the membership: «Использовано 8 из 12 мес.» + a bar */
-.rows > div { display: flex; justify-content: space-between; gap: 16px; padding: 13px 16px; }
+.rows > div { display: flex; justify-content: space-between; gap: 16px; padding: var(--pad-y) var(--pad-x); }
 .rows > div + div { border-top: 1px solid var(--line); }
 .rows .k { color: var(--hint); flex: none; }
 .rows .v { text-align: right; overflow-wrap: anywhere; }
 .rows .strong .v { font-weight: 700; }
-.text { padding: 14px 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.callout { padding: 13px 16px; border-radius: 16px; background: var(--tint); font-size: 14.5px; line-height: 1.4; }
+.text { padding: var(--pad-y) var(--pad-x); white-space: pre-wrap; overflow-wrap: anywhere; }
+.callout { padding: var(--pad-y) var(--pad-x); border-radius: var(--r-lg); background: var(--tint); font-size: var(--fs-md); line-height: 1.4; }
 .callout.bad { background: var(--bad-tint); }
+.callout > * + * { margin-top: var(--sp-1); }
+.ttl { font-weight: 600; }  /* the bold first line of a callout */
 /* price offers: the dot on the «My» tab when one waits for an answer */
 .badge.wait { background: var(--green); color: var(--ink); font-weight: 600; }
 #tabs button { position: relative; }
-#tabs .dot { position: absolute; top: 9px; left: calc(50% + 11px); min-width: 17px; height: 17px; padding: 0 5px; border-radius: 999px; background: var(--danger); color: #fff; font: 700 11px/17px var(--body); text-align: center; }
+#tabs .dot { position: absolute; top: 9px; left: calc(50% + 11px); min-width: 17px; height: 17px; padding: 0 5px; border-radius: var(--r-pill); background: var(--danger); color: #fff; font: 700 var(--fs-2xs)/17px var(--body); text-align: center; }
 .card > .callout { margin: 0 12px 4px; }  /* a warning inside a card keeps the card's edges */
 /* price advice in the sell form and the per-month cost a buyer compares with 1Fit */
-.advice { display: grid; gap: 8px; padding: 14px 16px 16px; }
+.advice { display: grid; gap: var(--sp-2); padding: var(--pad-y) var(--pad-x) var(--sp-4); }
 .advice .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 2px 0 4px; padding: 0; }
-.advice .label { font-size: 13px; color: var(--hint); }
-.advice .value { font-size: 20px; font-weight: 700; }
+.advice .label { font-size: var(--fs-sm); color: var(--hint); }
+.advice .value { font-size: var(--fs-xl); font-weight: 700; }
 /* «📦 Вы отдаёте покупателю 53 дн. — до 13 января 2027»: what the price is for — the seller must notice it */
-.advice p.giving { opacity: 1; margin: 2px 0; padding: 11px 13px; border-radius: 13px; background: var(--green);
-  color: var(--ink); font-size: 15px; font-weight: 700; line-height: 1.35; }
-.advice p { margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--text); opacity: 0.78; }
+.advice p.giving { opacity: 1; margin: 2px 0; padding: 11px 13px; border-radius: var(--r-md); background: var(--green);
+  color: var(--ink); font-size: var(--fs-md); font-weight: 700; line-height: 1.35; }
+.advice p { margin: 0; font-size: var(--fs-sm); line-height: 1.45; color: var(--text); opacity: 0.78; }
 
 /* buttons */
 .btn {
-  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 52px;
-  padding: 12px 20px; border-radius: 999px; font-weight: 600; text-align: center;
+  display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: var(--btn-h);
+  padding: 12px 20px; border-radius: var(--r-pill); font-weight: 600; text-align: center;
   background: var(--accent); color: var(--on-accent);
 }
 a.btn { text-decoration: none; }
@@ -254,13 +269,13 @@ a.btn { text-decoration: none; }
 .btn[disabled] { opacity: 0.5; pointer-events: none; }
 .btn.ghost { background: none; color: var(--text); box-shadow: inset 0 0 0 1.5px var(--line); }
 .btn.danger { background: none; color: var(--danger); box-shadow: inset 0 0 0 1.5px var(--line); }
-.btn.small { min-height: 36px; width: auto; padding: 6px 14px; font-size: 14.5px; background: var(--tint); color: var(--mark); box-shadow: none; }
+.btn.small { min-height: var(--btn-h-sm); width: auto; padding: 6px 14px; font-size: var(--fs-md); background: var(--tint); color: var(--mark); box-shadow: none; }
 .btn.small.danger { background: none; color: var(--danger); }
 
 /* forms */
-.field { display: block; padding: 11px 16px 12px; position: relative; }
+.field { display: block; padding: var(--sp-3) var(--pad-x); position: relative; }
 .field + .field, .field + .check, .check + .field { border-top: 1px solid var(--line); }
-.field > span { display: block; font-size: 12.5px; color: var(--hint); margin-bottom: 2px; }
+.field > span { display: block; font-size: var(--fs-xs); color: var(--hint); margin-bottom: 2px; }
 .field input, .field select, .field textarea {
   display: block; width: 100%; border: 0; outline: 0; background: transparent; padding: 2px 0; margin: 0;
   appearance: none; -webkit-appearance: none; border-radius: 0; min-height: 26px; caret-color: var(--mark);
@@ -268,36 +283,47 @@ a.btn { text-decoration: none; }
 .field textarea { resize: none; min-height: 84px; }
 .field ::placeholder { color: var(--hint); opacity: 0.65; }
 .field select:invalid { color: var(--hint); }
-.field .hint { font-size: 12.5px; color: var(--hint); margin-top: 4px; }
-.field .err { font-size: 13px; color: var(--danger); margin-top: 4px; }
+.field .hint { font-size: var(--fs-xs); color: var(--hint); margin-top: 4px; }
+.field .err { font-size: var(--fs-sm); color: var(--danger); margin-top: 4px; }
 .field.invalid > span { color: var(--danger); }
-.field .counter { position: absolute; right: 16px; top: 11px; font-size: 12.5px; color: var(--hint); }
+.field .counter { position: absolute; right: var(--pad-x); top: var(--sp-3); font-size: var(--fs-xs); color: var(--hint); }
 /* The text keeps at least 220px: buttons that do not fit beside it go to the next line instead of squeezing it to a word a line */
-.row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 13px 16px; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: var(--pad-y) var(--pad-x); }
 .row .grow { flex: 1 1 220px; min-width: 0; }
 .row > .btn.small, .shot-btns { flex: none; }
 .btn.small { white-space: nowrap; }
 .shot-btns { display: flex; flex-wrap: wrap; gap: 6px; }
-.row.invalid { box-shadow: inset 0 0 0 2px var(--danger); border-radius: 18px; }
-.check { display: flex; align-items: center; gap: 12px; padding: 14px 16px; cursor: pointer; }
-.check input { appearance: none; -webkit-appearance: none; flex: none; width: 24px; height: 24px; margin: 0; border-radius: 8px; border: 2px solid var(--hint); }
+.row.invalid { box-shadow: inset 0 0 0 2px var(--danger); border-radius: var(--r-lg); }
+.check { display: flex; align-items: center; gap: 12px; padding: var(--pad-y) var(--pad-x); cursor: pointer; }
+.check input { appearance: none; -webkit-appearance: none; flex: none; width: 24px; height: 24px; margin: 0; border-radius: var(--r-sm); border: 2px solid var(--hint); }
 .check input:checked { border-color: var(--accent); background: var(--accent) var(--check) center/16px no-repeat; }
 .check.invalid input { border-color: var(--danger); }
 
+/* spacing helpers for the views, on the scale; a paragraph under a title: .lead */
+.mt-0 { margin-top: 0 !important; } .mt { margin-top: var(--gap); } .mt-lg { margin-top: var(--sp-4); }
+.mb { margin-bottom: var(--gap); } .mb-sm { margin-bottom: var(--sp-2); }
+.note.lead { margin: 0 4px var(--sp-4); }
+.note.flat { margin: 0 4px; }
+.note.center { text-align: center; }
+.card.pad { padding: var(--pad-y) var(--pad-x); }
+.card.tap { display: block; width: 100%; text-align: left; }
+.card.scroll-x { overflow-x: auto; }
+.note.under { margin: 6px 0 0; }
+.note.inset { margin: var(--sp-2) var(--pad-x) var(--sp-3); }
 /* misc */
 .steps { margin: 0; padding: 6px 16px 6px 42px; }
 .steps li { padding: 9px 0; }
 .steps li + li { border-top: 1px solid var(--line); }
 .steps li::marker { color: var(--mark); font-weight: 700; font-variant-numeric: tabular-nums; }
-.seg { display: flex; padding: 4px; gap: 4px; border-radius: 999px; }
-.seg button { flex: 1; text-align: center; padding: 10px; border-radius: 999px; }
+.seg { display: flex; padding: 4px; gap: 4px; border-radius: var(--r-pill); }
+.seg button { flex: 1; text-align: center; padding: 10px; border-radius: var(--r-pill); }
 .seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .titlebar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 6px 0 16px; }
 .titlebar h1 { margin: 0; min-width: 0; }
-.grouplink { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; margin: -6px 0 14px; padding: 10px 14px;
-  border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: inherit; font-size: 14px; text-align: left; }
+.grouplink { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; margin: -6px 0 var(--gap); padding: var(--sp-3) var(--pad-x);
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); color: inherit; font-size: var(--fs-md); text-align: left; }
 .seg.mini { flex: none; padding: 3px; gap: 2px; }
-.seg.mini button { flex: none; padding: 6px 12px; font-size: 13px; }
+.seg.mini button { flex: none; padding: 6px 12px; font-size: var(--fs-sm); }
 /* The tapped language while its texts are on the way: selected at once, a small ring in place of the letters */
 .seg button.wait { position: relative; color: transparent; }
 .seg button.wait::after { content: ""; position: absolute; top: 50%; left: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; box-sizing: border-box;
@@ -309,28 +335,29 @@ a.btn { text-decoration: none; }
 /* The website (an ordinary browser): the Telegram sign-in and an in-page «Back» in place of Telegram's own. */
 .login { display: flex; justify-content: center; min-height: 48px; margin-top: 22px; }
 /* «Питание» (a demand test): the tile above the catalog, the programs, the request */
-.nutr-tile { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 16px; margin: 0 0 14px; text-align: left;
+.nutr-tile { display: flex; align-items: center; gap: 12px; width: 100%; padding: var(--pad-y) var(--pad-x); margin: 0 0 var(--gap); text-align: left;
   box-shadow: inset 0 0 0 1.5px var(--accent); }
 .nutr-tile:active { opacity: 0.6; }
 /* «Первый день — со скидкой 10%» under the tile's words */
-.nutr-tile .inst { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12.5px; color: var(--hint); }
-.nutr-tile .inst .plate { display: inline-flex; padding: 2px 6px; border-radius: 6px; background: #fff; box-shadow: inset 0 0 0 1px var(--line); }
+.nutr-tile .inst { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: var(--fs-xs); color: var(--hint); }
+.nutr-tile .inst .plate { display: inline-flex; padding: 2px 6px; border-radius: var(--r-sm); background: #fff; box-shadow: inset 0 0 0 1px var(--line); }
 .nutr-tile .inst img { display: block; height: 16px; width: auto; }
 .nutr-tile.mine .s { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.nutr-tile .thumb { width: 56px; height: 56px; border-radius: 14px; object-fit: cover; flex: none; background: var(--page); }
+.nutr-tile .thumb { width: 56px; height: 56px; border-radius: var(--r-md); object-fit: cover; flex: none; background: var(--page); }
 .nutr-tile .grow { flex: 1; min-width: 0; }
 .nutr-tile .t { font-weight: 700; }
-.nutr-tile .s { color: var(--hint); font-size: 13.5px; margin-top: 2px; }
-.nutr-tile .go { color: var(--hint); font-size: 22px; flex: none; }
+.nutr-tile .s { color: var(--hint); font-size: var(--fs-sm); margin-top: 2px; }
+.nutr-tile .go { color: var(--hint); font-size: var(--fs-2xl); flex: none; }
 .stack > .nutr-tile.promo { margin: 0; }
+.stack > * + .nutr-tile.promo { margin-top: var(--gap); }  /* the stack's gap, which the line above would take away */
 /* «My membership»: the live meal subscription, its freeze and change of hands under it */
-.nutr-sub { padding: 0; margin: 0 0 14px; box-shadow: inset 0 0 0 1.5px var(--accent); overflow: hidden; }
+.nutr-sub { padding: 0; margin: 0 0 var(--gap); box-shadow: inset 0 0 0 1.5px var(--accent); overflow: hidden; }
 .nutr-sub > .nutr-tile { margin: 0; box-shadow: none; background: none; border-radius: 0; }
 .nutr-sub .s.pend { margin-top: 6px; color: var(--text); }
-.nutr-sub .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 16px 14px; }
-.nutr-sub .acts .btn { min-height: 42px; padding: 8px 10px; font-size: 15px; }
+.nutr-sub .acts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); padding: 0 var(--pad-x) var(--pad-y); }
+.nutr-sub .acts .btn { min-height: var(--btn-h-sm); padding: 8px 10px; font-size: var(--fs-md); }
 .nutr-sub .acts .btn:only-child { grid-column: 1 / -1; }
-.nutr-sub .all { display: block; width: 100%; padding: 11px 16px; border-top: 1px solid var(--line); color: var(--hint); font-size: 14px; text-align: left; }
+.nutr-sub .all { display: block; width: 100%; padding: var(--sp-3) var(--pad-x); border-top: 1px solid var(--line); color: var(--hint); font-size: var(--fs-md); text-align: left; }
 /* an order's status: waiting (accent), on (green), over (muted) */
 .badge.ost { font-weight: 700; margin-top: 0; }
 .badge.ost.unpaid, .badge.ost.nasiya { background: none; color: var(--text); box-shadow: inset 0 0 0 1.5px var(--hint); }
@@ -339,38 +366,38 @@ a.btn { text-decoration: none; }
 .hero .badge.ost { background: var(--ink); color: var(--green); }
 .ord-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .ord-head .title { font-weight: 700; }
-.ord-lines { padding: 4px 16px; }
+.ord-lines { padding: var(--sp-1) var(--pad-x); }
 .ord-lines .ln { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .ord-lines .ln:last-child { border-bottom: 0; }
 .nsum .ln.save span:last-child { color: var(--ok, #2e9e4f); font-weight: 600; }
-.nsum .ln.grand span { color: var(--text); font-weight: 800; font-size: 17px; }
+.nsum .ln.grand span { color: var(--text); font-weight: 800; font-size: var(--fs-lg); }
 .ord-lines .ln span:first-child { color: var(--hint); flex: 0 1 auto; max-width: 42%; }
 .ord-lines .ln span:last-child { text-align: right; overflow-wrap: anywhere; }
 .paybox { display: grid; gap: 8px; margin-top: 8px; }
-.paybox button { display: block; width: 100%; text-align: left; padding: 12px 14px; border-radius: 14px; background: var(--page);
+.paybox button { display: block; width: 100%; text-align: left; padding: 12px 14px; border-radius: var(--r-md); background: var(--page);
   box-shadow: inset 0 0 0 1.5px var(--line); }
 .paybox button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
 .paybox b { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.paybox .plogo { flex: none; height: 26px; padding: 4px 8px; border-radius: 8px; background: #fff; }
+.paybox .plogo { flex: none; height: 26px; padding: 4px 8px; border-radius: var(--r-sm); background: #fff; }
 .paybox .plogo img { display: block; height: 20px; width: auto; }
 .paybox .plogo img[alt="Uzum Nasiya"] { height: 22px; margin: -1px 0; }
 /* the delivery point: the map moves under a pin fixed in its middle */
-.lmapwrap { position: relative; height: 230px; margin-top: 6px; border-radius: 14px; overflow: hidden; background: var(--page);
+.lmapwrap { position: relative; height: 230px; margin-top: 6px; border-radius: var(--r-md); overflow: hidden; background: var(--page);
   box-shadow: inset 0 0 0 1.5px var(--line); isolation: isolate; }
 .lmapwrap .lmap { position: absolute; inset: 0; }
 .lmapwrap .lpin { position: absolute; left: 50%; top: 50%; z-index: 500; transform: translate(-50%, -100%); pointer-events: none;
   color: #e5383b; filter: drop-shadow(0 2px 2px rgba(0,0,0,.35)); }
 .lmapwrap .lpin svg { width: 38px; height: 38px; fill: #fff; }
 .lmapwrap .lmine { position: absolute; right: 10px; bottom: 22px; z-index: 500; display: inline-flex; align-items: center; gap: 6px;
-  padding: 8px 12px; border-radius: 999px; background: var(--card); color: var(--text); font-size: 13.5px; font-weight: 600;
+  padding: 8px 12px; border-radius: var(--r-pill); background: var(--card); color: var(--text); font-size: var(--fs-sm); font-weight: 600;
   box-shadow: 0 2px 8px rgba(0,0,0,.25); }
 .lmapwrap .lmine svg { width: 17px; height: 17px; }
 .lmapwrap .leaflet-control-attribution { font-size: 9px; }
-.field .lstate { margin-top: 6px; font-size: 13px; color: var(--hint); }
+.field .lstate { margin-top: 6px; font-size: var(--fs-sm); color: var(--hint); }
 .field .lstate.ok { color: var(--text); }
-.paybox small { display: block; color: var(--hint); font-size: 13px; margin-top: 2px; }
-.stack-btns { display: grid; gap: 10px; margin-top: 16px; }
-.item .desc { color: var(--hint); font-size: 13.5px; margin-top: 4px; }
+.paybox small { display: block; color: var(--hint); font-size: var(--fs-sm); margin-top: 2px; }
+.stack-btns { display: grid; gap: var(--gap); margin-top: var(--sp-4); }
+.item .desc { color: var(--hint); font-size: var(--fs-sm); margin-top: 4px; }
 /* a program: its photo on top, the ticket below (no notch at the top: the photo is there) */
 /* «Питание»: the programs as plan cards, swiped sideways; the popular one wears a lime tab and outline */
 .np-track { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none;
@@ -381,102 +408,102 @@ a.btn { text-decoration: none; }
 .np-card.balans { --pc: #4A7A2E; } .np-card.sport { --pc: #B0522F; } .np-card.massa { --pc: #7A3E6A; } .np-card.ofis { --pc: #3C6E96; }
 :root[data-theme="dark"] .np-card.ofis { --pc: #8FB8DA; } :root[data-theme="dark"] .np-card.balans { --pc: #A5D27F; }
 :root[data-theme="dark"] .np-card.sport { --pc: #F09A74; } :root[data-theme="dark"] .np-card.massa { --pc: #D99BC8; }
-.np-tab { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 14px; border-radius: 18px 18px 0 0;
-  background: var(--green); color: var(--ink); font-size: 12.5px; font-weight: 700; margin-bottom: -12px; padding-bottom: 12px; box-sizing: content-box; }
+.np-tab { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 14px; border-radius: var(--r-lg) var(--r-lg) 0 0;
+  background: var(--green); color: var(--ink); font-size: var(--fs-xs); font-weight: 700; margin-bottom: -12px; padding-bottom: 12px; box-sizing: content-box; }
 .np-tab.empty { visibility: hidden; }
 .np-tab svg { width: 14px; height: 14px; }
-.np-body { flex: 1; display: flex; flex-direction: column; padding: 10px 10px 12px; border-radius: 20px; background: var(--card); position: relative; }
+.np-body { flex: 1; display: flex; flex-direction: column; padding: 10px 10px 12px; border-radius: var(--r-lg); background: var(--card); position: relative; }
 .np-card.pop .np-body { box-shadow: inset 0 0 0 2px var(--green); }
 .np-card:active .np-body { opacity: 0.85; }
-.np-img { position: relative; border-radius: 14px; overflow: hidden; background: var(--page); }
+.np-img { position: relative; border-radius: var(--r-md); overflow: hidden; background: var(--page); }
 .np-img img { display: block; width: 100%; height: auto; aspect-ratio: 5 / 3; object-fit: cover; }
 .np-kcal { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: #fff; text-shadow: 0 1px 12px rgba(0, 0, 0, 0.25); }
 .np-kcal b { display: block; font: 700 30px/1 var(--display); letter-spacing: -0.02em; }
-.np-kcal span { display: block; margin-top: 4px; font-size: 12.5px; font-weight: 600; opacity: 0.92; }
-.np-name { margin: 12px 4px 0; font: 700 19px/1.2 var(--display); color: var(--pc); }
-.np-desc { margin: 4px 4px 0; color: var(--hint); font-size: 13px; line-height: 1.35; min-height: 2.7em; }
+.np-kcal span { display: block; margin-top: 4px; font-size: var(--fs-xs); font-weight: 600; opacity: 0.92; }
+.np-name { margin: 12px 4px 0; font: 700 var(--fs-xl)/1.2 var(--display); color: var(--pc); }
+.np-desc { margin: 4px 4px 0; color: var(--hint); font-size: var(--fs-sm); line-height: 1.35; min-height: 2.7em; }
 .np-price { margin: 10px 4px 0; }
-.np-price .big { font: 700 20px/1.2 var(--display); letter-spacing: -0.01em; }
-.np-price .big small { font: 500 13px var(--body); color: var(--hint); letter-spacing: 0; }
-.np-price .tot { margin-top: 3px; color: var(--hint); font-size: 13px; }
+.np-price .big { font: 700 var(--fs-xl)/1.2 var(--display); letter-spacing: -0.01em; }
+.np-price .big small { font: 500 var(--fs-sm) var(--body); color: var(--hint); letter-spacing: 0; }
+.np-price .tot { margin-top: 3px; color: var(--hint); font-size: var(--fs-sm); }
 .np-price .tot s { opacity: 0.8; }
-.np-perks { list-style: none; margin: 12px 4px 14px; padding: 0; display: grid; gap: 7px; font-size: 13.5px; flex: 1; align-content: start; }
+.np-perks { list-style: none; margin: 12px 4px 14px; padding: 0; display: grid; gap: 7px; font-size: var(--fs-sm); flex: 1; align-content: start; }
 .np-perks li { display: flex; align-items: center; gap: 8px; }
 .np-perks svg { width: 17px; height: 17px; flex: none; color: var(--pc); }
 .np-body .btn { margin-top: auto; }
 /* the trial set under «Выбрать»: a quiet link-like button, the price in it */
-.np-trial { display: block; width: 100%; margin-top: 8px; padding: 8px 4px; font-size: 14px; font-weight: 600; color: var(--mark); text-align: center; }
+.np-trial { display: block; width: 100%; margin-top: 8px; padding: 8px 4px; font-size: var(--fs-md); font-weight: 600; color: var(--mark); text-align: center; }
 .nutr-item { display: block; width: 100%; padding: 0; overflow: hidden; text-align: left; }
 .nutr-item:active { opacity: 0.6; }
 .nutr-item > img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; background: var(--page); }
 .nutr-item .item .price::before { display: none; }
-.nutr-photo { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: 18px; background: var(--card); }
+.nutr-photo { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: var(--r-lg); background: var(--card); }
 /* «Питание»'s photos, swiped one by one (scroll snap), dots under them, turning by themselves until touched */
 .nslider { position: relative; margin: 0 0 6px; }
-.nslider.wide { margin-bottom: 14px; }
-.nslider .track { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; border-radius: 18px; scrollbar-width: none;
+.nslider.wide { margin-bottom: var(--gap); }
+.nslider .track { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; border-radius: var(--r-lg); scrollbar-width: none;
   overscroll-behavior-x: contain; background: var(--card); }
 .nslider .track::-webkit-scrollbar { display: none; }
 .nslider .slide { position: relative; flex: 0 0 100%; scroll-snap-align: start; scroll-snap-stop: always; }
 .nslider .slide img { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; }
 .nslider.wide .slide img { aspect-ratio: 4 / 3; }
-.nslider .slide .cap { position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 24px); padding: 6px 12px; border-radius: 999px; background: rgba(0,0,0,.55);
-  color: #fff; font-size: 14px; font-weight: 700; backdrop-filter: blur(6px); }
+.nslider .slide .cap { position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 24px); padding: 6px 12px; border-radius: var(--r-pill); background: rgba(0,0,0,.55);
+  color: #fff; font-size: var(--fs-md); font-weight: 700; backdrop-filter: blur(6px); }
 .nslider .dots { display: flex; justify-content: center; gap: 6px; margin-top: 8px; }
-.nslider .dots button { width: 7px; height: 7px; padding: 0; border-radius: 999px; background: var(--line); transition: width .2s, background .2s; }
+.nslider .dots button { width: 7px; height: 7px; padding: 0; border-radius: var(--r-pill); background: var(--line); transition: width .2s, background .2s; }
 .nslider .dots button[aria-current="true"] { width: 20px; background: var(--accent); }
-.photo-note { font-size: 12px; color: var(--hint); margin: 6px 4px 14px; }
+.photo-note { font-size: var(--fs-xs); color: var(--hint); margin: 6px 4px var(--gap); }
 /* 3 / 7 / 14 days: the days and the discount in one line, never wrapped */
-.seg.slots { border-radius: 18px; }
-.seg.slots button { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 8px 6px; border-radius: 14px; font-size: 14px; }
+.seg.slots { border-radius: var(--r-lg); }
+.seg.slots button { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 8px 6px; border-radius: var(--r-md); font-size: var(--fs-md); }
 .seg.slots b { font-weight: 600; }
-.seg.slots small { font-size: 12px; opacity: 0.7; }
+.seg.slots small { font-size: var(--fs-xs); opacity: 0.7; }
 .seg.days button { display: flex; align-items: baseline; justify-content: center; gap: 5px; padding: 10px 4px; white-space: nowrap; }
-.seg.days small { font-size: 12.5px; font-weight: 600; opacity: 0.75; }
-.hero .total { font-size: 14.5px; font-weight: 500; margin-top: 6px; }
-.nutr-lines { padding: 6px 16px; }
+.seg.days small { font-size: var(--fs-xs); font-weight: 600; opacity: 0.75; }
+.hero .total { font-size: var(--fs-md); font-weight: 500; margin-top: 6px; }
+.nutr-lines { padding: 6px var(--pad-x); }
 .nutr-lines p { margin: 8px 0; }
 /* The admins' statistics of «Питание»: the key numbers as tiles, the funnel as bars, tables */
 .st-grid > .st-tile:nth-child(5) { grid-column: 1 / -1; }
-.st-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.st-filters { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: 0 0 var(--gap); }
 .st-filters .seg { background: var(--card); }
-.st-hero { padding: 18px 18px 16px; margin-bottom: 10px; }
-.st-hero .k { font-size: 13.5px; color: var(--hint); }
+.st-hero { padding: 18px 18px 16px; margin-bottom: var(--gap); }
+.st-hero .k { font-size: var(--fs-sm); color: var(--hint); }
 .st-hero .v { font: 700 48px/1.05 var(--display); letter-spacing: -0.03em; margin: 6px 0 4px; font-variant-numeric: tabular-nums; }
-.st-hero .s { font-size: 12.5px; color: var(--hint); }
-.st-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.st-hero .s { font-size: var(--fs-xs); color: var(--hint); }
+.st-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
 .st-tile { padding: 14px 14px 13px; min-width: 0; }
-.st-tile .k { font-size: 12.5px; color: var(--hint); min-height: 2.6em; }
+.st-tile .k { font-size: var(--fs-xs); color: var(--hint); min-height: 2.6em; }
 .st-tile .v { font: 700 26px/1.1 var(--display); letter-spacing: -0.02em; margin-top: 4px; font-variant-numeric: tabular-nums; }
-.st-tile .v small { font: 500 13px var(--body); color: var(--hint); letter-spacing: 0; margin-left: 4px; }
-.st-tile .s { font-size: 12px; color: var(--hint); margin-top: 2px; }
-.st-warn { padding: 12px 14px; margin-bottom: 10px; background: var(--bad-tint); font-size: 13.5px; }
-.meters { padding: 6px 16px; }
+.st-tile .v small { font: 500 var(--fs-sm) var(--body); color: var(--hint); letter-spacing: 0; margin-left: 4px; }
+.st-tile .s { font-size: var(--fs-xs); color: var(--hint); margin-top: 2px; }
+.st-warn { padding: var(--pad-y) var(--pad-x); margin-bottom: var(--gap); background: var(--bad-tint); font-size: var(--fs-sm); }
+.meters { padding: 6px var(--pad-x); }
 .meter { padding: 10px 0; }
 .meter + .meter { border-top: 1px solid var(--line); }
-.meter .top { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
+.meter .top { display: flex; justify-content: space-between; gap: 12px; font-size: var(--fs-md); }
 .meter .top b { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.meter .bar { height: 8px; border-radius: 999px; background: var(--line); margin-top: 7px; overflow: hidden; }
-.meter .bar i { display: block; height: 100%; min-width: 0; border-radius: 999px; background: var(--mark); }
-.meter .sub { font-size: 12px; color: var(--hint); margin-top: 4px; }
-.st-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.meter .bar { height: 8px; border-radius: var(--r-pill); background: var(--line); margin-top: 7px; overflow: hidden; }
+.meter .bar i { display: block; height: 100%; min-width: 0; border-radius: var(--r-pill); background: var(--mark); }
+.meter .sub { font-size: var(--fs-xs); color: var(--hint); margin-top: 4px; }
+.st-table { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
 .st-table th, .st-table td { padding: 11px 8px; text-align: right; font-variant-numeric: tabular-nums; }
 .st-table th:first-child, .st-table td:first-child { text-align: left; padding-left: 16px; }
 .st-table th:last-child, .st-table td:last-child { padding-right: 16px; }
-.st-table th { font-size: 12px; font-weight: 500; color: var(--hint); }
+.st-table th { font-size: var(--fs-xs); font-weight: 500; color: var(--hint); }
 .st-table tr + tr td, .st-table tbody tr:first-child td { border-top: 1px solid var(--line); }
-.st-person, .st-lead { padding: 13px 16px; }
+.st-person, .st-lead { padding: var(--pad-y) var(--pad-x); }
 .st-person .name, .st-lead .name { font-weight: 600; overflow-wrap: anywhere; }
 .st-person .name small, .st-lead .name small { font-weight: 400; color: var(--hint); margin-left: 6px; }
 .st-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
-.st-counts div { background: var(--page); border-radius: 12px; padding: 7px 4px 6px; text-align: center; }
-.st-counts b { display: block; font: 700 17px/1.1 var(--display); font-variant-numeric: tabular-nums; }
-.st-counts span { display: block; font-size: 10.5px; color: var(--hint); margin-top: 3px; line-height: 1.2; }
-.st-meta { font-size: 12.5px; color: var(--hint); margin-top: 8px; }
+.st-counts div { background: var(--page); border-radius: var(--r-md); padding: 7px 4px 6px; text-align: center; }
+.st-counts b { display: block; font: 700 var(--fs-lg)/1.1 var(--display); font-variant-numeric: tabular-nums; }
+.st-counts span { display: block; font-size: var(--fs-2xs); color: var(--hint); margin-top: 3px; line-height: 1.2; }
+.st-meta { font-size: var(--fs-xs); color: var(--hint); margin-top: 8px; }
 .st-person .row2 { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.st-lead .line { font-size: 14px; margin-top: 4px; }
+.st-lead .line { font-size: var(--fs-md); margin-top: 4px; }
 .st-lead a { color: inherit; }
-.webback { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 14px; padding: 8px 2px; font: 600 15px/1 var(--body); color: var(--text); }
+.webback { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 var(--gap); padding: 8px 2px; font: 600 var(--fs-md)/1 var(--body); color: var(--text); }
 .done { text-align: center; padding: 40px 8px 8px; }
 .done .mark { width: 68px; height: 68px; margin: 0 auto 18px; border-radius: 50%; background: var(--green); color: var(--ink); display: grid; place-items: center; }
 .done .mark svg { width: 32px; height: 32px; stroke-width: 2.6; }
@@ -490,17 +517,17 @@ a.btn { text-decoration: none; }
   color: #F2EEE3; backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
 .overlay .spinner { margin: 0 auto 14px; width: 40px; height: 40px; border-color: rgba(242, 238, 227, 0.25);
   border-top-color: var(--green); }
-.overlay .title { font-size: 17px; font-weight: 700; }
-.overlay .sub { font-size: 14px; opacity: 0.8; max-width: 280px; }
+.overlay .title { font-size: var(--fs-lg); font-weight: 700; }
+.overlay .sub { font-size: var(--fs-md); opacity: 0.8; max-width: 280px; }
 .overlay.sheet { justify-content: flex-end; padding: 0; }
 .sheet-card { width: 100%; max-width: 560px; max-height: 92vh; overflow: auto; text-align: left; padding: 20px 16px calc(16px + var(--safe-b));
-  border-radius: 22px 22px 0 0; background: var(--card); color: var(--text); display: grid; gap: 10px; }
-.sheet-card .title { font: 700 19px/1.25 var(--display); margin: 2px 4px 4px; }
-.sheet-card .rows { background: var(--page); border-radius: 16px; }
+  border-radius: var(--r-xl) var(--r-xl) 0 0; background: var(--card); color: var(--text); display: grid; gap: var(--gap); }
+.sheet-card .title { font: 700 var(--fs-xl)/1.25 var(--display); margin: 2px 4px 4px; }
+.sheet-card .rows { background: var(--page); border-radius: var(--r-md); }
 /* skeleton placeholders while data loads */
 .sk {
   --sk-base: var(--line); --sk-glow: color-mix(in srgb, var(--card) 70%, transparent);
-  position: relative; overflow: hidden; display: block; height: 12px; border-radius: 6px; background: var(--sk-base);
+  position: relative; overflow: hidden; display: block; height: 12px; border-radius: var(--r-sm); background: var(--sk-base);
 }
 .sk::after {
   content: ""; position: absolute; inset: 0; transform: translateX(-100%);
@@ -518,16 +545,16 @@ a.btn { text-decoration: none; }
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; justify-content: center;
   background: var(--card); border-top: 1px solid var(--line); padding-bottom: var(--safe-b);
 }
-#tabs button { flex: 1; max-width: 140px; height: var(--tabbar); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 11px; font-weight: 500; color: var(--hint); }
+#tabs button { flex: 1; max-width: 140px; height: var(--tabbar); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: var(--fs-2xs); font-weight: 500; color: var(--hint); }
 #tabs span { max-width: 100%; padding: 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#tabs svg { width: 54px; height: 28px; padding: 3px 16px; border-radius: 999px; }
+#tabs svg { width: 54px; height: 28px; padding: 3px 16px; border-radius: var(--r-pill); }
 #tabs button[aria-current="page"] { color: var(--text); }
 #tabs button[aria-current="page"] svg { background: var(--green); color: var(--ink); }
 body.pushed #tabs, body.typing #tabs, body.gate #tabs { display: none; }
 
 #toast {
   position: fixed; left: 50%; bottom: calc(var(--tabbar) + var(--safe-b) + 16px); transform: translate(-50%, 12px);
-  max-width: calc(100% - 32px); padding: 11px 18px; border-radius: 999px; z-index: 10; font-size: 14.5px; text-align: center;
+  max-width: calc(100% - 32px); padding: 11px 18px; border-radius: var(--r-pill); z-index: 10; font-size: var(--fs-md); text-align: center;
   background: var(--text); color: var(--page);
   opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s;
 }
@@ -927,8 +954,8 @@ function offerRow(o) {
 function offerBox(view) {
   const l = view.data.listing, mine = view.data.offer;
   if (mine) {
-    return [h("div", { class: "callout" }, h("div", { style: "font-weight:600" }, T("app.offer.mine") + ": " + money(mine.price) + " " + T("app.sum")),
-        h("div", { style: "margin-top:4px" }, T("offer.state." + mine.state, { price: money(mine.price) }))),
+    return [h("div", { class: "callout" }, h("div", { class: "ttl" }, T("app.offer.mine") + ": " + money(mine.price) + " " + T("app.sum")),
+        h("div", null, T("offer.state." + mine.state, { price: money(mine.price) }))),
       h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "offer", id: mine.id, offer: mine }) }, T("app.offer.open"))];
   }
   return priceForm(T("app.offer.bid"), T("app.offer.send"), money(l.price), T("app.offer.bid_hint"), async (digits) => {
@@ -958,8 +985,8 @@ function offerView(view, rev) {
     h("h1", null, T("app.offer.title", v)),
     h("div", { class: "stack" },
       h("div", { class: "callout" + (o.status === "declined" || o.status === "closed" ? " bad" : "") },
-        h("div", { style: "font-weight:600" }, T("app.offer.role." + o.side) + " · " + T("offer.status." + o.status)),
-        h("div", { style: "margin-top:4px" }, T("offer.state." + o.state, v))),
+        h("div", { class: "ttl" }, T("app.offer.role." + o.side) + " · " + T("offer.status." + o.status)),
+        h("div", null, T("offer.state." + o.state, v))),
       h("div", { class: "card hero" },
         h("div", { class: "label" }, T(agreed ? "app.offer.agreed_price" : "app.offer.offered")),
         h("div", { class: "value num" }, money(o.price) + " ", h("small", null, T("app.sum")))),
@@ -1031,8 +1058,8 @@ function dealRow(d) {
 // The button under a listing (or under an agreed offer): asks first, then sends the request to the seller.
 function safeBox(listingId, price, mine, onDone, onTop) {
   if (mine) {
-    return [h("div", { class: "callout" }, h("div", { style: "font-weight:600" }, "🛡 " + T("app.safe.title", { id: mine.id })),
-        h("div", { style: "margin-top:4px" }, T("safe.state." + mine.state, dealVars(mine)))),
+    return [h("div", { class: "callout" }, h("div", { class: "ttl" }, "🛡 " + T("app.safe.title", { id: mine.id })),
+        h("div", null, T("safe.state." + mine.state, dealVars(mine)))),
       h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "deal", id: mine.id, deal: mine }) }, T("app.safe.open"))];
   }
   return [h("button", { class: "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => {
@@ -1050,7 +1077,7 @@ function safeBox(listingId, price, mine, onDone, onTop) {
     if (onDone) onDone(data.deal);
     go({ name: "deal", id: data.deal.id, deal: data.deal }); toast(T("app.safe.sent"));
   }) }, "🛡 " + T("app.safe.btn")),
-  h("p", { class: "note", style: "margin-top:0" }, T(onTop ? "app.safe.hint_top" : B.vars.safe_fee ? "app.safe.hint_fee" : "app.safe.hint",
+  h("p", { class: "note mt-0" }, T(onTop ? "app.safe.hint_top" : B.vars.safe_fee ? "app.safe.hint_fee" : "app.safe.hint",
                                                     { fee: money(B.vars.safe_fee || 0) }))];
 }
 function dealView(view, rev) {
@@ -1072,8 +1099,8 @@ function dealView(view, rev) {
     h("h1", null, "🛡 " + T("app.safe.title", v)),
     h("div", { class: "stack" },
       h("div", { class: "callout" + (d.status === "declined" || d.status === "cancelled" ? " bad" : "") },
-        h("div", { style: "font-weight:600" }, T("app.offer.role." + d.side) + " · " + T("safe.status." + d.status)),
-        h("div", { style: "margin-top:4px" }, T("safe.state." + d.state, v))),
+        h("div", { class: "ttl" }, T("app.offer.role." + d.side) + " · " + T("safe.status." + d.status)),
+        h("div", null, T("safe.state." + d.state, v))),
       h("div", { class: "card hero" },
         h("div", { class: "label" }, T("app.safe.price")),
         h("div", { class: "value num" }, money(d.price) + " ", h("small", null, T("app.sum")))),
@@ -1089,7 +1116,7 @@ function dealView(view, rev) {
       d.can.quit ? act("btn danger", T("app.safe.quit"), T("app.safe.quit_q"), "quit") : null,
       h("h2", null, T("app.safe.how")),
       h("div", { class: "card" }, h("ol", { class: "steps" }, ["1", "2", "3", B.vars.commission ? "4" : "4_free"].map((i) => h("li", null, T("app.safe.step." + i, v))))),
-      h("p", { class: "note", style: "margin-top:0" }, T("app.safe.refund")),
+      h("p", { class: "note mt-0" }, T("app.safe.refund")),
       h("h2", null, T("app.listing", { id: l.id })),
       clubTag(l), publicRows(l),
       l.description ? h("div", { class: "card text" }, l.description) : null,
@@ -1164,7 +1191,7 @@ const skeletonRows = (n = 4) => h("div", { class: "stack", "aria-busy": "true", 
 // Placeholder for the listing detail screen: price hero + rows card.
 const skeletonDetail = () => h("div", { "aria-busy": "true", "aria-label": T("app.loading") },
   h("div", { class: "card hero", "aria-hidden": "true" }, bar("30%"), bar("55%", "28px")),
-  h("div", { class: "card rows", "aria-hidden": "true", style: "margin-top:12px" },
+  h("div", { class: "card rows mt", "aria-hidden": "true" },
     [0, 1, 2].map(() => h("div", null, bar("30%"), bar("35%")))));
 const logo = (big) => h("span", { class: big ? "logo big" : "logo", role: "img", "aria-label": "Repass" });
 const brand = () => h("header", { class: "brand" }, logo(), h("span", { class: "wordmark" }, "Repass"));
@@ -1214,11 +1241,11 @@ const payBadge = (l) => !l.fee_on_top ? oldBadge(l) : isPromo(l) ? null : h("spa
 // «сум · договорная»: next to the price of a listing made before the commission went on top
 const sumLabel = (l) => T("app.sum") + (l.price_negotiable ? " · " + T("app.negotiable") : "");
 const instNote = (l) => l.installment ? h("div", { class: "callout" },
-  h("div", { style: "font-weight:600" }, "📆 " + T("app.inst.title")),
-  h("div", { class: "num", style: "margin-top:4px" }, T("app.inst.plan", { months: l.installment.months, monthly: money(l.installment.monthly) })),
+  h("div", { class: "ttl" }, "📆 " + T("app.inst.title")),
+  h("div", { class: "num" }, T("app.inst.plan", { months: l.installment.months, monthly: money(l.installment.monthly) })),
   // a fixed commission instead of the percent, paid to Repass at once: then the payments to the seller
-  l.installment.fee ? h("div", { class: "num", style: "margin-top:4px" }, T("app.inst.total", { total: money(l.installment.total), fee: money(l.installment.fee), months: l.installment.months })) : null,
-  h("div", { style: "margin-top:4px" }, T("app.inst.note"))) : null;
+  l.installment.fee ? h("div", { class: "num" }, T("app.inst.total", { total: money(l.installment.total), fee: money(l.installment.fee), months: l.installment.months })) : null,
+  h("div", null, T("app.inst.note"))) : null;
 // The commission of a safe deal and the price with it on top: the same sums the server works out.
 const addFee = (own, percent) => own + Math.floor((own * percent + 50) / 100);
 const ownOf = (price, percent) => Math.floor((price * 100 + Math.floor((100 + percent) / 2)) / (100 + percent));
@@ -1304,7 +1331,7 @@ function catalogView(view, rev) {
     : null;
   const rows = c.items.map((l) => listingRow(l, () => go({ name: "listing", id: l.id })));
   // The VIP block: paid, above the list whatever the filter.
-  const vip = (c.vip || []).length ? h("div", null, h("h2", null, "⭐ " + T("app.catalog.vip")), h("div", { class: "stack", style: "margin-bottom:18px" },
+  const vip = (c.vip || []).length ? h("div", null, h("h2", null, "⭐ " + T("app.catalog.vip")), h("div", { class: "stack mb" },
     c.vip.map((l) => { const row = listingRow(l, () => go({ name: "listing", id: l.id })); row.classList.add("vip"); return row; }))) : null;
   return [head, filters, nutrTile(), vip, h("div", { class: "stack" }, rows, more, alertBtn(true))];
 }
@@ -1523,13 +1550,13 @@ function nutrCard(p, price) {
 }
 
 function nutritionView(view, rev) {
-  const head = [h("h1", null, "🥗 " + T("app.nutr.title")), h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.nutr.intro") + " " + T("app.nutr.photo_note") + "."),
-    B.is_admin ? h("button", { class: "btn ghost", type: "button", style: "margin-bottom:14px", onclick: () => go({ name: "nstats" }) }, T("app.nst.entry")) : null];
+  const head = [h("h1", null, "🥗 " + T("app.nutr.title")), h("p", { class: "note lead" }, T("app.nutr.intro") + " " + T("app.nutr.photo_note") + "."),
+    B.is_admin ? h("button", { class: "btn ghost mb", type: "button", onclick: () => go({ name: "nstats" }) }, T("app.nst.entry")) : null];
   if (!view.data) {  // fetched on every visit: opening the section is the funnel's first step
     load(rev, api("GET", "nutrition"), (data) => { S.nutr = view.data = data; render(); });
     return [...head, skeletonRows()];
   }
-  const mine = S.nutr.orders ? h("button", { class: "btn ghost", type: "button", style: "margin-bottom:14px", onclick: () => go({ name: "norders" }) },
+  const mine = S.nutr.orders ? h("button", { class: "btn ghost mb", type: "button", onclick: () => go({ name: "norders" }) },
     T("app.nutr.my_orders", { n: S.nutr.orders })) : null;
   const prices = [];
   const cards = S.nutr.programs.map((p) => {
@@ -1546,7 +1573,7 @@ function nutritionView(view, rev) {
   });
   drawPrices();
   const seg = nutrDaysSeg(drawPrices);
-  return [...head, slider(dishSlides("cover"), "wide"), mine, h("div", { class: "card", style: "margin-bottom:14px" }, h("div", { class: "field" }, h("span", null, T("app.nutr.term")), seg)),
+  return [...head, slider(dishSlides("cover"), "wide"), mine, h("div", { class: "card mb" }, h("div", { class: "field" }, h("span", null, T("app.nutr.term")), seg)),
     h("div", { class: "np-track" }, cards)];
 }
 
@@ -1591,15 +1618,15 @@ function nprogView(view, rev) {
       : h("img", { class: "nutr-photo", src: foodPhoto(p.code), alt: nutrName(p.code), width: 720, height: 720, decoding: "async" }),
     h("p", { class: "photo-note" }, T("app.nutr.photo_note")),
     h("div", { class: "card hero" }, h("div", { class: "label" }, T("app.nutr.kcal", { kcal: money(p.kcal), meals: p.meals })), perDay, total),
-    h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "field" }, h("span", null, T("app.nutr.term")), seg)),
+    h("div", { class: "card mt" }, h("div", { class: "field" }, h("span", null, T("app.nutr.term")), seg)),
     h("h2", null, T("app.nutr.menu")), lines(T("nutr.p." + p.code + ".menu")),
     h("h2", null, T("app.nutr.who")), lines(T("nutr.p." + p.code + ".who")),
     h("h2", null, T("app.nutr.how")), lines(T("app.nutr.how_text")),
     h("h2", null, T("app.nutr.sum.title")), sumBox,
-    h("button", { class: "btn", type: "button", style: "margin-top:16px", onclick: order }, T("app.nutr.order")),
-    trialOpen() && p.trial ? h("button", { class: "btn ghost", type: "button", style: "margin-top:10px", onclick: () => startTrial(p) },
+    h("button", { class: "btn mt-lg", type: "button", onclick: order }, T("app.nutr.order")),
+    trialOpen() && p.trial ? h("button", { class: "btn ghost mt", type: "button", onclick: () => startTrial(p) },
       T("app.nutr.trial_btn", { total: money(p.trial.total) })) : null,
-    trialOpen() && p.trial ? h("p", { class: "note", style: "margin:8px 4px 0;text-align:center" }, T("app.nutr.trial_note", { discount: S.nutr.trial.discount })) : null,
+    trialOpen() && p.trial ? h("p", { class: "note center" }, T("app.nutr.trial_note", { discount: S.nutr.trial.discount })) : null,
   ];
 }
 
@@ -1750,11 +1777,11 @@ function nleadView(view, rev) {
   submitBtn.textContent = submitLabel();
   return [
     h("h1", null, T(trial ? "app.nutr.trial_title" : "app.nutr.form_title", { program: nutrName(p.code) })),
-    h("p", { class: "note", style: "margin:0 4px 16px" }, trial
+    h("p", { class: "note lead" }, trial
       ? T("app.nutr.trial_summary", { program: nutrName(p.code), total: money(pr.total), discount: pr.discount })
       : T("app.nutr.summary", { program: nutrName(p.code), days: S.nutrDays, total: money(pr.total) })),
     h("div", { class: "card" }, Object.values(fields)),
-    h("p", { class: "note", style: "margin:14px 4px" }, T("app.nutr.rules"), " ", docLink("offer", "app.nutr.offer_link"), "."),
+    h("p", { class: "note mt mb" }, T("app.nutr.rules"), " ", docLink("offer", "app.nutr.offer_link"), "."),
     submitBtn,
   ];
 }
@@ -1767,9 +1794,9 @@ function nordersView(view, rev) {
   }
   if (!view.data.items.length) return [head, h("div", { class: "empty" }, h("p", null, T("app.nutr.no_orders")))];
   return [head, h("div", { class: "stack" }, view.data.items.map((o) =>
-    h("button", { class: "card", type: "button", style: "display:block;width:100%;text-align:left;padding:14px 16px", onclick: () => go({ name: "norder", id: o.id }) },
+    h("button", { class: "card pad tap", type: "button", onclick: () => go({ name: "norder", id: o.id }) },
       h("div", { class: "ord-head" }, h("span", { class: "title" }, orderName(o) + " · " + nutrName(o.program)), ostBadge(o.status)),
-      h("div", { class: "note", style: "margin:6px 0 0" }, T("app.nutr.days", { days: o.days }) + " · " + money(o.total) + " " + T("app.sum") + " · " + nDates(o)))))];
+      h("div", { class: "note under" }, T("app.nutr.days", { days: o.days }) + " · " + money(o.total) + " " + T("app.sum") + " · " + nDates(o)))))];
 }
 
 function norderView(view, rev) {
@@ -1808,7 +1835,7 @@ function norderView(view, rev) {
     h("div", { class: "card hero" }, h("div", { class: "label" }, nutrName(o.program) + " · " + T("app.nutr.days", { days: o.days })),
       h("div", { class: "value num" }, money(o.total) + " ", h("small", null, T("app.sum"))),
       h("div", { class: "total" }, nDates(o)), ostBadge(o.status)),
-    h("p", { class: "note", style: "margin:10px 4px 14px" }, status),
+    h("p", { class: "note mb" }, status),
     pending,
     h("h2", null, T("app.nutr.delivery")),
     h("div", { class: "card ord-lines" },
@@ -1821,7 +1848,7 @@ function norderView(view, rev) {
       line(T("app.nutr.f.pay"), T("nutr.pay." + o.payment_pref)),
       o.freezes.length ? line(T("app.nutr.frozen"), o.freezes.map((x) => nDay(x.from) + "–" + nDay(x.to)).join(", ")) : null,
       o.transferred ? line(T("app.nutr.transferred"), "✓") : null),
-    o.status === "active" ? h("p", { class: "note", style: "margin:12px 4px 0" }, T("app.nutr.rules_short")) : null,
+    o.status === "active" ? h("p", { class: "note mt" }, T("app.nutr.rules_short")) : null,
     h("div", { class: "stack-btns" }, buttons),
   ];
 }
@@ -1855,9 +1882,9 @@ function nfreezeView(view, rev) {
     if (S.myFood) S.myFood = S.myFood.map((x) => (x.id === r.order.id ? r.order : x));
     render();
   });
-  return [h("h1", null, "❄️ " + T("app.nutr.freeze")), h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.nutr.freeze_intro")),
+  return [h("h1", null, "❄️ " + T("app.nutr.freeze")), h("p", { class: "note lead" }, T("app.nutr.freeze_intro")),
     h("div", { class: "card" }, Object.values(fields)),
-    h("button", { class: "btn", type: "button", style: "margin-top:16px", onclick: submit }, T("app.nutr.send"))];
+    h("button", { class: "btn mt-lg", type: "button", onclick: submit }, T("app.nutr.send"))];
 }
 
 function ntransferView(view, rev) {
@@ -1878,9 +1905,9 @@ function ntransferView(view, rev) {
     if (S.myFood) S.myFood = S.myFood.map((x) => (x.id === r.order.id ? r.order : x));
     render();
   });
-  return [h("h1", null, "🔁 " + T("app.nutr.transfer")), h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.nutr.transfer_intro")),
+  return [h("h1", null, "🔁 " + T("app.nutr.transfer")), h("p", { class: "note lead" }, T("app.nutr.transfer_intro")),
     h("div", { class: "card" }, Object.values(fields)),
-    h("button", { class: "btn", type: "button", style: "margin-top:16px", onclick: submit }, T("app.nutr.send"))];
+    h("button", { class: "btn mt-lg", type: "button", onclick: submit }, T("app.nutr.send"))];
 }
 
 /* ---------------------------------------------------------------- nutrition statistics (admins) */
@@ -1923,7 +1950,7 @@ function nstatsView(view, rev) {
   const funnel = h("div", { class: "card meters" }, d.steps.map((step, i) => meter(
     T("app.nst.k." + keys[i]), money(step.people) + " · " + pct(step.people, opened.people), opened.people ? step.people / opened.people : 0,
     i ? T("app.nst.of_prev", { pct: pct(step.people, d.steps[i - 1].people) }) : null)));
-  const programs = h("div", { class: "card", style: "overflow-x:auto" }, h("table", { class: "st-table" },
+  const programs = h("div", { class: "card scroll-x" }, h("table", { class: "st-table" },
     h("thead", null, h("tr", null, ["program", "viewed", "clicked", "leads"].map((c) => h("th", { scope: "col" }, T("app.nst.col." + c))))),
     h("tbody", null, d.programs.map((p) => h("tr", null, h("td", null, nutrName(p.code)), h("td", null, p.viewed), h("td", null, p.clicked), h("td", null, h("b", null, p.leads)))))));
   const shareList = (rows, label) => h("div", { class: "card meters" }, rows.map((r) => meter(label(r), String(r.n) + " · " + pct(r.n, d.leads_total), d.leads_total ? r.n / d.leads_total : 0)));
@@ -1963,7 +1990,7 @@ function nstatsView(view, rev) {
     ...ab,
     h("h2", null, T("app.nst.people") + " · " + d.people.total), h("div", { class: "stack" }, d.people.items.map(person), morePeople),
     h("h2", null, T("app.nst.leads")), d.leads.length ? h("div", { class: "stack" }, d.leads.map(leadCard)) : h("p", { class: "note" }, T("app.nst.no_leads")),
-    h("p", { class: "note", style: "margin:16px 4px" }, T("app.nst.csv_hint")),
+    h("p", { class: "note mt mb" }, T("app.nst.csv_hint")),
   ];
 }
 
@@ -1971,7 +1998,7 @@ function nstatsView(view, rev) {
 // The buyer's club, city and top price: the bot writes in the chat the moment such a listing is published
 // or its price comes down to theirs.
 function alertsView(view, rev) {
-  const head = [h("h1", null, "🔔 " + T("app.alerts.title")), h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.alerts.intro"))];
+  const head = [h("h1", null, "🔔 " + T("app.alerts.title")), h("p", { class: "note lead" }, T("app.alerts.intro"))];
   if (!view.data) {
     load(rev, api("GET", "alerts"), (data) => { view.data = data; render(); });
     return [...head, skeletonRows(1)];
@@ -2005,7 +2032,7 @@ function alertsView(view, rev) {
   });
   const remove = (a, e) => busy(e.currentTarget, async () => { view.data = await api("DELETE", "alerts/" + a.id); render(); });
   return [...head,
-    items.length ? h("div", { class: "card", style: "margin-bottom:16px" }, items.map((a) => h("div", { class: "row" },
+    items.length ? h("div", { class: "card mb" }, items.map((a) => h("div", { class: "row" },
       h("div", { class: "grow" }, label(a)),
       h("button", { class: "btn small danger", type: "button", onclick: (e) => remove(a, e) }, T("app.alerts.delete"))))) : null,
     items.length < view.data.max ? h("div", { class: "stack" },
@@ -2195,7 +2222,7 @@ function sellForm(d, onDone, onKind) {
       const row = (k, v, strong) => h("div", { class: strong ? "strong" : null }, h("span", { class: "k" }, k), h("span", { class: "v num" }, money(v) + " " + T("app.sum")));
       feeBox.replaceChildren(row(T("app.sell.fee_shown"), shown, true),
         row(T("app.sell.fee_commission", { percent: percent() }), shown - ownPrice()), row(T("app.sell.fee_own"), ownPrice(), true),
-        h("p", { class: "note", style: "margin:8px 16px 12px" }, T("app.sell.fee_note")));
+        h("p", { class: "note inset" }, T("app.sell.fee_note")));
     }
     payWrap.hidden = d.kind !== "membership" || !d.end_date || !instPlan(1, realEnd());
     paySeg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(String(!!d.installment) === b.dataset.on)));
@@ -2469,7 +2496,7 @@ function sellForm(d, onDone, onKind) {
     h("div", { class: "card" }, fields.description),
     h("h2", null, T("app.sell.contacts")),
     h("div", { class: "card" }, fields.name, fields.phone),
-    !d.id && B.vars.instagram ? h("div", { class: "card stack", style: "padding:14px 16px" },
+    !d.id && B.vars.instagram ? h("div", { class: "card stack pad" },
       h("div", null, "📸 " + T("app.sell.instagram")),
       h("button", { class: "btn ghost", type: "button", onclick: () => {
         try { tg.openLink(B.vars.instagram); } catch (e) { window.open(B.vars.instagram, "_blank"); }
@@ -2507,14 +2534,14 @@ function payView(view) {
     h("h1", null, T("app.payv.title")),
     h("div", { class: "stack" },
       h("div", { class: "callout" },
-        h("div", { style: "font-weight:600" }, T("app.payv.saved", { id: view.id })),
-        h("div", { style: "margin-top:4px" }, T(manual ? "app.payv.manual_text" : "app.payv.text", { fee: money(view.fee), id: view.id }))),
+        h("div", { class: "ttl" }, T("app.payv.saved", { id: view.id })),
+        h("div", null, T(manual ? "app.payv.manual_text" : "app.payv.text", { fee: money(view.fee), id: view.id }))),
       h("div", { class: "card rows" },
         h("div", { class: "strong" }, h("span", { class: "k" }, T("app.sell.pay_label")),
           h("span", { class: "v num" }, money(view.fee) + " " + T("app.sum")))),
       pay,
-      manual ? h("p", { class: "note", style: "margin:0 4px" }, T("app.payv.manual_note"))
-        : h("p", { class: "note", style: "margin:0 4px" }, T("app.payv.note"))),
+      manual ? h("p", { class: "note flat" }, T("app.payv.manual_note"))
+        : h("p", { class: "note flat" }, T("app.payv.note"))),
   ];
 }
 // One listing at a time (LISTINGS_MAX): the seller's listing on sale or on its way there that keeps them from
@@ -2532,26 +2559,26 @@ function sellView(view, rev) {
   if (live) {
     return [h("h1", null, T("app.sell.title")),
       h("div", { class: "callout" }, T("app.sell.limit", { id: live.id, status: T("status." + live.status) })),
-      h("button", { class: "btn", type: "button", style: "margin-top:12px", onclick: () => go({ name: "mine", id: live.id, listing: live }) },
+      h("button", { class: "btn mt", type: "button", onclick: () => go({ name: "mine", id: live.id, listing: live }) },
         T("app.sell.limit_btn", { id: live.id }))];
   }
   if (!S.draft) S.draft = newDraft(null);
   // The title and the intro follow the choice: a membership or a promo code.
-  const title = h("h1"), intro = h("p", { class: "note", style: "margin:0 4px 14px" });
+  const title = h("h1"), intro = h("p", { class: "note lead" });
   const onKind = (kind) => {
     const key = kind === "promo" ? "promo" : kind === "membership" ? "membership" : "any";
     title.textContent = T("app.sell.title_" + key);
     intro.textContent = T("app.sell.intro_" + key);
   };
   // Placing a listing is paid: say how much before the seller fills anything in.
-  const fee = B.vars.fee ? h("div", { class: "callout", style: "margin:0 0 14px" },
+  const fee = B.vars.fee ? h("div", { class: "callout mb" },
     T(B.vars.pay_manual ? "app.sell.fee_manual" : "app.sell.fee", { fee: money(B.vars.fee) })) : null;
   return [title, fee, intro, sellForm(S.draft, afterSubmit, onKind)];
 }
 function editView(view) {
   if (!view.draft) view.draft = newDraft(view.listing);
   return [h("h1", null, T("app.sell.edit_title", { id: view.listing.id })),
-          h("p", { class: "note", style: "margin:0 4px 14px" }, T("app.sell.edit_intro")),
+          h("p", { class: "note lead" }, T("app.sell.edit_intro")),
           sellForm(view.draft, afterSubmit)];
 }
 
@@ -2598,7 +2625,7 @@ function boostView(view) {
   const price = (n) => h("span", { class: "num" }, money(n) + " " + T("app.sum"));
   const packs = list.packs.map((i) => h("button", { class: "card bopt", type: "button", "aria-pressed": String(view.pack === i.code),
     onclick: () => { view.pack = view.pack === i.code ? "" : i.code; view.svc = {}; redraw(); } },
-    i.popular ? h("span", { class: "badge top", style: "margin:0 0 8px" }, T("app.boost.popular")) : null,
+    i.popular ? h("span", { class: "badge top mt-0 mb-sm" }, T("app.boost.popular")) : null,
     h("div", { class: "bhead" }, h("span", null, T("app.boost.name." + i.code)), price(i.price)),
     h("ul", null, feats(i).map((f) => h("li", null, f)))));
   const svc = (key, code, nameKey, descKey, extra) => h("div", { class: "card bopt", role: "button", tabindex: "0", "aria-pressed": String(!!view.svc[key]),
@@ -2618,9 +2645,9 @@ function boostView(view) {
   }) }, chosen().length ? T("app.boost.pay", { amount: money(total()) }) : T("app.boost.pick"));
   return [
     h("h1", null, "🚀 " + T("app.boost.title")),
-    h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.listing", { id: l.id }) + ". " + T("app.boost.intro")),
-    boostState(l).length ? h("div", { class: "callout", style: "margin-bottom:16px" }, h("div", { style: "font-weight:600" }, T("app.boost.on")),
-      boostState(l).map((line) => h("div", { style: "margin-top:4px" }, line))) : null,
+    h("p", { class: "note lead" }, T("app.listing", { id: l.id }) + ". " + T("app.boost.intro")),
+    boostState(l).length ? h("div", { class: "callout mb" }, h("div", { class: "ttl" }, T("app.boost.on")),
+      boostState(l).map((line) => h("div", null, line))) : null,
     h("h2", null, T("app.boost.packs")),
     h("div", { class: "stack" }, packs),
     h("h2", null, T("app.boost.services")),
@@ -2628,9 +2655,9 @@ function boostView(view) {
       svc("top", view.top, "app.boost.name.top", "app.boost.d.top", h("div", { class: "chips" }, term("top7"), term("top30"))),
       svc("bump7", "bump7", "app.boost.name.bump7", "app.boost.d.bump"),
       svc("vip7", "vip7", "app.boost.name.vip7", "app.boost.d.vip")),
-    h("div", { class: "card rows", style: "margin-top:16px" },
+    h("div", { class: "card rows mt-lg" },
       h("div", { class: "strong" }, h("span", { class: "k" }, T("app.boost.total")), h("span", { class: "v num" }, money(total()) + " " + T("app.sum")))),
-    h("div", { class: "stack", style: "margin-top:12px" }, pay, operatorBtn()),
+    h("div", { class: "stack mt" }, pay, operatorBtn()),
   ];
 }
 
@@ -2667,14 +2694,14 @@ function mineView(view) {
     h("h1", null, T("app.listing", { id: l.id })),
     h("div", { class: "stack" },
       h("div", { class: "callout" + (l.status === "rejected" || l.status === "removed" ? " bad" : "") },
-        h("div", { style: "font-weight:600" }, T("status." + l.status)),
-        l.reject_reason ? h("div", { style: "margin-top:4px" }, T("app.my.reason", { reason: l.reject_reason })) : null,
-        l.fee_due ? h("div", { style: "margin-top:4px" }, "💳 " + T("app.my.unpaid", { fee: money(l.fee) })) : null),
+        h("div", { class: "ttl" }, T("status." + l.status)),
+        l.reject_reason ? h("div", null, T("app.my.reason", { reason: l.reject_reason })) : null,
+        l.fee_due ? h("div", null, "💳 " + T("app.my.unpaid", { fee: money(l.fee) })) : null),
       l.can_pay ? pay : null,
       // under review: the seller learns now that a published listing can be promoted (the button comes with publication)
-      l.status === "pending" && !l.can_boost ? h("p", { class: "note", style: "margin:0 4px" }, T("app.boost.later")) : null,
-      boostState(l).length ? h("div", { class: "callout" }, h("div", { style: "font-weight:600" }, T("app.boost.on")),
-        boostState(l).map((line) => h("div", { style: "margin-top:4px" }, line))) : null,
+      l.status === "pending" && !l.can_boost ? h("p", { class: "note flat" }, T("app.boost.later")) : null,
+      boostState(l).length ? h("div", { class: "callout" }, h("div", { class: "ttl" }, T("app.boost.on")),
+        boostState(l).map((line) => h("div", null, line))) : null,
       l.can_boost ? h("button", { class: "btn", type: "button", onclick: () => go({ name: "boost", id: l.id, listing: l }) }, T("app.boost.btn")) : null,
       publicRows(l),
       l.description ? h("div", { class: "card text" }, l.description) : null,
@@ -2693,7 +2720,7 @@ function mineView(view) {
       h("div", { class: "card rows" },
         l.promo_code ? h("div", null, h("span", { class: "k" }, T("app.f.code")), h("span", { class: "v num" }, l.promo_code)) : null,
         l.has_screenshot ? h("div", null, h("span", { class: "k" }, T("app.my.shot_yes"))) : null),
-      h("div", { class: "stack", style: "margin-top:20px" },
+      h("div", { class: "stack mt-lg" },
         l.can_edit ? h("button", { class: "btn", type: "button", onclick: () => go({ name: "edit", listing: l }) }, T("app.my.edit")) : null,
         l.can_sold ? act("app.my.sold", "app.my.sold_q", "sold", "app.my.sold_done") : null,
         l.can_withdraw ? act("app.my.withdraw", "app.my.withdraw_q", "withdraw", "app.my.withdrawn") : null,
@@ -2730,14 +2757,14 @@ function openDoc(name) {
 const docLink = (name, key) => h("a", { href: "#", onclick: (e) => { e.preventDefault(); openDoc(name); } }, T(key));
 function moreView() {
   return [
-    B.is_admin ? h("button", { class: "btn ghost", type: "button", style: "margin-bottom:8px", onclick: () => go({ name: "nstats" }) }, T("app.nst.entry")) : null,
+    B.is_admin ? h("button", { class: "btn ghost mb", type: "button", onclick: () => go({ name: "nstats" }) }, T("app.nst.entry")) : null,
     nutrPromo(),
-    h("h2", { style: "margin-top:0" }, T("app.more.how")),
+    h("h2", { class: "mt-0" }, T("app.more.how")),
     h("div", { class: "card" }, h("ol", { class: "steps" }, ["1", B.vars.auto_price ? "price" : null, "2", "3", "4", "pay", "5", "6"].filter(Boolean).map((i) => h("li", null, T("app.how." + i))))),
     h("p", { class: "note" }, T("app.how.note1")),
     h("p", { class: "note" }, T("app.how.note2")),
     h("h2", null, T("app.more.support")),
-    h("div", { class: "stack" }, h("p", { class: "note", style: "margin-top:0" }, T("app.more.support_text")), operatorBtn(true),
+    h("div", { class: "stack" }, h("p", { class: "note mt-0" }, T("app.more.support_text")), operatorBtn(true),
       B.group_url ? h("button", { class: "btn ghost", type: "button", onclick: openGroup }, "👥 " + T("app.more.group")) : null),
     h("h2", null, "📄 " + T("app.more.docs")),
     h("div", { class: "stack" },
@@ -2746,7 +2773,7 @@ function moreView() {
     ...(IN_TG ? [] : [  // the website: who is signed in, and «Log out»
       h("h2", null, T("app.web.account")),
       h("div", { class: "stack" },
-        h("p", { class: "note", style: "margin-top:0" }, T("app.web.signed_in") + (B.user && B.user.username ? " · @" + B.user.username : "")),
+        h("p", { class: "note mt-0" }, T("app.web.signed_in") + (B.user && B.user.username ? " · @" + B.user.username : "")),
         h("button", { class: "btn ghost", type: "button", onclick: logout }, T("app.web.logout"))),
     ]),
   ];
@@ -2760,7 +2787,7 @@ const VIEWS = { deal: dealView, offer: offerView, catalog: catalogView, listing:
 /* ---------------------------------------------------------------- start */
 function gate(lines, retry) {
   document.body.classList.add("gate");
-  $view.replaceChildren(h("div", { class: "empty" }, logo(true), lines.map((x) => h("p", { style: "margin-bottom:8px" }, x)),
+  $view.replaceChildren(h("div", { class: "empty" }, logo(true), lines.map((x) => h("p", { class: "mb-sm" }, x)),
     retry ? h("button", { class: "btn ghost", type: "button", onclick: start }, "↻") : null));
 }
 // The website: «Log in with Telegram» (Telegram's Login Widget; the bot's domain is set in @BotFather → /setdomain).
@@ -2771,8 +2798,8 @@ async function login() {
   document.body.classList.add("gate");
   const box = h("div", { class: "login" }, spinner());
   $view.replaceChildren(h("div", { class: "empty" }, logo(true),
-    h("p", { style: "margin-bottom:8px" }, SPLASH[splashLang()]),
-    h("p", { style: "margin-bottom:8px" }, splashLang() === "uz"
+    h("p", { class: "mb-sm" }, SPLASH[splashLang()]),
+    h("p", { class: "mb-sm" }, splashLang() === "uz"
       ? "Кириш учун Telegram орқали киринг: эълонлар бот, илова ва сайтда бир хил."
       : "Войдите через Telegram: объявления те же, что в боте и в приложении."),
     box));
