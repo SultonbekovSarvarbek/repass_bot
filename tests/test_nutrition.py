@@ -164,7 +164,7 @@ async def test_admin_reads_the_funnel_by_period_and_language(h, api):
     assert "A/B" not in text  # the price test is off
 
     uz = text_of((await h.click(ADMIN, AdmCb(action="nut", extra="all.uz").pack()))[-1])
-    assert "Открыли раздел: <b>1</b> чел." in uz and "Заказов пока нет" in uz
+    assert "Открыли раздел: <b>1</b> чел." in uz and "Подписок пока нет" in uz
 
     await h.click(ADMIN, AdmCb(action="nutcsv", extra="7.").pack())
     doc = next(m for m in h.session.calls if isinstance(m, SendDocument))
