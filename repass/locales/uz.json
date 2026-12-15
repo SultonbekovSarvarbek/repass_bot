@@ -1258,5 +1258,6 @@
   "app.nutr.sum.full": "Чегирмасиз",
   "app.nutr.sum.discount": "{percent}% чегирма",
   "app.nutr.sum.total": "Тўлов",
-  "app.nutr.sum.per_day": "Кунига тушади"
+  "app.nutr.sum.per_day": "Кунига тушади",
+  "app.nutr.tile_inst": "бўлиб тўлаш мумкин"
 }
