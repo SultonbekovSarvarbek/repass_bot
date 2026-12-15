@@ -2,22 +2,22 @@
 from datetime import timedelta
 
 import pytest
+from aiohttp.test_utils import TestClient, TestServer
 
+from repass.i18n import I18n
 from repass.repo import LS, RepoError, today_local
+from repass.webapp.server import create_webapp
 
 from .harness import Harness, buttons_of
 from .test_core import draft as core_draft
 from .test_webapp import ADMIN, SELLER, Api, draft
-from repass.i18n import I18n
-from repass.webapp.server import create_webapp
-from aiohttp.test_utils import TestClient, TestServer
 
 
 @pytest.fixture
 async def h(tmp_path):
     harness = await Harness(tmp_path / "limit.db").start()
     harness.repo.listings_max = 1
-    for uid in (SELLER, ADMIN):
+    for uid in (SELLER, 2, ADMIN):
         await harness.repo.touch_user(uid, f"user{uid}", f"Name{uid}")
         await harness.repo.set_lang(uid, "ru")
     yield harness
@@ -93,7 +93,7 @@ async def test_mini_app_refuses_a_second_listing(h, api):
     status, boot = await api.call("GET", "/api/bootstrap", SELLER)
     assert boot["vars"]["listings_max"] == 1
     status, err = await api.call("POST", "/api/listings", SELLER, draft())
-    assert status == 409 and err["error"] == "limit" if "error" in err else err["code"] == "limit"
+    assert (status, err["error"]) == (409, "limit")
     assert f"№{first}" in err["message"] and "только одно объявление" in err["message"]
     status, _ = await api.call("POST", f"/api/listings/{first}/withdraw", SELLER)
     assert status == 200
