@@ -309,6 +309,7 @@ a.btn { text-decoration: none; }
 .nutr-tile { display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 16px; margin: 0 0 14px; text-align: left;
   box-shadow: inset 0 0 0 1.5px var(--accent); }
 .nutr-tile:active { opacity: 0.6; }
+.nutr-tile.mine .s { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .nutr-tile .thumb { width: 56px; height: 56px; border-radius: 14px; object-fit: cover; flex: none; background: var(--page); }
 .nutr-tile .grow { flex: 1; min-width: 0; }
 .nutr-tile .t { font-weight: 700; }
@@ -325,6 +326,8 @@ a.btn { text-decoration: none; }
 .ord-lines { padding: 4px 16px; }
 .ord-lines .ln { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .ord-lines .ln:last-child { border-bottom: 0; }
+.nsum .ln.save span:last-child { color: var(--ok, #2e9e4f); font-weight: 600; }
+.nsum .ln.grand span { color: var(--text); font-weight: 800; font-size: 17px; }
 .ord-lines .ln span:first-child { color: var(--hint); flex: 0 1 auto; max-width: 42%; }
 .ord-lines .ln span:last-child { text-align: right; overflow-wrap: anywhere; }
 .paybox { display: grid; gap: 8px; margin-top: 8px; }
@@ -358,12 +361,24 @@ a.btn { text-decoration: none; }
 .nutr-item > img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; background: var(--page); }
 .nutr-item .item .price::before { display: none; }
 .nutr-photo { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: 18px; background: var(--card); }
+/* «Питание»'s photos, swiped one by one (scroll snap), dots under them, turning by themselves until touched */
+.nslider { position: relative; margin: 0 0 6px; }
+.nslider.wide { margin-bottom: 14px; }
+.nslider .track { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; border-radius: 18px; scrollbar-width: none;
+  overscroll-behavior-x: contain; background: var(--card); }
+.nslider .track::-webkit-scrollbar { display: none; }
+.nslider .slide { position: relative; flex: 0 0 100%; scroll-snap-align: start; scroll-snap-stop: always; }
+.nslider .slide img { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; }
+.nslider.wide .slide img { aspect-ratio: 4 / 3; }
+.nslider .slide .cap { position: absolute; left: 12px; bottom: 12px; max-width: calc(100% - 24px); padding: 6px 12px; border-radius: 999px; background: rgba(0,0,0,.55);
+  color: #fff; font-size: 14px; font-weight: 700; backdrop-filter: blur(6px); }
+.nslider .dots { display: flex; justify-content: center; gap: 6px; margin-top: 8px; }
+.nslider .dots button { width: 7px; height: 7px; padding: 0; border-radius: 999px; background: var(--line); transition: width .2s, background .2s; }
+.nslider .dots button[aria-current="true"] { width: 20px; background: var(--accent); }
 .photo-note { font-size: 12px; color: var(--hint); margin: 6px 4px 14px; }
-/* 3 / 7 / 14 days: the days on top, the discount small below; never wrapped, all three the same height */
-.seg.days { border-radius: 16px; }
-.seg.days button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-  padding: 8px 4px; border-radius: 12px; line-height: 1.2; white-space: nowrap; }
-.seg.days small { font-size: 12px; font-weight: 500; opacity: 0.7; }
+/* 3 / 7 / 14 days: the days and the discount in one line, never wrapped */
+.seg.days button { display: flex; align-items: baseline; justify-content: center; gap: 5px; padding: 10px 4px; white-space: nowrap; }
+.seg.days small { font-size: 12.5px; font-weight: 600; opacity: 0.75; }
 .hero .total { font-size: 14.5px; font-weight: 500; margin-top: 6px; }
 .nutr-lines { padding: 6px 16px; }
 .nutr-lines p { margin: 8px 0; }
@@ -1315,6 +1330,16 @@ function nutrTile() {
     h("div", { class: "grow" }, h("div", { class: "t" }, T("app.nutr.tile")), h("div", { class: "s" }, T("app.nutr.tile_sub"))),
     h("span", { class: "go", "aria-hidden": "true" }, "›"));
 }
+// In «My membership»: the meal subscription. With orders: they, the latest one's state; without: what it is.
+function myNutrTile(orders) {
+  const last = orders[0];
+  return h("button", { class: "card nutr-tile mine", type: "button", onclick: () => go(orders.length ? { name: "norders" } : { name: "nutrition" }) },
+    h("img", { class: "thumb", src: foodPhoto("cover"), alt: "", width: 56, height: 56, loading: "lazy", decoding: "async" }),
+    h("div", { class: "grow" }, h("div", { class: "t" }, T(orders.length ? "app.nutr.my_tile" : "app.nutr.my_tile_new")),
+      last ? h("div", { class: "s" }, T("app.nutr.order_n", { id: last.id }) + " · " + nutrName(last.program) + " · ", ostBadge(last.status))
+        : h("div", { class: "s" }, T("app.nutr.my_tile_sub"))),
+    h("span", { class: "go", "aria-hidden": "true" }, "›"));
+}
 const nutrName = (code) => T("nutr.p." + code + ".name");
 const foodPhoto = (code) => new URL("food/" + code + ".jpg", document.baseURI).href;  // illustrations, not the real food yet
 const perDayUnit = () => T("app.nutr.per_day", { price: "" }).trim();
@@ -1326,7 +1351,7 @@ function nutrDaysSeg(onChange) {
       seg.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(S.nutr.days[i].days === x.days)));
       onChange();
     } }, h("span", null, T("app.nutr.days", { days: x.days })),
-      h("small", null, x.discount ? "−" + x.discount + "%" : " "))));  // an empty line keeps the heights equal
+      x.discount ? h("small", null, "−" + x.discount + "%") : null)));
   return seg;
 }
 // The discount is on the days' button: the total alone here.
@@ -1340,6 +1365,37 @@ function nDay(iso, weekday) {
 }
 const nDates = (o) => (o.start ? T("nutr.dates", { start: nDay(o.start), end: nDay(o.end) }) : "—");
 const ostBadge = (status) => h("span", { class: "badge ost " + status }, T("nutr.status." + status));
+
+// Photos swiped one by one: [{src, alt, cap}], dots under them; they turn by themselves until touched.
+function slider(slides, cls) {
+  const track = h("div", { class: "track", role: "group", "aria-roledescription": "carousel" },
+    slides.map((x, i) => h("div", { class: "slide", role: "group", "aria-label": (i + 1) + " / " + slides.length + (x.cap ? ": " + x.cap : "") },
+      h("img", { src: x.src, alt: x.alt || x.cap || "", width: 960, height: 960, loading: i ? "lazy" : "eager", decoding: "async" }),
+      x.cap ? h("span", { class: "cap" }, x.cap) : null)));
+  const dots = slides.length > 1 ? h("div", { class: "dots" }, slides.map((x, i) =>
+    h("button", { type: "button", "aria-label": (i + 1) + " / " + slides.length, "aria-current": String(i === 0), onclick: () => { stop(); show(i); } }))) : null;
+  const at = () => Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
+  const show = (i) => track.scrollTo({ left: i * track.clientWidth, behavior: "smooth" });
+  let timer = null;
+  const stop = () => { clearInterval(timer); timer = null; };
+  track.addEventListener("scroll", () => {
+    if (!dots) return;
+    const i = at();
+    dots.querySelectorAll("button").forEach((d, k) => d.setAttribute("aria-current", String(k === i)));
+  }, { passive: true });
+  track.addEventListener("pointerdown", stop, { passive: true });
+  track.addEventListener("touchstart", stop, { passive: true });
+  if (slides.length > 1 && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    timer = setInterval(() => {
+      if (!track.isConnected) { stop(); return; }  // the screen changed
+      show((at() + 1) % slides.length);
+    }, 3500);
+  }
+  return h("div", { class: "nslider " + (cls || "") }, track, dots);
+}
+// Program ``code``'s dishes (or the section's cover), with their names.
+const dishSlides = (code) => Array.from({ length: (S.nutr.photos || {})[code] || 0 }, (x, i) =>
+  ({ src: new URL("food/" + code + "/" + (i + 1) + ".jpg", document.baseURI).href, cap: T("nutr.dish." + code + "." + (i + 1)) }));
 
 function nutritionView(view, rev) {
   const head = [h("h1", null, "🥗 " + T("app.nutr.title")), h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.nutr.intro") + " " + T("app.nutr.photo_note") + "."),
@@ -1364,7 +1420,7 @@ function nutritionView(view, rev) {
       h("div", { class: "price num" }, money(p.prices[S.nutrDays].per_day), h("small", null, perDayUnit()))));
   });
   const seg = nutrDaysSeg(() => totals.forEach(([el, p]) => { el.textContent = nutrTotal(p); }));
-  return [...head, mine, h("div", { class: "card", style: "margin-bottom:14px" }, h("div", { class: "field" }, h("span", null, T("app.nutr.term")), seg)),
+  return [...head, slider(dishSlides("cover"), "wide"), mine, h("div", { class: "card", style: "margin-bottom:14px" }, h("div", { class: "field" }, h("span", null, T("app.nutr.term")), seg)),
     h("div", { class: "stack" }, rows)];
 }
 
@@ -1380,7 +1436,24 @@ function nprogView(view, rev) {
   }
   const perDay = h("div", { class: "value num" }, money(p.prices[S.nutrDays].per_day) + " ", h("small", null, perDayUnit()));
   const total = h("div", { class: "total" }, nutrTotal(p));
-  const seg = nutrDaysSeg(() => { perDay.firstChild.textContent = money(p.prices[S.nutrDays].per_day) + " "; total.textContent = nutrTotal(p); });
+  // «Итого»: what the days bring and what they cost, redrawn in place as the days change
+  const sumBox = h("div", { class: "card ord-lines nsum" });
+  const drawSum = () => {
+    const pr = p.prices[S.nutrDays], d = S.nutrDays;
+    const line = (label, value, cls) => h("div", { class: "ln" + (cls ? " " + cls : "") }, h("span", null, label), h("span", null, value));
+    sumBox.replaceChildren(...[
+      line(T("app.nutr.sum.program"), nutrName(p.code)),
+      line(T("app.nutr.term"), T("app.nutr.days", { days: d })),
+      line(T("app.nutr.sum.meals"), T("app.nutr.sum.meals_v", { meals: p.meals, n: p.meals * d })),
+      line(T("app.nutr.sum.kcal"), T("app.nutr.sum.kcal_v", { kcal: money(p.kcal) })),
+      S.nutr.starts && S.nutr.starts.length ? line(T("app.nutr.sum.first"), T("app.nutr.sum.first_v", { date: nDay(S.nutr.starts[0], true) })) : null,
+      pr.discount ? line(T("app.nutr.sum.full"), h("s", null, money(pr.full) + " " + T("app.sum"))) : null,
+      pr.discount ? line(T("app.nutr.sum.discount", { percent: pr.discount }), "−" + money(pr.full - pr.total) + " " + T("app.sum"), "save") : null,
+      line(T("app.nutr.sum.total"), money(pr.total) + " " + T("app.sum"), "grand"),
+      line(T("app.nutr.sum.per_day"), money(Math.round(pr.total / d)) + " " + T("app.sum"))].filter(Boolean));
+  };
+  drawSum();
+  const seg = nutrDaysSeg(() => { perDay.firstChild.textContent = money(p.prices[S.nutrDays].per_day) + " "; total.textContent = nutrTotal(p); drawSum(); });
   const order = () => {
     api("POST", "nutrition/event", { event: "clicked", program: p.code, days: S.nutrDays }).catch(() => {});
     go({ name: "nlead", code: p.code });
@@ -1388,13 +1461,15 @@ function nprogView(view, rev) {
   const lines = (text) => h("div", { class: "card nutr-lines" }, text.split("\n").map((x) => h("p", null, x)));
   return [
     h("h1", null, nutrName(p.code)),
-    h("img", { class: "nutr-photo", src: foodPhoto(p.code), alt: nutrName(p.code), width: 720, height: 720, decoding: "async" }),
+    dishSlides(p.code).length ? slider(dishSlides(p.code))
+      : h("img", { class: "nutr-photo", src: foodPhoto(p.code), alt: nutrName(p.code), width: 720, height: 720, decoding: "async" }),
     h("p", { class: "photo-note" }, T("app.nutr.photo_note")),
     h("div", { class: "card hero" }, h("div", { class: "label" }, T("app.nutr.kcal", { kcal: money(p.kcal), meals: p.meals })), perDay, total),
     h("div", { class: "card", style: "margin-top:12px" }, h("div", { class: "field" }, h("span", null, T("app.nutr.term")), seg)),
     h("h2", null, T("app.nutr.menu")), lines(T("nutr.p." + p.code + ".menu")),
     h("h2", null, T("app.nutr.who")), lines(T("nutr.p." + p.code + ".who")),
     h("h2", null, T("app.nutr.how")), lines(T("app.nutr.how_text")),
+    h("h2", null, T("app.nutr.sum.title")), sumBox,
     h("button", { class: "btn", type: "button", style: "margin-top:16px", onclick: order }, T("app.nutr.order")),
   ];
 }
@@ -1532,7 +1607,7 @@ function nleadView(view, rev) {
       throw err;
     }
     haptic("success");
-    S.nutr.orders = (S.nutr.orders || 0) + 1;
+    S.nutr.orders = (S.nutr.orders || 0) + 1; S.my = null;  // «My membership» shows the order too
     replace({ name: "norder", id: made.id, data: made.order });
     if (made.order.pay_url) payInvoice(made.order.pay_url);
   });
@@ -2325,24 +2400,27 @@ function editView(view) {
 function myView(view, rev) {
   const head = h("h1", null, T("app.my.title"));
   if (!S.my || !S.offers) {
-    load(rev, Promise.all([api("GET", "my"), api("GET", "offers")]), ([my, offers]) => {
-      S.my = my.items; S.offers = offers.items; S.deals = offers.deals; S.waiting = offers.waiting; render();
-    });
+    load(rev, Promise.all([api("GET", "my"), api("GET", "offers"), api("GET", "nutrition/orders").catch(() => ({ items: [] }))]),
+      ([my, offers, food]) => {
+        S.my = my.items; S.offers = offers.items; S.deals = offers.deals; S.waiting = offers.waiting; S.myFood = food.items || []; render();
+      });
     return [head, skeletonRows(3)];
   }
+  const food = myNutrTile(S.myFood || []);
   if (!S.my.length && !S.offers.length && !S.deals.length) {
-    return [head, h("div", { class: "empty" }, h("p", null, T("app.my.empty")),
+    return [head, food, h("div", { class: "empty" }, h("p", null, T("app.my.empty")),
       h("button", { class: "btn", type: "button", onclick: () => switchTab("sell") }, T("app.sell.title")))];
   }
   const listings = h("div", { class: "stack" }, S.my.map((l) =>
     listingRow(l, () => go({ name: "mine", id: l.id, listing: l }), h("span", { class: "badge" }, "№" + l.id + " · " + T("status." + l.status)))));
-  if (!S.offers.length && !S.deals.length) return [head, listings];
+  if (!S.offers.length && !S.deals.length) return [head, food, listings];
   // safe deals and price offers first: an answer may be waited for
   const section = (title, rows) => rows.length ? [h("h2", null, title), h("div", { class: "stack" }, rows)] : null;
   const parts = [section("🛡 " + T("app.safe.section"), S.deals.map(dealRow)),
                  section("💬 " + T("app.offer.section"), S.offers.map(offerRow)),
                  S.my.length ? section(T("app.offer.listings"), [listings]) : null].filter(Boolean);
   parts[0][0] = h("h1", null, parts[0][0].textContent);  // the first section's title is the page's
+  parts[0].splice(1, 0, food);
   return parts.flat();  // render() takes a flat list of nodes
 }
 

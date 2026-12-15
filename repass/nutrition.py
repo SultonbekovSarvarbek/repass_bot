@@ -43,6 +43,9 @@ VARIANTS = ("a", "b")
 DISTRICTS = ("bektemir", "chilanzar", "mirabad", "mirzo_ulugbek", "olmazor", "sergeli", "shaykhantahur",
              "uchtepa", "yakkasaray", "yashnabad", "yangihayot", "yunusabad")
 DELIVERY = ("morning", "evening")
+# The photos (illustrations) under static/nutrition/<code>/1.jpg…: each program's dishes, and the section's cover.
+# Their names are nutr.dish.<code>.<n> in the texts.
+PHOTOS = {"ofis": 3, "balans": 4, "sport": 5, "massa": 5, "cover": 4}
 # How the order is paid: Payme at once, or Uzum Nasiya instalments (an operator arranges them by hand).
 # The demand test's requests kept the preferences «now», «weekly», «installment»: their texts stay in the locales.
 PAYMENTS = ("payme", "nasiya")

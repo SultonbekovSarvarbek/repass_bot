@@ -625,6 +625,7 @@ class WebApp:
             "programs": programs,
             "days": [{"days": d, "discount": pct} for d, pct in nutr.DAYS.items()],
             "districts": list(nutr.DISTRICTS), "delivery": list(nutr.DELIVERY), "payments": list(nutr.PAYMENTS),
+            "photos": nutr.PHOTOS,
             "allergies_max": nutr.ALLERGIES_MAX, "address_max": nutr.ADDRESS_MAX,
             "payme": self.cfg.nutrition_payme_enabled,  # «at once» opens Payme's page; without it the operator takes the money
             "starts": [d.isoformat() for d in nutr.start_choices()],
