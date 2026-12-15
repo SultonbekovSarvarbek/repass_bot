@@ -384,6 +384,10 @@ a.btn { text-decoration: none; }
 .nslider .dots button[aria-current="true"] { width: 20px; background: var(--accent); }
 .photo-note { font-size: 12px; color: var(--hint); margin: 6px 4px 14px; }
 /* 3 / 7 / 14 days: the days and the discount in one line, never wrapped */
+.seg.slots { border-radius: 18px; }
+.seg.slots button { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 8px 6px; border-radius: 14px; font-size: 14px; }
+.seg.slots b { font-weight: 600; }
+.seg.slots small { font-size: 12px; opacity: 0.7; }
 .seg.days button { display: flex; align-items: baseline; justify-content: center; gap: 5px; padding: 10px 4px; white-space: nowrap; }
 .seg.days small { font-size: 12.5px; font-weight: 600; opacity: 0.75; }
 .hero .total { font-size: 14.5px; font-weight: 500; margin-top: 6px; }
@@ -1585,12 +1589,14 @@ function nleadView(view, rev) {
   const f = view.f = view.f || { name: B.user.name || "", phone: B.user.phone || "", district: "", address: "", location: null, start_date: S.nutr.starts[0],
     delivery_time: "", allergies: "", payment_pref: "payme" };
   const { bind, fields: person } = nPersonFields(f);
-  const timeSeg = h("div", { class: "seg", role: "group", "aria-label": T("app.nutr.f.time") }, S.nutr.delivery.map((v) =>
+  // «Утром (7:00–9:00)» in two lines: the word, then the hours small, so the two buttons stay low and even
+  const slotLabel = (t) => { const m = t.match(/^(.*?)\s*\((.*)\)$/); return m ? [h("b", null, m[1]), h("small", { class: "num" }, m[2])] : [t]; };
+  const timeSeg = h("div", { class: "seg slots", role: "group", "aria-label": T("app.nutr.f.time") }, S.nutr.delivery.map((v) =>
     h("button", { type: "button", "aria-pressed": String(f.delivery_time === v), onclick: () => {
       f.delivery_time = v;
       timeSeg.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(S.nutr.delivery[i] === v)));
       setError(fields.delivery_time, "");
-    } }, T("nutr.time." + v))));
+    } }, ...slotLabel(T("nutr.time." + v)))));
   const start = h("select", null, S.nutr.starts.map((d) => h("option", { value: d }, nDay(d, true))));
   start.value = f.start_date;
   const payBox = h("div", { class: "paybox", role: "group", "aria-label": T("app.nutr.f.pay") }, S.nutr.payments.map((v) =>
