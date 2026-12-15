@@ -35,6 +35,12 @@ PROGRAMS: dict[str, Program] = {p.code: p for p in (
 # How many days, and the discount for them (percent).
 DAYS: dict[int, int] = {3: 0, 7: 5, 14: 10}
 
+# The trial set: one day of any program, to taste it before a subscription. One a person (the cancelled ones
+# aside), paid at once (no instalments), no freeze or change of hands; the day's price less TRIAL_DISCOUNT.
+TRIAL_DAYS = 1
+TRIAL_DISCOUNT = 10
+TRIAL_TAKEN = ("unpaid", "nasiya", "active", "refunded")  # these trials count as taken: no second one
+
 # The optional price test: group «b» sees every price this much lower (NUTRITION_AB=1 in .env).
 AB_DISCOUNT = 10
 VARIANTS = ("a", "b")
@@ -82,6 +88,10 @@ FUNNEL = (E_OPENED, E_VIEWED, E_CLICKED, E_LEAD, E_PAID)
 CLIENT_EVENTS = {"viewed": E_VIEWED, "clicked": E_CLICKED}
 
 
+def is_trial(order: dict) -> bool:
+    return order["days"] == TRIAL_DAYS
+
+
 def round_k(value: float) -> int:
     """To the thousand: prices in сум are never shown with hundreds."""
     return int(round(value / 1000) * 1000)
@@ -93,7 +103,7 @@ def price(program: Program, days: int, variant: str = "a") -> dict[str, int]:
     if variant == "b":
         per_day = round_k(per_day * (100 - AB_DISCOUNT) / 100)
     full = per_day * days
-    discount = DAYS[days]
+    discount = TRIAL_DISCOUNT if days == TRIAL_DAYS else DAYS[days]
     total = round_k(full * (100 - discount) / 100)
     return {"per_day": per_day, "full": full, "discount": discount, "total": total}
 
@@ -165,8 +175,9 @@ def order_state(order: dict, changes: list[dict], now: datetime | None = None) -
         "freezes": [(f, f + timedelta(days=n - 1), n) for f, n in freezes],
         "pending": pending,
         "can_cancel": status in OPEN and not pending,
-        "can_freeze": status == ACTIVE and bool(left) and not pending,
-        "can_transfer": status == ACTIVE and not order.get("transferred") and bool(left) and not pending,
+        "can_freeze": status == ACTIVE and bool(left) and not pending and not is_trial(order),
+        "can_transfer": status == ACTIVE and not order.get("transferred") and bool(left) and not pending
+                        and not is_trial(order),
     }
 
 

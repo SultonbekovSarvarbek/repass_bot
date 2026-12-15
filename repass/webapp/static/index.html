@@ -403,6 +403,8 @@ a.btn { text-decoration: none; }
 .np-perks li { display: flex; align-items: center; gap: 8px; }
 .np-perks svg { width: 17px; height: 17px; flex: none; color: var(--pc); }
 .np-body .btn { margin-top: auto; }
+/* the trial set under «Выбрать»: a quiet link-like button, the price in it */
+.np-trial { display: block; width: 100%; margin-top: 8px; padding: 8px 4px; font-size: 14px; font-weight: 600; color: var(--mark); text-align: center; }
 .nutr-item { display: block; width: 100%; padding: 0; overflow: hidden; text-align: left; }
 .nutr-item:active { opacity: 0.6; }
 .nutr-item > img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; background: var(--page); }
@@ -1396,12 +1398,13 @@ function myNutrTile(orders) {
   return h("button", { class: "card nutr-tile mine", type: "button", onclick: () => go(orders.length ? { name: "norders" } : { name: "nutrition" }) },
     h("img", { class: "thumb", src: foodPhoto("cover"), alt: "", width: 56, height: 56, loading: "lazy", decoding: "async" }),
     h("div", { class: "grow" }, h("div", { class: "t" }, T(orders.length ? "app.nutr.my_tile" : "app.nutr.my_tile_new")),
-      last ? h("div", { class: "s" }, T("app.nutr.order_n", { id: last.id }) + " · " + nutrName(last.program) + " · ", ostBadge(last.status))
+      last ? h("div", { class: "s" }, orderName(last) + " · " + nutrName(last.program) + " · ", ostBadge(last.status))
         : h("div", { class: "s" }, T("app.nutr.my_tile_sub"))),
     h("span", { class: "go", "aria-hidden": "true" }, "›"));
 }
 function myNutrSub(o, count) {
-  const when = o.status === "active" && o.end
+  const when = o.trial ? (o.start ? T("app.nutr.trial_on", { date: nDay(o.start, true) }) : "")
+    : o.status === "active" && o.end
     ? T("app.nutr.sub_left", { left: o.days - o.delivered, days: o.days, end: nDay(o.end) })
     : o.start ? T("app.nutr.sub_starts", { start: nDay(o.start), days: o.days }) : T("app.nutr.days", { days: o.days });
   const pending = o.pending ? h("div", { class: "s pend" }, "⏳ " + (o.pending.kind === "freeze"
@@ -1415,7 +1418,7 @@ function myNutrSub(o, count) {
     h("button", { class: "nutr-tile mine", type: "button", onclick: () => go({ name: "norder", id: o.id }) },
       h("img", { class: "thumb", src: foodPhoto(o.program), alt: "", width: 56, height: 56, loading: "lazy", decoding: "async" }),
       h("div", { class: "grow" },
-        h("div", { class: "t" }, T("app.nutr.my_tile") + " · " + nutrName(o.program)),
+        h("div", { class: "t" }, T(o.trial ? "app.nutr.trial" : "app.nutr.my_tile") + " · " + nutrName(o.program)),
         h("div", { class: "s" }, ostBadge(o.status), " " + when),
         o.freezes.length ? h("div", { class: "s" }, T("app.nutr.sub_frozen", { list: o.freezes.map((x) => nDay(x.from) + "–" + nDay(x.to)).join(", ") })) : null,
         pending),
@@ -1424,6 +1427,14 @@ function myNutrSub(o, count) {
     count > 1 ? h("button", { class: "all", type: "button", onclick: () => go({ name: "norders" }) }, T("app.nutr.sub_all") + " (" + count + ") ›") : null);
 }
 const nutrName = (code) => T("nutr.p." + code + ".name");
+// «Подписка №12» or «Пробный день №12»
+const orderName = (o) => T(o.trial ? "app.nutr.trial_n" : "app.nutr.order_n", { id: o.id });
+// The trial set (one day, the day's price less a little, once a person): may this person take it now?
+const trialOpen = () => S.nutr && S.nutr.trial && !S.nutr.trial.taken;
+function startTrial(p) {
+  api("POST", "nutrition/event", { event: "clicked", program: p.code, days: S.nutr.trial.days }).catch(() => {});
+  go({ name: "nlead", code: p.code, trial: true });
+}
 const foodPhoto = (code) => new URL("food/" + code + ".jpg", document.baseURI).href;  // illustrations, not the real food yet
 const perDayUnit = () => T("app.nutr.per_day", { price: "" }).trim();
 // 3 / 7 / 14 days: the totals on screen change in place (a full render would scroll the page to the top).
@@ -1499,7 +1510,9 @@ function nutrCard(p, price) {
         perk("salad", T("app.nutr.c.meals", { meals: p.meals })),
         perk("truck", T("app.nutr.c.delivery")),
         perk("snowflake", T("app.nutr.c.freeze"))),
-      h("button", { class: "btn ghost", type: "button", onclick: (e) => { e.stopPropagation(); open(); } }, T("app.nutr.choose"))));
+      h("button", { class: "btn ghost", type: "button", onclick: (e) => { e.stopPropagation(); open(); } }, T("app.nutr.choose")),
+      trialOpen() && p.trial ? h("button", { class: "np-trial", type: "button", onclick: (e) => { e.stopPropagation(); startTrial(p); } },
+        "🎁 " + T("app.nutr.trial_card", { total: money(p.trial.total) })) : null));
 }
 
 function nutritionView(view, rev) {
@@ -1577,6 +1590,9 @@ function nprogView(view, rev) {
     h("h2", null, T("app.nutr.how")), lines(T("app.nutr.how_text")),
     h("h2", null, T("app.nutr.sum.title")), sumBox,
     h("button", { class: "btn", type: "button", style: "margin-top:16px", onclick: order }, T("app.nutr.order")),
+    trialOpen() && p.trial ? h("button", { class: "btn ghost", type: "button", style: "margin-top:10px", onclick: () => startTrial(p) },
+      T("app.nutr.trial_btn", { total: money(p.trial.total) })) : null,
+    trialOpen() && p.trial ? h("p", { class: "note", style: "margin:8px 4px 0;text-align:center" }, T("app.nutr.trial_note", { discount: S.nutr.trial.discount })) : null,
   ];
 }
 
@@ -1689,10 +1705,13 @@ function nleadView(view, rev) {
     } }, ...slotLabel(T("nutr.time." + v)))));
   const start = h("select", null, S.nutr.starts.map((d) => h("option", { value: d }, nDay(d, true))));
   start.value = f.start_date;
-  const payBox = h("div", { class: "paybox", role: "group", "aria-label": T("app.nutr.f.pay") }, S.nutr.payments.map((v) =>
+  const trial = !!view.trial, days = trial ? S.nutr.trial.days : S.nutrDays;
+  const payments = trial ? ["payme"] : S.nutr.payments;
+  if (trial) f.payment_pref = "payme";
+  const payBox = h("div", { class: "paybox", role: "group", "aria-label": T("app.nutr.f.pay") }, payments.map((v) =>
     h("button", { type: "button", "aria-pressed": String(f.payment_pref === v), onclick: () => {
       f.payment_pref = v;
-      payBox.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(S.nutr.payments[i] === v)));
+      payBox.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(payments[i] === v)));
       submitBtn.textContent = submitLabel();
     } }, h("b", null, h("span", null, T("nutr.pay." + v)), payLogo(v)), h("small", null, T("app.nutr.pay_hint." + v)))));
   const fields = {
@@ -1704,26 +1723,29 @@ function nleadView(view, rev) {
   };
   fields.delivery_time.error = fields.delivery_time.lastChild;
   fields.payment_pref.error = fields.payment_pref.lastChild;
-  const pr = p.prices[S.nutrDays];
+  const pr = trial ? p.trial : p.prices[S.nutrDays];
   const submitLabel = () => T(f.payment_pref === "payme" && S.nutr.payme ? "app.nutr.submit_pay" : "app.nutr.submit", { total: money(pr.total) });
   const submit = (e) => busy(e.currentTarget, async () => {
     let made;
     try {
-      made = await api("POST", "nutrition/leads", { program: p.code, days: S.nutrDays, ...f });
+      made = await api("POST", "nutrition/leads", { ...f, program: p.code, days });
     } catch (err) {
       if (err.field) { showFieldError(fields, err); return; }
       throw err;
     }
     haptic("success");
     S.nutr.orders = (S.nutr.orders || 0) + 1; S.my = null;  // «My membership» shows the order too
+    if (trial) S.nutr.trial.taken = true;
     replace({ name: "norder", id: made.id, data: made.order });
     if (made.order.pay_url) payInvoice(made.order.pay_url);
   });
   const submitBtn = h("button", { class: "btn", type: "button", onclick: submit });
   submitBtn.textContent = submitLabel();
   return [
-    h("h1", null, T("app.nutr.form_title", { program: nutrName(p.code) })),
-    h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.nutr.summary", { program: nutrName(p.code), days: S.nutrDays, total: money(pr.total) })),
+    h("h1", null, T(trial ? "app.nutr.trial_title" : "app.nutr.form_title", { program: nutrName(p.code) })),
+    h("p", { class: "note", style: "margin:0 4px 16px" }, trial
+      ? T("app.nutr.trial_summary", { program: nutrName(p.code), total: money(pr.total), discount: pr.discount })
+      : T("app.nutr.summary", { program: nutrName(p.code), days: S.nutrDays, total: money(pr.total) })),
     h("div", { class: "card" }, Object.values(fields)),
     h("p", { class: "note", style: "margin:14px 4px" }, T("app.nutr.rules"), " ", docLink("offer", "app.nutr.offer_link"), "."),
     submitBtn,
@@ -1739,7 +1761,7 @@ function nordersView(view, rev) {
   if (!view.data.items.length) return [head, h("div", { class: "empty" }, h("p", null, T("app.nutr.no_orders")))];
   return [head, h("div", { class: "stack" }, view.data.items.map((o) =>
     h("button", { class: "card", type: "button", style: "display:block;width:100%;text-align:left;padding:14px 16px", onclick: () => go({ name: "norder", id: o.id }) },
-      h("div", { class: "ord-head" }, h("span", { class: "title" }, T("app.nutr.order_n", { id: o.id }) + " · " + nutrName(o.program)), ostBadge(o.status)),
+      h("div", { class: "ord-head" }, h("span", { class: "title" }, orderName(o) + " · " + nutrName(o.program)), ostBadge(o.status)),
       h("div", { class: "note", style: "margin:6px 0 0" }, T("app.nutr.days", { days: o.days }) + " · " + money(o.total) + " " + T("app.sum") + " · " + nDates(o)))))];
 }
 
@@ -1775,7 +1797,7 @@ function norderView(view, rev) {
     ["unpaid", "nasiya"].includes(o.status) || o.status === "active" ? operatorBtn() : null,
   ].filter(Boolean);
   return [
-    h("h1", null, T("app.nutr.order_n", { id: o.id })),
+    h("h1", null, orderName(o)),
     h("div", { class: "card hero" }, h("div", { class: "label" }, nutrName(o.program) + " · " + T("app.nutr.days", { days: o.days })),
       h("div", { class: "value num" }, money(o.total) + " ", h("small", null, T("app.sum"))),
       h("div", { class: "total" }, nDates(o)), ostBadge(o.status)),

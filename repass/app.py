@@ -27,6 +27,7 @@ from .bot.context import Ctx
 from .bot.offers import announce_swept
 from .bot.safe import announce_swept as announce_swept_deals
 from .bot.views import announce_views
+from .bot.nutrition import announce_trial_followups
 from .bot.handlers import build_router
 from .bot.middlewares import ContextMiddleware
 from .bot.notify import Notifier
@@ -114,6 +115,22 @@ async def views_daily(repo: Repo, i18n: I18n, cfg: Config, notifier: Notifier) -
             log.exception("views notice failed")
 
 
+TRIAL_AT = [(21, 30)]  # in Tashkent: the trial set's day is over, the evening delivery eaten too
+
+
+async def trial_followups_daily(repo: Repo, i18n: I18n, cfg: Config, notifier: Notifier) -> None:
+    """«Как вам пробный день?»: in the evening after a trial set's day, once an order."""
+    from datetime import datetime
+    while True:
+        at = next_run(datetime.now(TZ), TRIAL_AT)
+        await asyncio.sleep(max(60.0, (at - datetime.now(TZ)).total_seconds()))
+        try:
+            sent = await announce_trial_followups(notifier, Ctx(repo, i18n, cfg, {"id": 0, "lang": "ru"}))
+            log.info("trial sets: %d people asked how it was", sent)
+        except Exception:  # noqa: BLE001 — a failed run must not stop tomorrow's
+            log.exception("trial follow-up failed")
+
+
 SWEEP_EVERY = 15 * 60  # seconds
 
 
@@ -164,6 +181,7 @@ async def run() -> None:
     reprice_task = asyncio.create_task(reprice_daily(repo, i18n, cfg, dp["notifier"]))  # runs once now, then every night
     sweep_task = asyncio.create_task(sweep_offers(repo, i18n, cfg, dp["notifier"]))
     views_task = asyncio.create_task(views_daily(repo, i18n, cfg, dp["notifier"]))
+    trial_task = asyncio.create_task(trial_followups_daily(repo, i18n, cfg, dp["notifier"]))
     watch_task = None
     if cfg.fit_watch:
         watch_task = asyncio.create_task(dp["price_watcher"].run())
@@ -175,6 +193,7 @@ async def run() -> None:
         reprice_task.cancel()
         sweep_task.cancel()
         views_task.cancel()
+        trial_task.cancel()
         if watch_task is not None:
             watch_task.cancel()
         if web_runner is not None:

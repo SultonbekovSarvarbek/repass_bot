@@ -53,7 +53,8 @@ def fmt_day(d: date | str | None) -> str:
 
 def order_title(i18n_t, order: dict[str, Any]) -> str:
     """The fiscal receipt's line (in Russian): «Питание «Спорт», 7 дн., заказ №12»."""
-    return i18n_t("ru", "nutr.receipt", program=i18n_t("ru", f"nutr.p.{order['program']}.name"), days=order["days"],
+    key = "nutr.receipt_trial" if nutr.is_trial(order) else "nutr.receipt"
+    return i18n_t("ru", key, program=i18n_t("ru", f"nutr.p.{order['program']}.name"), days=order["days"],
                   id=order["id"])
 
 
@@ -81,6 +82,8 @@ def order_note(a: Ctx, order: dict[str, Any], user: dict[str, Any] | None,
     """An order as an admin reads it (the moment it comes, and from the list): who, where, from which day, the money,
     and what to do: take the money or arrange the instalments, or cancel it."""
     text = a.t("admin.n.nutr_order", who=who_link(user, order["user_id"]), **_order_lines(a, order, state))
+    if nutr.is_trial(order):
+        text += "\n" + a.t("admin.nutr.trial")
     status = state["status"] if state else order["status"]
     if state and state["freezes"]:
         text += "\n" + a.t("admin.nutr.freezes", list=", ".join(
@@ -123,7 +126,7 @@ async def announce_order_paid(notifier: Notifier, ctx: Ctx, order: dict[str, Any
     v = dict(id=order["id"], program=program_name(ctx, order["program"]), days=order["days"],
              start=fmt_day(state["start"]), end=fmt_day(state["end"]))
     await notifier.user(ctx, order["user_id"], lambda u: (
-        u.t("nutr.n.paid", **{**v, "program": program_name(u, order["program"]),
+        u.t("nutr.n.paid_trial" if nutr.is_trial(order) else "nutr.n.paid", **{**v, "program": program_name(u, order["program"]),
                               "time": u.t(f"nutr.time.{order['delivery_time']}")}), _open_order_kb(u, order["id"])))
     await notifier.admins(ctx, lambda a: (a.t("admin.n.nutr_paid", **{**v, "program": program_name(a, order["program"]),
                                                                        "total": fmt_money(order["total"]),
@@ -268,7 +271,7 @@ async def render_nutrition(ctx: Ctx, extra: str) -> tuple[str, InlineKeyboardMar
                            clicked=p.get(nutr.E_CLICKED, 0), leads=f["leads_by_program"].get(code, 0)))
     if leads:
         pays = {k: sum(1 for x in leads if x["payment_pref"] == k) for k in nutr.PAYMENTS}
-        days = {d: sum(1 for x in leads if x["days"] == d) for d in nutr.DAYS}
+        days = {d: sum(1 for x in leads if x["days"] == d) for d in (nutr.TRIAL_DAYS, *nutr.DAYS)}
         lines += ["", ctx.t("admin.nutr.prefs",
                             pays=", ".join(f"{ctx.t(f'nutr.pay.{k}')} — {n}" for k, n in pays.items()),
                             days=", ".join(ctx.t("admin.nutr.days_n", days=d, n=n) for d, n in days.items()))]
@@ -356,3 +359,20 @@ async def leads_csv(ctx: Ctx, extra: str) -> tuple[bytes, str]:
                     for c in CSV_COLUMNS])
     name = f"nutrition-leads-{today_local().isoformat()}-{period}{('-' + lang) if lang else ''}.csv"
     return out.getvalue().encode("utf-8-sig"), name
+
+
+async def announce_trial_followups(notifier: Notifier, ctx: Ctx) -> int:
+    """The evening after a trial set's day: the person is asked how it was, with a button to the programs.
+    Once an order; a trial whose day is still ahead waits (a freeze is not possible on it)."""
+    told, today = 0, nutr.local_now().date()
+    for order in await ctx.repo.nutrition_trials_to_follow():
+        state = await order_state(ctx, order)
+        if state["end"] is None or state["end"] > today:
+            continue
+        await ctx.repo.nutrition_followed(order["id"])
+        program = order["program"]
+        await notifier.user(ctx, order["user_id"], lambda u: (
+            u.t("nutr.n.trial_followup", program=program_name(u, program)),
+            kb([app_btn(u, u.t("nutr.n.trial_followup_btn"), "nutrition=1")]) if u.cfg.webapp_url else None))
+        told += 1
+    return told

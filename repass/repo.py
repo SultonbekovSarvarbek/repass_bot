@@ -15,6 +15,7 @@ from typing import Any
 import aiosqlite
 
 from . import boost
+from . import nutrition as nutr
 from .clubs import CLUBS, FIT, is_fit
 from .money import INSTALLMENT_FEE, Commission, fee_inside, split_price
 from .pricing import DISCOUNT_PERCENT, advise, normalize_prices
@@ -504,7 +505,8 @@ class Repo:
             nutr_columns = {r[1] for r in await cur.fetchall()}
         for column, kind in (("address", "TEXT NOT NULL DEFAULT ''"), ("start_date", "TEXT"), ("paid_at", "TEXT"),
                              ("paid_ref", "TEXT"), ("closed_at", "TEXT"), ("transferred", "INTEGER NOT NULL DEFAULT 0"),
-                             ("lat", "REAL"), ("lng", "REAL")):  # the point on the map
+                             ("lat", "REAL"), ("lng", "REAL"),  # the point on the map
+                             ("followup_at", "TEXT")):  # a trial: when the person was asked how it was
             if column not in nutr_columns:  # the demand test's requests became orders
                 await self.db.execute(f"ALTER TABLE nutrition_leads ADD COLUMN {column} {kind}")
         async with self.db.execute("PRAGMA table_info(fee_payments)") as cur:
@@ -1746,6 +1748,23 @@ class Repo:
     # ------------------------------------------------------------------ nutrition orders
     async def nutrition_order(self, order_id: int) -> dict[str, Any] | None:
         return await self._one("SELECT * FROM nutrition_leads WHERE id=?", (int(order_id),))
+
+    async def nutrition_trial_taken(self, user_id: int) -> bool:
+        """Has this person a trial set already (one waiting for the money, paid, or refunded)?"""
+        marks = ",".join("?" * len(nutr.TRIAL_TAKEN))
+        return bool(await self._scalar(
+            f"SELECT COUNT(*) FROM nutrition_leads WHERE user_id=? AND days=? AND status IN ({marks})",
+            (user_id, nutr.TRIAL_DAYS, *nutr.TRIAL_TAKEN)))
+
+    async def nutrition_trials_to_follow(self) -> list[dict[str, Any]]:
+        """Paid trial sets nobody has asked about yet (whether their day has come is the caller's to see)."""
+        return await self._all("SELECT * FROM nutrition_leads WHERE days=? AND status='active' AND followup_at IS NULL",
+                               (nutr.TRIAL_DAYS,))
+
+    async def nutrition_followed(self, order_id: int) -> None:
+        await self.db.execute("UPDATE nutrition_leads SET followup_at=? WHERE id=?",
+                              (datetime.now(timezone.utc).isoformat(timespec="seconds"), order_id))
+        await self.db.commit()
 
     async def nutrition_orders_of(self, user_id: int) -> list[dict[str, Any]]:
         """The person's orders, newest first (the demand test's requests are not orders)."""

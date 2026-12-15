@@ -620,7 +620,8 @@ class WebApp:
         variant = await self._nutr_variant(request)
         await self.repo.nutrition_event(ctx.user_id, nutr.E_OPENED, lang=ctx.lang, source=request[SOURCE], variant=variant)
         programs = [{"code": p.code, "kcal": p.kcal, "meals": p.meals,
-                     "prices": {str(d): nutr.price(p, d, variant) for d in nutr.DAYS}} for p in nutr.PROGRAMS.values()]
+                     "prices": {str(d): nutr.price(p, d, variant) for d in nutr.DAYS},
+                     "trial": nutr.price(p, nutr.TRIAL_DAYS, variant)} for p in nutr.PROGRAMS.values()]
         return web.json_response({
             "programs": programs,
             "days": [{"days": d, "discount": pct} for d, pct in nutr.DAYS.items()],
@@ -630,6 +631,9 @@ class WebApp:
             "payme": self.cfg.nutrition_payme_enabled,  # «at once» opens Payme's page; without it the operator takes the money
             "starts": [d.isoformat() for d in nutr.start_choices()],
             "orders": len(await self.repo.nutrition_orders_of(ctx.user_id)),
+            # the trial set: one day to taste it, the day's price less this percent; once a person
+            "trial": {"days": nutr.TRIAL_DAYS, "discount": nutr.TRIAL_DISCOUNT,
+                      "taken": await self.repo.nutrition_trial_taken(ctx.user_id)},
         })
 
     def _nutr_pick(self, ctx: Ctx, body: dict[str, Any]) -> tuple[nutr.Program, int]:
@@ -637,7 +641,7 @@ class WebApp:
         if program is None:
             raise ApiError(400, "bad_program", ctx.t("app.nutr.err.program"), "program")
         days = body.get("days")
-        if isinstance(days, bool) or days not in nutr.DAYS:
+        if isinstance(days, bool) or (days not in nutr.DAYS and days != nutr.TRIAL_DAYS):
             raise ApiError(400, "bad_days", ctx.t("app.nutr.err.days"), "days")
         return program, days
 
@@ -707,6 +711,11 @@ class WebApp:
             raise ApiError(400, "too_long", ctx.t("app.nutr.err.allergies", max=nutr.ALLERGIES_MAX), "allergies")
         if await self.repo.nutrition_leads_today(ctx.user_id) >= nutr.LEADS_PER_DAY:
             raise ApiError(429, "too_many", ctx.t("app.nutr.err.too_many"))
+        if days == nutr.TRIAL_DAYS:  # the trial set: paid at once, once a person
+            if pay != "payme":
+                raise ApiError(400, "trial_payment", ctx.t("app.nutr.err.trial_payment"), "payment_pref")
+            if await self.repo.nutrition_trial_taken(ctx.user_id):
+                raise ApiError(409, "trial_taken", ctx.t("app.nutr.err.trial_taken"))
         variant = await self._nutr_variant(request)
         p = nutr.price(program, days, variant)
         source = request[SOURCE]
@@ -738,7 +747,7 @@ class WebApp:
             **{k: order[k] for k in ("id", "program", "days", "total", "price_per_day", "name", "phone", "district",
                                      "address", "delivery_time", "allergies", "payment_pref", "created_at", "paid_at",
                                      "lat", "lng")},
-            "transferred": bool(order["transferred"]),
+            "transferred": bool(order["transferred"]), "trial": nutr.is_trial(order),
             "status": st["status"], "start": iso(st["start"]), "end": iso(st["end"]),
             "delivered": st["delivered"], "left": [d.isoformat() for d in st["left"]],
             "freezes": [{"from": f.isoformat(), "to": t.isoformat(), "days": n} for f, t, n in st["freezes"]],
@@ -831,7 +840,7 @@ class WebApp:
                           "clicked": f["by_program"].get(c, {}).get(nutr.E_CLICKED, 0),
                           "leads": f["leads_by_program"].get(c, 0)} for c in nutr.PROGRAMS],
             "payments": [{"code": k, "n": sum(1 for x in leads if x["payment_pref"] == k)} for k in nutr.PAYMENTS],
-            "days": [{"days": d, "n": sum(1 for x in leads if x["days"] == d)} for d in nutr.DAYS],
+            "days": [{"days": d, "n": sum(1 for x in leads if x["days"] == d)} for d in (nutr.TRIAL_DAYS, *nutr.DAYS)],
             "variants": [{"variant": v, "opened": f["by_variant"].get(v, {}).get(nutr.E_OPENED, 0),
                           "leads": f["by_variant"].get(v, {}).get(nutr.E_LEAD, 0)} for v in nutr.VARIANTS],
             "people": {"total": people_total, "offset": offset, "size": PEOPLE_PAGE, "items": [
