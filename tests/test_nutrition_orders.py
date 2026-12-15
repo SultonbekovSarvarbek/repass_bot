@@ -95,7 +95,7 @@ async def test_order_is_paid_on_its_own_cash_desk(h, api):
     check = await rpc(api, "CheckPerformTransaction", amount=TOTAL * 100, account={"order_id": str(made["id"])})
     item, = check["result"]["detail"]["items"]
     assert item["code"] == "10202001001000000" and item["vat_percent"] == 12
-    assert item["title"] == f"Питание «Спорт», 7 дн., заказ №{made['id']}"
+    assert item["title"] == f"Подписка на питание «Спорт», 7 дн., №{made['id']}"
     wrong = await rpc(api, "CheckPerformTransaction", amount=100, account={"order_id": str(made["id"])})
     assert wrong["error"]["code"] == payme.E_AMOUNT
     # the other desk does not know the order, nor this desk's key
@@ -105,7 +105,7 @@ async def test_order_is_paid_on_its_own_cash_desk(h, api):
     await pay_with_payme(api, made["id"])
     row = await h.repo.nutrition_order(made["id"])
     assert row["status"] == "active" and row["paid_ref"] == "payme:tx-1"
-    assert any("Заказ №1 оплачен" in t for t in texts_to(h, USER))
+    assert any("Подписка №1 оплачена" in t for t in texts_to(h, USER))
     assert any("Заказ на питание №1 оплачен" in t for t in texts_to(h, ADMIN))
     assert (await h.repo.nutrition_funnel())["steps"][nutr.E_PAID] == 1
     again = await rpc(api, "CheckPerformTransaction", amount=TOTAL * 100, account={"order_id": str(made["id"])})
@@ -154,9 +154,9 @@ async def test_admin_arranges_the_instalments_and_the_order_is_on(h, api):
     row = await h.repo.nutrition_order(made["id"])
     assert row["status"] == "active" and row["paid_ref"] == f"admin:{ADMIN}"
     assert row["start_date"] == nutr.start_choices()[3].isoformat()  # the start chosen is kept: still ahead
-    assert any("Заказ №1 оплачен" in t for t in texts_to(h, USER))
+    assert any("Подписка №1 оплачена" in t for t in texts_to(h, USER))
     out = await h.click(ADMIN, AdmCb(action="nopay!", id=made["id"]).pack())  # twice: nothing more happens
-    assert sum("Заказ №1 оплачен" in t for t in texts_to(h, USER)) == 1
+    assert sum("Подписка №1 оплачена" in t for t in texts_to(h, USER)) == 1
 
 
 async def test_a_start_that_has_passed_moves_to_the_earliest_day(h, api):
@@ -261,7 +261,7 @@ async def test_admins_see_the_orders_and_tomorrows_deliveries(h, api):
     trip = text_of((await h.click(ADMIN, AdmCb(action="ntmr").pack()))[-1])
     assert "— 1 заказ" in trip and "день 1 из 7" in trip and "Амира Темура" in trip and "⚠️ орехи" in trip
     card = (await h.click(ADMIN, AdmCb(action="no", id=oid).pack()))[-1]
-    assert "Оплачен" in text_of(card) and "✅ Оплачено" not in [b.text for b in buttons_of(card)]
+    assert "Активна" in text_of(card) and "✅ Оплачено" not in [b.text for b in buttons_of(card)]
 
 
 async def test_order_point_on_the_map(h, api):

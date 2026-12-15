@@ -322,6 +322,14 @@ a.btn { text-decoration: none; }
 .nutr-tile .t { font-weight: 700; }
 .nutr-tile .s { color: var(--hint); font-size: 13.5px; margin-top: 2px; }
 .nutr-tile .go { color: var(--hint); font-size: 22px; flex: none; }
+/* «My membership»: the live meal subscription, its freeze and change of hands under it */
+.nutr-sub { padding: 0; margin: 0 0 14px; box-shadow: inset 0 0 0 1.5px var(--accent); overflow: hidden; }
+.nutr-sub > .nutr-tile { margin: 0; box-shadow: none; background: none; border-radius: 0; }
+.nutr-sub .s.pend { margin-top: 6px; color: var(--text); }
+.nutr-sub .acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 16px 14px; }
+.nutr-sub .acts .btn { min-height: 42px; padding: 8px 10px; font-size: 15px; }
+.nutr-sub .acts .btn:only-child { grid-column: 1 / -1; }
+.nutr-sub .all { display: block; width: 100%; padding: 11px 16px; border-top: 1px solid var(--line); color: var(--hint); font-size: 14px; text-align: left; }
 /* an order's status: waiting (accent), on (green), over (muted) */
 .badge.ost { font-weight: 700; margin-top: 0; }
 .badge.ost.unpaid, .badge.ost.nasiya { background: none; color: var(--text); box-shadow: inset 0 0 0 1.5px var(--hint); }
@@ -1378,8 +1386,12 @@ function nutrTile() {
         T("app.nutr.tile_inst"))),
     h("span", { class: "go", "aria-hidden": "true" }, "›"));
 }
-// In «My membership»: the meal subscription. With orders: they, the latest one's state; without: what it is.
+// In «My membership»: the meal subscription, held like a gym membership. The live one (paid, or waiting for the money)
+// as a card: the program, the days left and the last day, the freezes, a request waiting for an admin, and
+// «Заморозить» / «Переоформить» right under it. Without one: the latest's state, or what the subscription is.
 function myNutrTile(orders) {
+  const live = orders.find((o) => o.status === "active") || orders.find((o) => o.status === "unpaid" || o.status === "nasiya");
+  if (live) return myNutrSub(live, orders.length);
   const last = orders[0];
   return h("button", { class: "card nutr-tile mine", type: "button", onclick: () => go(orders.length ? { name: "norders" } : { name: "nutrition" }) },
     h("img", { class: "thumb", src: foodPhoto("cover"), alt: "", width: 56, height: 56, loading: "lazy", decoding: "async" }),
@@ -1387,6 +1399,29 @@ function myNutrTile(orders) {
       last ? h("div", { class: "s" }, T("app.nutr.order_n", { id: last.id }) + " · " + nutrName(last.program) + " · ", ostBadge(last.status))
         : h("div", { class: "s" }, T("app.nutr.my_tile_sub"))),
     h("span", { class: "go", "aria-hidden": "true" }, "›"));
+}
+function myNutrSub(o, count) {
+  const when = o.status === "active" && o.end
+    ? T("app.nutr.sub_left", { left: o.days - o.delivered, days: o.days, end: nDay(o.end) })
+    : o.start ? T("app.nutr.sub_starts", { start: nDay(o.start), days: o.days }) : T("app.nutr.days", { days: o.days });
+  const pending = o.pending ? h("div", { class: "s pend" }, "⏳ " + (o.pending.kind === "freeze"
+    ? T("app.nutr.pending_freeze", { start: nDay(o.pending.from), days: o.pending.days })
+    : T("app.nutr.pending_transfer", { name: o.pending.name }))) : null;
+  const acts = [
+    o.can_freeze ? h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "nfreeze", order: o }) }, "❄️ " + T("app.nutr.freeze")) : null,
+    o.can_transfer ? h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "ntransfer", order: o }) }, "🔁 " + T("app.nutr.transfer")) : null,
+  ].filter(Boolean);
+  return h("div", { class: "card nutr-sub" },
+    h("button", { class: "nutr-tile mine", type: "button", onclick: () => go({ name: "norder", id: o.id }) },
+      h("img", { class: "thumb", src: foodPhoto(o.program), alt: "", width: 56, height: 56, loading: "lazy", decoding: "async" }),
+      h("div", { class: "grow" },
+        h("div", { class: "t" }, T("app.nutr.my_tile") + " · " + nutrName(o.program)),
+        h("div", { class: "s" }, ostBadge(o.status), " " + when),
+        o.freezes.length ? h("div", { class: "s" }, T("app.nutr.sub_frozen", { list: o.freezes.map((x) => nDay(x.from) + "–" + nDay(x.to)).join(", ") })) : null,
+        pending),
+      h("span", { class: "go", "aria-hidden": "true" }, "›")),
+    acts.length ? h("div", { class: "acts" }, acts) : null,
+    count > 1 ? h("button", { class: "all", type: "button", onclick: () => go({ name: "norders" }) }, T("app.nutr.sub_all") + " (" + count + ") ›") : null);
 }
 const nutrName = (code) => T("nutr.p." + code + ".name");
 const foodPhoto = (code) => new URL("food/" + code + ".jpg", document.baseURI).href;  // illustrations, not the real food yet
@@ -1787,7 +1822,9 @@ function nfreezeView(view, rev) {
       throw err;
     }
     haptic("success"); toast(T("app.nutr.sent"), 4000);
-    back(); const top = S.stack[S.stack.length - 1]; if (top && top.name === "norder") { top.data = r.order; render(); }
+    back(); const top = S.stack[S.stack.length - 1]; if (top && top.name === "norder") top.data = r.order;
+    if (S.myFood) S.myFood = S.myFood.map((x) => (x.id === r.order.id ? r.order : x));
+    render();
   });
   return [h("h1", null, "❄️ " + T("app.nutr.freeze")), h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.nutr.freeze_intro")),
     h("div", { class: "card" }, Object.values(fields)),
@@ -1808,7 +1845,9 @@ function ntransferView(view, rev) {
       throw err;
     }
     haptic("success"); toast(T("app.nutr.sent"), 4000);
-    back(); const top = S.stack[S.stack.length - 1]; if (top && top.name === "norder") { top.data = r.order; render(); }
+    back(); const top = S.stack[S.stack.length - 1]; if (top && top.name === "norder") top.data = r.order;
+    if (S.myFood) S.myFood = S.myFood.map((x) => (x.id === r.order.id ? r.order : x));
+    render();
   });
   return [h("h1", null, "🔁 " + T("app.nutr.transfer")), h("p", { class: "note", style: "margin:0 4px 16px" }, T("app.nutr.transfer_intro")),
     h("div", { class: "card" }, Object.values(fields)),
