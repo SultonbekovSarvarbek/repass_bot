@@ -34,7 +34,7 @@ from ...validators import (
     parse_start_date,
     parse_tariff,
 )
-from ..callbacks import AdmCb, SellCb
+from ..callbacks import AdmCb, MyCb, SellCb
 from ..context import Ctx
 from ..middlewares import Btn
 from ..notify import Notifier
@@ -52,6 +52,7 @@ from ..ui import (
     main_menu,
     phone_kb,
     price_advice,
+    status_label,
 )
 
 router = Router(name="sell")
@@ -384,9 +385,22 @@ def _fee_intro(ctx: Ctx) -> str:
     return text + legal_links(ctx)  # sending a listing accepts the offer
 
 
+async def limit_note(message: Message, ctx: Ctx, exclude: int = 0) -> bool:
+    """One listing at a time (LISTINGS_MAX): when the seller has it already, say so with a button to it.
+    True: they may not place another."""
+    live = await ctx.repo.listing_limit_hit(ctx.user_id, exclude)
+    if not live:
+        return False
+    await message.answer(ctx.t("sell.limit", id=live["id"], status=status_label(ctx, live)),
+                         reply_markup=kb([btn(ctx.t("sell.limit_btn", id=live["id"]), MyCb(action="open", id=live["id"]))]))
+    return True
+
+
 @router.message(Btn("menu.sell"))
 async def menu_sell(message: Message, state: FSMContext, ctx: Ctx, price_watcher: PriceWatcher) -> None:
     await state.clear()
+    if await limit_note(message, ctx):  # before the form, not after the seller has filled it in
+        return
     price_watcher.refresh_soon()  # today's 1Fit prices are ready by the time the price is worked out
     if not ctx.cfg.promo_enabled:  # promo codes are hidden: only a membership can be sold
         await state.set_data({"mode": "new", "draft": {"kind": LK.MEMBERSHIP, "fee_on_top": ctx.cfg.commission_percent > 0},
@@ -951,6 +965,11 @@ async def on_send(call: CallbackQuery, state: FSMContext, ctx: Ctx, notifier: No
             done_key, admin_key = "sell.sent", "admin.n.new_listing"
     except RepoError as e:
         await call.answer()
+        if e.code == "limit":  # another listing went on sale meanwhile (a second chat, the Mini App)
+            await call.message.edit_reply_markup(reply_markup=None)
+            await limit_note(call.message, ctx, data.get("listing_id") or 0)
+            await state.clear()
+            return
         await state.clear()
         key = "sell.edit_blocked" if e.code in ("bad_status", "not_found") else "common.error"
         await call.message.answer(ctx.t(key), reply_markup=main_menu(ctx))

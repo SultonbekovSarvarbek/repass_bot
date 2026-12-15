@@ -1223,7 +1223,12 @@ class WebApp:
             raise ApiError(400, "accept", ctx.t("app.err.accept" if self.repo.percent_for(draft.get("kind")) else "app.err.accept_free"), "accept")
         await self._add_reads(ctx, draft)
         fee = self.cfg.listing_fee if self.cfg.fee_enabled else 0
-        listing_id = await self.repo.create_listing(ctx.user_id, ctx.lang, draft, fee=fee, accepted=True)
+        try:
+            listing_id = await self.repo.create_listing(ctx.user_id, ctx.lang, draft, fee=fee, accepted=True)
+        except RepoError as e:
+            if e.code == "limit":
+                raise await self._limit_error(ctx) from None
+            raise
         await self.repo.save_contact(ctx.user_id, draft["seller_name"], draft["seller_phone"])
         listing = await self.repo.get_listing(listing_id)
         if listing["status"] == LS.UNPAID:  # the admins hear about it once it is paid
@@ -1295,7 +1300,9 @@ class WebApp:
         await self._add_reads(ctx, draft)
         try:
             await self.repo.update_listing_by_seller(listing_id, ctx.user_id, ctx.lang, draft)
-        except RepoError:
+        except RepoError as e:
+            if e.code == "limit":  # a withdrawn one goes back on sale while another is there
+                raise await self._limit_error(ctx, listing_id) from None
             raise ApiError(409, "bad_status", ctx.t("sell.edit_blocked")) from None
         await self.repo.save_contact(ctx.user_id, draft["seller_name"], draft["seller_phone"])
         listing = await self.repo.get_listing(listing_id)
@@ -1308,7 +1315,15 @@ class WebApp:
     async def my(self, request: web.Request) -> web.Response:
         ctx = request[CTX]
         rows, total = await self.repo.seller_listings(ctx.user_id, MY_LIMIT, 0)
-        return web.json_response({"items": [own_view(ctx, r) for r in rows], "total": total})
+        # One listing at a time (LISTINGS_MAX): the one that keeps the seller from placing another, if any.
+        block = await self.repo.listing_limit_hit(ctx.user_id)
+        return web.json_response({"items": [own_view(ctx, r) for r in rows], "total": total,
+                                  "limit": own_view(ctx, block) if block else None})
+
+    async def _limit_error(self, ctx: Ctx, exclude: int = 0) -> ApiError:
+        block = await self.repo.listing_limit_hit(ctx.user_id, exclude)
+        status = ctx.t(f"status.{block['status']}") if block else ""
+        return ApiError(409, "limit", ctx.t("app.sell.limit", id=block["id"] if block else "", status=status))
 
     async def withdraw(self, request: web.Request) -> web.Response:
         ctx = request[CTX]

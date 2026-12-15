@@ -64,8 +64,9 @@ def app_btn(ctx: Ctx, text: str, query: str = "") -> InlineKeyboardButton:
 
 
 def open_app_kb(ctx: Ctx) -> InlineKeyboardMarkup:
-    """«Open the app», and under it «Turn on notifications»: the app straight on the alerts screen."""
-    return kb([app_btn(ctx, ctx.t("app.open_btn"))], [app_btn(ctx, ctx.t("alert.enable_btn"), "alerts=1")])
+    """«Open the app», «Питание» (the app straight on the meal programs), «Turn on notifications» (on the alerts)."""
+    return kb([app_btn(ctx, ctx.t("app.open_btn"))], [app_btn(ctx, ctx.t("app.nutr.open_btn"), "nutrition=1")],
+              [app_btn(ctx, ctx.t("alert.enable_btn"), "alerts=1")])
 
 
 def main_menu(ctx: Ctx) -> ReplyKeyboardMarkup | ReplyKeyboardRemove:

@@ -322,6 +322,7 @@ a.btn { text-decoration: none; }
 .nutr-tile .t { font-weight: 700; }
 .nutr-tile .s { color: var(--hint); font-size: 13.5px; margin-top: 2px; }
 .nutr-tile .go { color: var(--hint); font-size: 22px; flex: none; }
+.stack > .nutr-tile.promo { margin: 0; }
 /* «My membership»: the live meal subscription, its freeze and change of hands under it */
 .nutr-sub { padding: 0; margin: 0 0 14px; box-shadow: inset 0 0 0 1.5px var(--accent); overflow: hidden; }
 .nutr-sub > .nutr-tile { margin: 0; box-shadow: none; background: none; border-radius: 0; }
@@ -1388,6 +1389,13 @@ function nutrTile() {
         T("app.nutr.tile_inst"))),
     h("span", { class: "go", "aria-hidden": "true" }, "›"));
 }
+// «Питание» offered where people think of training: a listing's page and the «More» tab.
+function nutrPromo() {
+  return h("button", { class: "card nutr-tile promo", type: "button", onclick: () => go({ name: "nutrition" }) },
+    h("img", { class: "thumb", src: foodPhoto("cover"), alt: "", width: 56, height: 56, loading: "lazy", decoding: "async" }),
+    h("div", { class: "grow" }, h("div", { class: "t" }, T("app.nutr.promo")), h("div", { class: "s" }, T("app.nutr.promo_sub"))),
+    h("span", { class: "go", "aria-hidden": "true" }, "›"));
+}
 // In «My membership»: the meal subscription, held like a gym membership. The live one (paid, or waiting for the money)
 // as a card: the program, the days left and the last day, the freezes, a request waiting for an admin, and
 // «Заморозить» / «Переоформить» right under it. Without one: the latest's state, or what the subscription is.
@@ -2042,6 +2050,7 @@ function listingView(view, rev) {
     h("div", { class: "stack" },
       priceHero(l), l.sold ? null : instNote(l), publicRows(l),
       l.description ? h("div", { class: "card text" }, l.description) : null,
+      nutrPromo(),
       // sold: the listing stays a few days to show deals happen here, but nobody calls the seller any more
       l.sold ? h("div", { class: "callout" }, T("app.sold_note")) : h("h2", null, T("app.seller.title")),
       // the seller's name and contacts, then the buttons: «Offer my price» first, then Telegram and «Call»
@@ -2706,6 +2715,7 @@ const docLink = (name, key) => h("a", { href: "#", onclick: (e) => { e.preventDe
 function moreView() {
   return [
     B.is_admin ? h("button", { class: "btn ghost", type: "button", style: "margin-bottom:8px", onclick: () => go({ name: "nstats" }) }, T("app.nst.entry")) : null,
+    nutrPromo(),
     h("h2", { style: "margin-top:0" }, T("app.more.how")),
     h("div", { class: "card" }, h("ol", { class: "steps" }, ["1", B.vars.auto_price ? "price" : null, "2", "3", "4", "pay", "5", "6"].filter(Boolean).map((i) => h("li", null, T("app.how." + i))))),
     h("p", { class: "note" }, T("app.how.note1")),

@@ -49,6 +49,7 @@ class LS:  # listing statuses
     SELLER_DELETABLE = (REJECTED, WITHDRAWN, REMOVED, SOLD)  # no longer on sale: the seller may hide it for good
     SELLER_SELLABLE = (APPROVED,)  # «Sold»: the seller takes it out of the catalog for good
     ADMIN_REMOVABLE = (PENDING, APPROVED, REJECTED)
+    LIVE = (UNPAID, PENDING, APPROVED, RESERVED)  # on sale or on its way there: what the one-listing limit counts
 
 
 class OS:  # offer statuses: a buyer's price for a listing and the seller's answer
@@ -422,8 +423,9 @@ def _row(row: aiosqlite.Row | None) -> dict[str, Any] | None:
 class Repo:
     def __init__(self, db_path: str | Path, commission_percent: int = 15, promo_commission_percent: int = 30,
                  promo_enabled: bool = True, installment_fee: int = INSTALLMENT_FEE, free_placement: bool = False,
-                 safe_fee: int = 0):
+                 safe_fee: int = 0, listings_max: int = 0):
         self.db_path = str(db_path)
+        self.listings_max = listings_max  # live listings a seller may have at once (LS.LIVE); 0: any number
         self.safe_fee = safe_fee  # сум: what the buyer pays Repass for a safe deal, on top of the agreed price
         self.free_placement = free_placement  # placing a listing costs nothing: nothing waits for a fee
         self.installment_fee = installment_fee  # сум: the commission of a membership paid month by month
@@ -796,6 +798,7 @@ class Repo:
         do it for every new listing); ``draft["installment"]``: the buyer may pay month by month."""
         self._check_draft(draft)
         async with self.tx():
+            await self._check_limit(seller_id)
             ts = now_iso()
             cur = await self.db.execute(
                 """INSERT INTO listings(seller_id, lang, city, tariff, end_date, kind, promo_code, tariff_days, freeze_days,
@@ -829,6 +832,8 @@ class Repo:
                 raise RepoError("not_found")
             if listing["status"] not in LS.SELLER_EDITABLE:
                 raise RepoError("bad_status")
+            if listing["status"] not in LS.LIVE:  # a withdrawn, removed or rejected one goes back on sale
+                await self._check_limit(seller_id, listing_id)
             # Paid once, edited for free: only a listing still waiting for its fee stays unpaid.
             status = LS.UNPAID if self.fee_due(listing) else LS.PENDING
             await self.db.execute(
@@ -848,6 +853,28 @@ class Repo:
                 ),
             )
             await self._log(listing_id, seller_id, "edited", price=draft["price"])
+
+    async def live_listing(self, seller_id: int, exclude: int = 0) -> dict[str, Any] | None:
+        """The seller's newest listing on sale or on its way there (LS.LIVE), other than ``exclude``."""
+        marks = ",".join("?" * len(LS.LIVE))
+        return await self._one(
+            f"SELECT * FROM listings WHERE seller_id=? AND id!=? AND deleted_at IS NULL AND status IN ({marks})"
+            " ORDER BY id DESC LIMIT 1", (seller_id, exclude, *LS.LIVE))
+
+    async def listing_limit_hit(self, seller_id: int, exclude: int = 0) -> dict[str, Any] | None:
+        """The listing that keeps this seller from placing another (``listings_max`` reached), or None."""
+        if not self.listings_max:
+            return None
+        marks = ",".join("?" * len(LS.LIVE))
+        n = await self._scalar(
+            f"SELECT COUNT(*) FROM listings WHERE seller_id=? AND id!=? AND deleted_at IS NULL AND status IN ({marks})",
+            (seller_id, exclude, *LS.LIVE))
+        return await self.live_listing(seller_id, exclude) if n >= self.listings_max else None
+
+    async def _check_limit(self, seller_id: int, exclude: int = 0) -> None:
+        """Inside ``tx()``: RepoError("limit") when the seller has as many live listings as allowed."""
+        if await self.listing_limit_hit(seller_id, exclude):
+            raise RepoError("limit")
 
     async def seller_listings(self, seller_id: int, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
         total = await self._scalar("SELECT COUNT(*) FROM listings WHERE seller_id=? AND deleted_at IS NULL", (seller_id,))

@@ -167,7 +167,7 @@ async def run() -> None:
 
     repo = Repo(cfg.db_path, cfg.commission_percent, cfg.promo_commission_percent, promo_enabled=cfg.promo_enabled,
                 installment_fee=cfg.installment_fee, safe_fee=cfg.safe_fee,
-                free_placement=cfg.listing_fee == 0)
+                listings_max=cfg.listings_max, free_placement=cfg.listing_fee == 0)
     await repo.connect()
     i18n = I18n()
     bot = Bot(cfg.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML, link_preview_is_disabled=True))

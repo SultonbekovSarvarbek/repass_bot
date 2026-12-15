@@ -27,6 +27,7 @@ class Config:
     webapp_port: int = 8080
     promo_commission_percent: int = 30  # for a promo code
     installment_fee: int = 200_000  # сум: the commission of a membership paid month by month, instead of the percent
+    listings_max: int = 0  # live listings (unpaid, in moderation, published, in a deal) a seller may have; 0: any
     safe_fee: int = 0  # сум: the fee of a «Safe deal through Repass», the buyer pays it on top of the agreed price
     promo_enabled: bool = False  # selling 1Fit promo codes: hidden until it is clear which codes are worth selling
     nutrition_ab: bool = False  # «Питание»: half the people see the prices 10% lower (repass/nutrition.py)
@@ -152,6 +153,7 @@ def load_config() -> Config:
         webapp_port=int(os.getenv("WEBAPP_PORT", "8080")),
         promo_commission_percent=0,  # nor PROMO_COMMISSION_PERCENT
         installment_fee=0,           # nor INSTALLMENT_FEE
+        listings_max=max(0, int(os.getenv("LISTINGS_MAX", "1") or 0)),  # one listing at a time; 0: no limit
         safe_fee=int(os.getenv("SAFE_DEAL_FEE", "100000") or 0),  # the buyer pays it on top of the price; 0: free
         promo_enabled=os.getenv("PROMO_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"),
         nutrition_ab=os.getenv("NUTRITION_AB", "").strip().lower() in ("1", "true", "yes", "on"),
