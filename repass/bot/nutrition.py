@@ -52,7 +52,7 @@ def fmt_day(d: date | str | None) -> str:
 
 
 def order_title(i18n_t, order: dict[str, Any]) -> str:
-    """The fiscal receipt's line (in Russian): «Питание «Спорт», 7 дн., заказ №12»."""
+    """The fiscal receipt's line (in Russian): «Подписка на питание «Спорт», 7 дн., №12»."""
     key = "nutr.receipt_trial" if nutr.is_trial(order) else "nutr.receipt"
     return i18n_t("ru", key, program=i18n_t("ru", f"nutr.p.{order['program']}.name"), days=order["days"],
                   id=order["id"])

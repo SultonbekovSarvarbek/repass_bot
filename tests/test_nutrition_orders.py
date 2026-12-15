@@ -106,7 +106,7 @@ async def test_order_is_paid_on_its_own_cash_desk(h, api):
     row = await h.repo.nutrition_order(made["id"])
     assert row["status"] == "active" and row["paid_ref"] == "payme:tx-1"
     assert any("Подписка №1 оплачена" in t for t in texts_to(h, USER))
-    assert any("Заказ на питание №1 оплачен" in t for t in texts_to(h, ADMIN))
+    assert any("Подписка на питание №1 оплачена" in t for t in texts_to(h, ADMIN))
     assert (await h.repo.nutrition_funnel())["steps"][nutr.E_PAID] == 1
     again = await rpc(api, "CheckPerformTransaction", amount=TOTAL * 100, account={"order_id": str(made["id"])})
     assert again["error"]["code"] == payme.E_NOT_PAYABLE and again["error"]["message"]["ru"] == "Заказ уже оплачен или отменён"
@@ -144,7 +144,7 @@ async def test_admin_arranges_the_instalments_and_the_order_is_on(h, api):
     note = [m for m in h.session.calls if getattr(m, "chat_id", None) == ADMIN][-1]
     assert "Uzum Nasiya" in text_of(note)
     labels = [b.text for b in buttons_of(note)]
-    assert "✅ Рассрочка оформлена" in labels and "✖ Отменить заказ" in labels
+    assert "✅ Рассрочка оформлена" in labels and "✖ Отменить подписку" in labels
     assert (await h.repo.nutrition_funnel())["steps"][nutr.E_INSTALLMENT] == 1
 
     ask = await h.click(ADMIN, AdmCb(action="nopay", id=made["id"]).pack())
@@ -173,7 +173,7 @@ async def test_person_cancels_an_order_not_paid_yet(h, api):
     assert (await api.call("POST", f"/api/nutrition/orders/{made['id']}/cancel", OTHER))[0] == 404  # not theirs
     status, data = await api.call("POST", f"/api/nutrition/orders/{made['id']}/cancel", USER)
     assert status == 200 and data["order"]["status"] == "cancelled" and not data["order"]["can_cancel"]
-    assert any("отменил заказ на питание №1" in t for t in texts_to(h, ADMIN))
+    assert any("отменил подписку на питание №1" in t for t in texts_to(h, ADMIN))
     gone = await rpc(api, "CheckPerformTransaction", amount=TOTAL * 100, account={"order_id": str(made["id"])})
     assert gone["error"]["code"] == payme.E_NOT_PAYABLE
 
@@ -259,7 +259,7 @@ async def test_admins_see_the_orders_and_tomorrows_deliveries(h, api):
     active = text_of((await h.click(ADMIN, AdmCb(action="nords", extra="active").pack()))[-1])
     assert "оплачены</b> — 1" in active and "№1" in active
     trip = text_of((await h.click(ADMIN, AdmCb(action="ntmr").pack()))[-1])
-    assert "— 1 заказ" in trip and "день 1 из 7" in trip and "Амира Темура" in trip and "⚠️ орехи" in trip
+    assert "подписок: 1" in trip and "день 1 из 7" in trip and "Амира Темура" in trip and "⚠️ орехи" in trip
     card = (await h.click(ADMIN, AdmCb(action="no", id=oid).pack()))[-1]
     assert "Активна" in text_of(card) and "✅ Оплачено" not in [b.text for b in buttons_of(card)]
 

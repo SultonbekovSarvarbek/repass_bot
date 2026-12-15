@@ -87,7 +87,7 @@ async def test_request_is_saved_priced_by_the_server_and_the_admins_hear(h, api)
     assert (row["phone"], row["district"], row["price_per_day"], row["total"], row["source"], row["lang"]) == \
         ("+998901112233", "yunusabad", 190_000, 1_264_000, "app", "ru")
     note, = admin_texts(h)
-    assert "Заказ на питание №1" in note and "+998901112233" in note and "Спорт" in note and "орехи" in note
+    assert "Подписка на питание №1" in note and "+998901112233" in note and "Спорт" in note and "орехи" in note
     assert "Юнусабадский" in note and "Сразу — Payme" in note and "1\u00a0264\u00a0000" in note
     assert "Амира Темура" in note and "Ждёт оплаты" in note and row["status"] == nutr.UNPAID
     f = await h.repo.nutrition_funnel()
@@ -158,8 +158,8 @@ async def test_admin_reads_the_funnel_by_period_and_language(h, api):
     out = await h.click(ADMIN, AdmCb(action="nut").pack())
     text = text_of(out[-1])
     assert "Открыли раздел: <b>4</b> чел. · всего 4" in text and "Смотрели программу: <b>2</b> чел. (50,0%) · всего 2" in text
-    assert "Нажали «Купить подписку»: <b>1</b> чел. (50,0%) · всего 1" in text and "Оформили заказ: <b>1</b> чел. (100,0%)" in text
-    assert "Заказов от открывших: 25,0%" in text and "меньше 100 человек" in text and "Оплатили: <b>0</b>" in text
+    assert "Нажали «Купить подписку»: <b>1</b> чел. (50,0%) · всего 1" in text and "Оформили подписку: <b>1</b> чел. (100,0%)" in text
+    assert "Подписок от открывших: 25,0%" in text and "меньше 100 человек" in text and "Оплатили: <b>0</b>" in text
     assert "• Баланс: 2 · 1 · 1" in text and "Сразу — Payme — 1" in text and "3 дн. — 1" in text
     assert "A/B" not in text  # the price test is off
 
@@ -178,7 +178,7 @@ async def test_admin_reads_the_funnel_by_period_and_language(h, api):
 async def test_admin_home_has_the_section(h):
     out = await h.send(ADMIN, "/admin")
     buttons = [b.text for m in out for b in buttons_of(m)]
-    assert "🥗 Питание: заказы" in buttons
+    assert "🥗 Питание: подписки" in buttons
 
 
 async def test_admin_sees_who_came_and_how_many_times(h, api):
