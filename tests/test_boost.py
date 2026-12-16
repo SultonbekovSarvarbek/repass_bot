@@ -54,12 +54,15 @@ def test_an_order_is_one_pack_or_separate_services(items):
         boost.parse(items)
 
 
-def test_placing_is_free_whatever_the_env_says(monkeypatch):
+def test_placing_is_paid_by_default_and_free_with_a_zero(monkeypatch):
     monkeypatch.setenv("BOT_TOKEN", "42:TEST")
-    monkeypatch.setenv("LISTING_FEE", "30000")
+    monkeypatch.delenv("LISTING_FEE", raising=False)
+    monkeypatch.setenv("FEE_MANUAL", "1")
+    cfg = load_config()
+    assert cfg.listing_fee == 30_000 and cfg.fee_enabled  # 30 000 сум once, taken by the operator here
+    monkeypatch.setenv("LISTING_FEE", "0")
     cfg = load_config()
     assert cfg.listing_fee == 0 and not cfg.fee_enabled
-    assert cfg.pay_mode == "manual"  # nothing to take money with: the operator
 
 
 async def test_listings_that_waited_for_the_fee_go_to_moderation_once(tmp_path):
@@ -208,7 +211,7 @@ async def test_bot_menu_and_a_telegram_invoice(tmp_path):
         await h.repo.approve(lid, ADMIN)
         await h.click(SELLER, f"my:open:{lid}:0")
         menu = texts(await h.click(SELLER, h.button(SELLER, "Продвинуть")))
-        assert "Размещение бесплатное" in menu and "Быстрая продажа" in menu and "96\xa0700 сум" in menu
+        assert "Платные услуги помогают продать быстрее" in menu and "Быстрая продажа" in menu and "96\xa0700 сум" in menu
 
         out = await h.click(SELLER, h.button(SELLER, "Турбо продажа"))
         invoice = next(c for c in out if type(c).__name__ == "SendInvoice")

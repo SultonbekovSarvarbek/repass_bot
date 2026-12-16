@@ -164,7 +164,7 @@ def load_config() -> Config:
         fit_watch_times=os.getenv("FIT_WATCH_TIMES", "").strip() or Config.fit_watch_times,
         instagram_url=os.getenv("INSTAGRAM_URL", Config.instagram_url).strip(),
         group_username=os.getenv("GROUP_USERNAME", Config.group_username).strip().lstrip("@"),
-        listing_fee=0,  # placing a listing is free: LISTING_FEE is not read. Sellers pay for promotion (boost.py)
+        listing_fee=int(os.getenv("LISTING_FEE", "30000") or 0),  # сум, once per listing; 0: free. Promotion is paid apart (boost.py)
         payment_token=os.getenv("PAYMENT_PROVIDER_TOKEN", "").strip(),
         payme_merchant_id=os.getenv("PAYME_MERCHANT_ID", "").strip(),
         payme_key=os.getenv("PAYME_KEY", "").strip(),
