@@ -560,6 +560,48 @@ body.pushed #tabs, body.typing #tabs, body.gate #tabs { display: none; }
 }
 #toast.on { opacity: 1; transform: translate(-50%, 0); }
 body.pushed #toast, body.typing #toast { bottom: calc(var(--safe-b) + 16px); }
+
+/* New Year: html.ny until the end of 1 January 2027 in Tashkent (the script at the bottom), then nothing of it */
+.ny body { position: relative; }
+.ny #view { padding-top: 52px; }
+.ny-lights {
+  position: absolute; inset: 0 0 auto; height: 46px; overflow: hidden; pointer-events: none; z-index: 1;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='46'%3E%3Cpath d='M0 3 Q40 30 80 3' fill='none' stroke='%2393A0B4' stroke-width='1.8'/%3E%3C/svg%3E") 0 0 / 80px 46px repeat-x;
+}
+.ny-lights i {
+  position: absolute; top: 17px; width: 11px; height: 16px; margin-left: -5.5px;
+  border-radius: 50% 50% 50% 50% / 42% 42% 58% 58%;
+  background: radial-gradient(circle at 35% 28%, rgba(255, 255, 255, .9) 0 1.5px, transparent 3.5px), var(--c);
+  box-shadow: 0 0 14px 3px var(--g), 0 0 3px var(--c);
+  transform-origin: 50% -5px;
+  animation: ny-blink 2.4s ease-in-out infinite, ny-sway 3.2s ease-in-out infinite alternate;
+}
+.ny-lights i::before { content: ""; position: absolute; left: 2.5px; top: -5px; width: 6px; height: 6px; border-radius: 2px; background: #2F3A2C; }
+@keyframes ny-blink { 50% { filter: brightness(.55) saturate(.6); box-shadow: 0 0 3px 0 var(--g); } }
+@keyframes ny-sway { from { rotate: -7deg; } to { rotate: 7deg; } }
+.ny-snow { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; }
+.ny-hi {
+  position: relative; overflow: hidden; display: flex; align-items: center; gap: var(--sp-3);
+  margin: 0 0 var(--gap); padding: 22px 64px 16px 16px; border-radius: var(--r-lg); color: #fff;
+  background: radial-gradient(circle at 85% 120%, rgba(246, 219, 134, .25), transparent 55%), linear-gradient(120deg, #0E3B1E, #13582B 60%, #0E3B1E);
+  box-shadow: inset 0 0 0 1.5px rgba(246, 219, 134, .5);
+  font-size: var(--fs-sm); font-weight: 600; line-height: 1.35;
+}
+.ny-hi .tree { font-size: 30px; line-height: 1; flex: none; animation: ny-pop 2.6s ease-in-out infinite; }
+.ny-hi b { color: #F6DB86; }
+.ny-hi .cap { position: absolute; left: 0; right: 0; top: -1px; height: 14px; }
+.ny-hi .cap svg { display: block; width: 100%; height: 100%; }
+.ny-hi .ball { position: absolute; top: 0; transform-origin: 50% 0; animation: ny-swing var(--t) ease-in-out infinite alternate; }
+.ny-hi .ball::before { content: ""; display: block; width: 1.5px; height: var(--len); margin: 0 auto 5px; background: rgba(246, 219, 134, .7); }
+.ny-hi .ball i {
+  display: block; position: relative; width: var(--s); height: var(--s); border-radius: 50%;
+  background: radial-gradient(circle at 32% 28%, rgba(255, 255, 255, .95) 0 5%, rgba(255, 255, 255, .3) 13%, transparent 32%),
+    linear-gradient(transparent 46%, rgba(255, 255, 255, .5) 46% 53%, transparent 53%), radial-gradient(circle at 70% 82%, rgba(0, 0, 0, .3), transparent 62%), var(--c);
+}
+.ny-hi .ball i::before { content: ""; position: absolute; left: 50%; top: -6px; width: 34%; height: 7px; translate: -50% 0; border-radius: 2px; background: linear-gradient(90deg, #A47C22, #F6DB86, #A47C22); }
+@keyframes ny-swing { from { rotate: calc(var(--a) * -1); } to { rotate: var(--a); } }
+@keyframes ny-pop { 0%, 70%, 100% { rotate: 0deg; scale: 1; } 80% { rotate: -12deg; scale: 1.15; } 90% { rotate: 10deg; } }
+@media (prefers-reduced-motion: reduce) { .ny-lights i, .ny-hi .tree, .ny-hi .ball { animation: none; } }
 </style>
 </head>
 <body class="gate">
@@ -1317,14 +1359,14 @@ function catalogView(view, rev) {
   const head = h("div", { class: "titlebar" }, h("h1", null, T("app.catalog.title")), langSwitch());
   if (!c.loaded) {
     load(rev, fetchCatalog(true), render);
-    return [head, filterBar(c), nutrTile(), skeletonRows()];
+    return [head, nyHi(), filterBar(c), nutrTile(), skeletonRows()];
   }
   const filters = filterBar(c);
   // «Tell me when one appears»: opens with the club and the city of the filter.
   const alertBtn = (ghost) => h("button", { class: ghost ? "btn ghost" : "btn", type: "button",
     onclick: () => go({ name: "alerts", club: c.club, city: c.city }) }, "🔔 " + T("app.alerts.btn"));
   if (!c.items.length) {
-    return [head, filters, nutrTile(), h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), alertBtn(), operatorBtn())];
+    return [head, nyHi(), filters, nutrTile(), h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), alertBtn(), operatorBtn())];
   }
   const more = c.items.length < c.total
     ? h("button", { class: "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => { await fetchCatalog(false); render(); }) }, T("app.catalog.more"))
@@ -1333,7 +1375,7 @@ function catalogView(view, rev) {
   // The VIP block: paid, above the list whatever the filter.
   const vip = (c.vip || []).length ? h("div", null, h("h2", null, "⭐ " + T("app.catalog.vip")), h("div", { class: "stack mb" },
     c.vip.map((l) => { const row = listingRow(l, () => go({ name: "listing", id: l.id })); row.classList.add("vip"); return row; }))) : null;
-  return [head, filters, nutrTile(), vip, h("div", { class: "stack" }, rows, more, alertBtn(true))];
+  return [head, nyHi(), filters, nutrTile(), vip, h("div", { class: "stack" }, rows, more, alertBtn(true))];
 }
 
 /* ---------------------------------------------------------------- catalog filters */
@@ -2836,6 +2878,89 @@ async function login() {
   widget.setAttribute("data-onauth", "onTelegramAuth(user)");
   box.replaceChildren(widget);
 }
+/* ---------------------------------------------------------------- New Year */
+// A garland over the page, snow and a greeting on the catalog until the end of 1 January 2027 in Tashkent;
+// after that the page is as always, and this block can be deleted whenever.
+const NY_DAY = Date.parse("2027-01-01T00:00:00+05:00"), NY_END = Date.parse("2027-01-02T00:00:00+05:00");
+const NY = Date.now() < NY_END;
+const NY_CAP = '<svg viewBox="0 0 200 14" preserveAspectRatio="none"><path d="M0 0H200V5Q195 10 189 6Q183 13 175 6Q167 9 159 6Q150 14 140 6Q131 10 121 6Q113 12 104 6Q95 9 86 6Q76 13 66 6Q58 10 50 6Q42 12 33 6Q24 9 16 6Q8 12 0 6Z" fill="#fff"/></svg>';
+function nyHi() {
+  if (!NY) return null;
+  const say = h("span");
+  say.innerHTML = T(Date.now() >= NY_DAY ? "app.ny.came" : "app.ny.soon");  // our own text, with <b> around the year
+  const cap = h("span", { class: "cap", "aria-hidden": "true" });
+  cap.innerHTML = NY_CAP;
+  const ball = (right, len, size, color, t, a) => h("span", { class: "ball", "aria-hidden": "true",
+    style: `right:${right}px;--len:${len}px;--s:${size}px;--c:${color};--t:${t}s;--a:${a}deg` }, h("i"));
+  return h("div", { class: "ny-hi" }, cap, h("span", { class: "tree", "aria-hidden": "true" }, "🎄"), say,
+    ball(34, 14, 20, "#FF4D4D", 3.6, 8), ball(12, 30, 16, "#FFC531", 4.2, 7));
+}
+if (NY) (function () {
+  document.documentElement.classList.add("ny");
+  const lights = h("div", { class: "ny-lights", "aria-hidden": "true" });
+  const bulbs = [["#4EE40C", "rgba(78,228,12,.55)"], ["#2F6BFF", "rgba(47,107,255,.55)"], ["#FF4D4D", "rgba(255,77,77,.55)"], ["#FFC531", "rgba(255,197,49,.6)"]];
+  const hang = () => {
+    lights.replaceChildren(...Array.from({ length: Math.ceil(innerWidth / 40) }, (_, k) => {
+      const b = h("i"), [c, g] = bulbs[k % bulbs.length];
+      b.style.left = (k * 40 + 20) + "px"; b.style.top = (k % 2 ? 5 : 17) + "px";
+      b.style.setProperty("--c", c); b.style.setProperty("--g", g);
+      b.style.animationDelay = (-(k * 0.55) % 2.4) + "s, " + (-(k * 0.8) % 3.2) + "s";
+      return b;
+    }));
+  };
+  document.body.prepend(lights); hang(); addEventListener("resize", hang);
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  var MAX_FLAKES = 55, PER_PX = 8;
+  // снег: точки и шестилучевые снежинки, белые с лёгкой тенью — видно и на светлом, и на тёмном фоне
+  function sprite(draw) {
+    var c = document.createElement('canvas'), x = c.getContext('2d');
+    c.width = c.height = 64;
+    x.shadowColor = 'rgba(0, 13, 31, .35)'; x.shadowBlur = 5; x.fillStyle = x.strokeStyle = '#fff';
+    draw(x); return c;
+  }
+  var dot = sprite(function (x) { x.beginPath(); x.arc(32, 32, 18, 0, Math.PI * 2); x.fill(); });
+  var star = sprite(function (x) {
+    x.lineWidth = 3.2; x.lineCap = 'round'; x.translate(32, 32);
+    for (var k = 0; k < 6; k++) {
+      x.beginPath(); x.moveTo(0, 0); x.lineTo(0, -26);
+      x.moveTo(0, -15); x.lineTo(-8, -22); x.moveTo(0, -15); x.lineTo(8, -22);
+      x.moveTo(0, -7); x.lineTo(-5, -11); x.moveTo(0, -7); x.lineTo(5, -11);
+      x.stroke(); x.rotate(Math.PI / 3);
+    }
+  });
+  var cv = document.createElement('canvas'), cx = cv.getContext('2d'), flakes = [], w, ht;
+  cv.className = 'ny-snow'; cv.setAttribute('aria-hidden', 'true');
+  document.body.append(cv);
+  function flake(anywhere) {
+    var big = Math.random() < .3, r = big ? 5 + Math.random() * 7 : 1.4 + Math.random() * 2.8;
+    return { x: Math.random() * w, y: anywhere ? Math.random() * ht : -16, r: r, big: big,
+             v: big ? .35 + Math.random() * .5 : .3 + r * .17, a: Math.random() * 6.28, s: .004 + Math.random() * .01,
+             rot: Math.random() * 6.28, spin: (Math.random() - .5) * .02, o: big ? .75 + Math.random() * .25 : .5 + Math.random() * .5 };
+  }
+  function size() {
+    var dpr = Math.min(devicePixelRatio || 1, 2); w = innerWidth; ht = innerHeight;
+    cv.width = w * dpr; cv.height = ht * dpr; cx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var want = Math.round(Math.min(MAX_FLAKES, w / PER_PX));
+    while (flakes.length < want) flakes.push(flake(true));
+    flakes.length = want;
+  }
+  function tick() {
+    cx.clearRect(0, 0, w, ht);
+    for (var i = 0; i < flakes.length; i++) {
+      var f = flakes[i];
+      f.y += f.v; f.a += f.s; f.x += Math.sin(f.a) * .45; f.rot += f.spin;
+      if (f.y > ht + 16) flakes[i] = f = flake(false);
+      cx.globalAlpha = f.o;
+      if (f.big) {
+        cx.save(); cx.translate(f.x, f.y); cx.rotate(f.rot);
+        cx.drawImage(star, -f.r * 1.25, -f.r * 1.25, f.r * 2.5, f.r * 2.5); cx.restore();
+      } else cx.drawImage(dot, f.x - f.r * 1.8, f.y - f.r * 1.8, f.r * 3.6, f.r * 3.6);
+    }
+    requestAnimationFrame(tick);
+  }
+  size(); addEventListener('resize', size); requestAnimationFrame(tick);
+})();
+
 async function start() {
   if (!IN_TG && !session()) { login(); return; }
   $view.replaceChildren(splash());
