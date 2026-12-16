@@ -40,10 +40,19 @@ class ContextMiddleware(BaseMiddleware):
             if not is_lang_choice:
                 if isinstance(event, CallbackQuery):
                     await event.answer()
+                # a link from repass.uz (/start l12): kept until the language is chosen, then opened
+                text = (event.text or "") if isinstance(event, Message) else ""
+                if text.startswith("/start "):
+                    PENDING_START[tg_user.id] = text.split(maxsplit=1)[1]
                 bot = data["bot"]
                 await bot.send_message(tg_user.id, self.i18n.t("ru", "lang.choose"), reply_markup=lang_kb(self.i18n))
                 return None
         return await handler(event, data)
+
+
+# /start payloads of people who have not chosen a language yet: user id → payload. In memory: a restart only
+# loses the link, the person still gets the welcome.
+PENDING_START: dict[int, str] = {}
 
 
 class Btn(Filter):

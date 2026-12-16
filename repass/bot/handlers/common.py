@@ -1,18 +1,21 @@
 """Start, language, main menu buttons, support, «how it works» and fallbacks."""
 from __future__ import annotations
 
+import re
+
 from aiogram import F, Router
-from aiogram.filters import KICKED, ChatMemberUpdatedFilter, Command, CommandStart
+from aiogram.filters import KICKED, ChatMemberUpdatedFilter, Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, ChatMemberUpdated, FSInputFile, Message
 
+from ... import nutrition as nutr
 from ...pricing import DISCOUNT_PERCENT, LONG_DISCOUNT_PERCENT
 from ..blocked import take_down
-from ..callbacks import NOOP, LangCb
+from ..callbacks import NOOP, CardCb, LangCb
 from ..context import Ctx
-from ..middlewares import Btn
+from ..middlewares import PENDING_START, Btn
 from ..notify import Notifier
-from ..ui import lang_kb, legal_links, main_menu, open_app_kb, support_kb
+from ..ui import app_btn, btn, kb, lang_kb, legal_links, listing_public, main_menu, open_app_kb, support_kb
 
 menu_router = Router(name="menu")
 fallback_router = Router(name="fallback")
@@ -52,9 +55,41 @@ async def send_menu(message: Message, ctx: Ctx, key: str = "menu.hint") -> None:
     await message.answer(ctx.t(key), reply_markup=main_menu(ctx))
 
 
+async def open_link(message: Message, ctx: Ctx, payload: str) -> bool:
+    """A link from the site (repass.uz shows the catalog and «Питание» read only): ``l12`` — listing №12,
+    ``food`` / ``food_sport`` — the meal programs or one of them. False when the payload is none of these."""
+    if m := re.fullmatch(r"l(\d{1,9})", payload):
+        listing = await ctx.repo.get_listing(int(m[1]))
+        sold = ctx.repo.is_sold_shown(listing)
+        if not sold and not ctx.repo.is_available(listing):
+            await message.answer(ctx.t("common.not_available"))
+            await send_menu(message, ctx)
+            return True
+        head = ctx.t("catalog.sold_card" if sold else "site.listing")
+        if sold:
+            markup = None
+        elif ctx.cfg.webapp_enabled:  # the Mini App opens on the listing: contacts, a price offer, a safe deal
+            markup = kb([app_btn(ctx, ctx.t("alert.open_btn"), f"listing={listing['id']}")])
+        else:  # the chat's own card
+            markup = kb([btn(ctx.t("alert.open_btn"), CardCb(id=listing["id"]))])
+        await message.answer(head + "\n\n" + listing_public(ctx, listing, listing["id"]), reply_markup=markup)
+        return True
+    if payload == "food" or payload.startswith("food_"):
+        if not ctx.cfg.webapp_enabled:  # «Питание» is ordered in the Mini App only
+            await send_welcome(message, ctx)
+            return True
+        code = payload[len("food_"):]
+        query = f"nprog={code}" if code in nutr.PROGRAMS else "nutrition=1"
+        await message.answer(ctx.t("site.food"), reply_markup=kb([app_btn(ctx, ctx.t("site.food_btn"), query)]))
+        return True
+    return False
+
+
 @menu_router.message(CommandStart())
-async def cmd_start(message: Message, state: FSMContext, ctx: Ctx) -> None:
+async def cmd_start(message: Message, state: FSMContext, ctx: Ctx, command: CommandObject) -> None:
     await state.clear()
+    if command.args and await open_link(message, ctx, command.args.strip()):
+        return
     await send_welcome(message, ctx)
 
 
@@ -67,6 +102,9 @@ async def on_lang(call: CallbackQuery, callback_data: LangCb, state: FSMContext,
     await call.message.edit_text(ctx.t("lang.changed"))
     if first_time:
         await send_welcome(call.message, ctx)
+        payload = PENDING_START.pop(ctx.user_id, None)  # came by a link from the site: open it now
+        if payload:
+            await open_link(call.message, ctx, payload)
     else:
         await state.clear()
         await send_menu(call.message, ctx)

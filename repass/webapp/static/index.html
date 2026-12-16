@@ -215,7 +215,8 @@ svg.ico { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; mar
 .bopt .bhead .num { white-space: nowrap; }
 .bopt ul { margin: 6px 0 0; padding-left: 18px; color: var(--hint); font-size: var(--fs-sm); }
 .bopt .bdesc { margin-top: 4px; color: var(--hint); font-size: var(--fs-sm); }
-.bopt .chips { margin: 8px 0 0; }
+.bopt .chips { margin: var(--sp-2) 0 0; padding: 2px 0; }  /* in line with the words above, not the page's edge */
+.bopt .chip:not([aria-pressed="true"]) { background: var(--page); }  /* the chip on a card: the page's colour, or it vanishes */
 /* «✓ Проверено»: the placement is paid */
 /* a mark, not a pill: a lime circle with a tick and the word, so it never looks like the price badges below */
 .vbadge { display: inline-flex; align-items: center; gap: 4px; margin-left: 2px; color: var(--text); font-size: var(--fs-xs); font-weight: 600; }
@@ -303,7 +304,6 @@ a.btn { text-decoration: none; }
 .mt-0 { margin-top: 0 !important; } .mt { margin-top: var(--gap); } .mt-lg { margin-top: var(--sp-4); }
 .mb { margin-bottom: var(--gap); } .mb-sm { margin-bottom: var(--sp-2); }
 .note.lead { margin: 0 4px var(--sp-4); }
-.note.flat { margin: 0 4px; }
 .note.center { text-align: center; }
 .card.pad { padding: var(--pad-y) var(--pad-x); }
 .card.tap { display: block; width: 100%; text-align: left; }
@@ -363,7 +363,7 @@ a.btn { text-decoration: none; }
 .badge.ost.unpaid, .badge.ost.nasiya { background: none; color: var(--text); box-shadow: inset 0 0 0 1.5px var(--hint); }
 .badge.ost.active { background: var(--green); color: var(--ink); }
 .badge.ost.finished, .badge.ost.cancelled, .badge.ost.refunded { background: var(--page); color: var(--hint); }
-.hero .badge.ost { background: var(--ink); color: var(--green); }
+.hero .badge.ost { background: var(--ink); color: var(--green); margin-top: var(--sp-2); }
 .ord-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .ord-head .title { font-weight: 700; }
 .ord-lines { padding: var(--sp-1) var(--pad-x); }
@@ -2540,8 +2540,8 @@ function payView(view) {
         h("div", { class: "strong" }, h("span", { class: "k" }, T("app.sell.pay_label")),
           h("span", { class: "v num" }, money(view.fee) + " " + T("app.sum")))),
       pay,
-      manual ? h("p", { class: "note flat" }, T("app.payv.manual_note"))
-        : h("p", { class: "note flat" }, T("app.payv.note"))),
+      manual ? h("p", { class: "note" }, T("app.payv.manual_note"))
+        : h("p", { class: "note" }, T("app.payv.note"))),
   ];
 }
 // One listing at a time (LISTINGS_MAX): the seller's listing on sale or on its way there that keeps them from
@@ -2699,7 +2699,7 @@ function mineView(view) {
         l.fee_due ? h("div", null, "💳 " + T("app.my.unpaid", { fee: money(l.fee) })) : null),
       l.can_pay ? pay : null,
       // under review: the seller learns now that a published listing can be promoted (the button comes with publication)
-      l.status === "pending" && !l.can_boost ? h("p", { class: "note flat" }, T("app.boost.later")) : null,
+      l.status === "pending" && !l.can_boost ? h("p", { class: "note" }, T("app.boost.later")) : null,
       boostState(l).length ? h("div", { class: "callout" }, h("div", { class: "ttl" }, T("app.boost.on")),
         boostState(l).map((line) => h("div", null, line))) : null,
       l.can_boost ? h("button", { class: "btn", type: "button", onclick: () => go({ name: "boost", id: l.id, listing: l }) }, T("app.boost.btn")) : null,
@@ -2716,10 +2716,11 @@ function mineView(view) {
       h("div", { class: "card rows" },
         h("div", null, h("span", { class: "k" }, l.seller_name), h("span", { class: "v num" }, l.seller_phone)),
         B.user.username ? h("div", null, h("span", { class: "k" }, "Telegram"), h("span", { class: "v" }, "@" + B.user.username)) : null),
-      h("h2", null, "🔒 " + T("app.my.private")),
+      // what only the admin sees: the section only when there is something in it
+      l.promo_code || l.has_screenshot ? [h("h2", null, "🔒 " + T("app.my.private")),
       h("div", { class: "card rows" },
         l.promo_code ? h("div", null, h("span", { class: "k" }, T("app.f.code")), h("span", { class: "v num" }, l.promo_code)) : null,
-        l.has_screenshot ? h("div", null, h("span", { class: "k" }, T("app.my.shot_yes"))) : null),
+        l.has_screenshot ? h("div", null, h("span", { class: "k" }, T("app.my.shot_yes"))) : null)] : null,
       h("div", { class: "stack mt-lg" },
         l.can_edit ? h("button", { class: "btn", type: "button", onclick: () => go({ name: "edit", listing: l }) }, T("app.my.edit")) : null,
         l.can_sold ? act("app.my.sold", "app.my.sold_q", "sold", "app.my.sold_done") : null,
@@ -2857,6 +2858,7 @@ async function start() {
   else if (linked > 0) S.stack = [{ name: "listing", id: linked }];
   else if (query.get("alerts")) S.stack = [{ name: "alerts" }];
   else if (query.get("nutrition")) S.stack = [{ name: "nutrition" }];  // a link to the «Питание» section
+  else if (query.get("nprog")) S.stack = [{ name: "nutrition" }, { name: "nprog", code: query.get("nprog") }];  // one program (repass.uz)
   else if (Number(query.get("norder")) > 0) S.stack = [{ name: "norder", id: Number(query.get("norder")) }];  // the bot: an order
   else if (query.get("nstats") && B.is_admin) S.stack = [{ name: "nstats" }];  // the bot's «Open the statistics»
   render();

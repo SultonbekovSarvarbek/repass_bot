@@ -92,6 +92,7 @@ SESSION_DAYS = 30  # a website session: then the user signs in with Telegram aga
 LOGIN_FIELDS = frozenset({"id", "first_name", "last_name", "username", "photo_url", "auth_date", "hash"})
 SCREENSHOT_MAX_BYTES = 10 * 1024 * 1024
 MY_LIMIT = 100
+PUBLIC_CATALOG_MAX = 60  # the landing page shows at most this many listings
 CATALOG_PAGE_MAX = 50
 # Texts the page needs, by key prefix. Everything else stays on the server.
 CLIENT_TEXT_PREFIXES = ("app.", "city.", "status.", "offer.state.", "offer.status.", "safe.state.", "safe.status.", "nutr.")
@@ -268,6 +269,10 @@ class WebApp:
         r.add_static("/food", STATIC_DIR / "nutrition")  # «Питание»: a photo of each program's day, for illustration
         r.add_get("/offer", self.legal)  # opened in the browser: no Telegram login needed
         r.add_get("/terms", self.legal)
+        # The landing page (repass.uz) shows the catalog and the meal programs read only, every action in the bot:
+        # no login, only what any buyer sees in the list (no contacts, no screenshots, no seller's text)
+        r.add_get("/public/catalog", self.public_catalog)
+        r.add_get("/public/nutrition", self.public_nutrition)
         r.add_get("/auth/bot", self.auth_bot)  # the website's sign-in: no session yet
         r.add_post("/auth/telegram", self.auth_telegram)
         r.add_get("/api/bootstrap", self.bootstrap)
@@ -567,6 +572,36 @@ class WebApp:
             "pay": pay,
             "cities": [{"code": code, "count": n} for code, n in cities],
             "clubs": [{"code": code, "count": n} for code, n in clubs],
+        })
+
+    # ------------------------------------------------------------------ the landing page, read only
+    @staticmethod
+    def _public(data: dict[str, Any]) -> web.Response:
+        """Public data for another site: anyone may read it (CORS), a minute in a cache."""
+        return web.json_response(data, headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60"})
+
+    async def public_catalog(self, request: web.Request) -> web.Response:
+        """The catalog as repass.uz shows it: the VIP ones first, then the list; a click opens the listing in the bot."""
+        rows, total = await self.repo.catalog(None, PUBLIC_CATALOG_MAX, 0)
+        vip = await self.repo.catalog_vip()
+        seen = {r["id"] for r in vip}
+
+        def view(r: dict[str, Any]) -> dict[str, Any]:
+            v = public_view(r, self.repo)
+            v.pop("description", None)  # the seller's own words stay in the bot
+            return v
+        return self._public({"items": [view(r) for r in vip] + [view(r) for r in rows if r["id"] not in seen],
+                             "total": total})
+
+    async def public_nutrition(self, request: web.Request) -> web.Response:
+        """The meal programs with their usual prices (never the A/B test's): names and words in Russian, as the site is."""
+        t = lambda key: self.i18n.t("ru", key)  # noqa: E731
+        return self._public({
+            "programs": [{"code": p.code, "name": t(f"nutr.p.{p.code}.name"), "desc": t(f"nutr.p.{p.code}.desc"),
+                          "kcal": p.kcal, "meals": p.meals, "per_day": p.price_per_day,
+                          "prices": {str(d): nutr.price(p, d) for d in nutr.DAYS}} for p in nutr.PROGRAMS.values()],
+            "days": [{"days": d, "discount": pct} for d, pct in nutr.DAYS.items()],
+            "trial_discount": nutr.TRIAL_DISCOUNT,
         })
 
     # ------------------------------------------------------------------ alerts
