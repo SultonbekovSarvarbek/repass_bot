@@ -69,3 +69,8 @@ class SafeCb(CallbackData, prefix="sd"):
     # new | new!: ``id`` is a listing; open | acc | dec | quit | quit!: a safe deal
     a: str
     id: int = 0
+
+
+class NutrCb(CallbackData, prefix="nu"):
+    a: str        # off: turn «Питание»'s auto-renewal off
+    id: int = 0   # the order

@@ -404,6 +404,15 @@ CREATE TABLE IF NOT EXISTS nutrition_ab (
     variant    TEXT NOT NULL,      -- a | b
     created_at TEXT NOT NULL
 );
+-- «Питание»'s auto-renewal: the person's card, saved at Payme (its Subscribe API). Only Payme's token and the
+-- masked number are kept here, never the card's data. One a person; removed when the person turns renewal off.
+CREATE TABLE IF NOT EXISTS nutrition_cards (
+    user_id    INTEGER PRIMARY KEY,
+    token      TEXT NOT NULL,
+    number     TEXT NOT NULL,      -- masked: 860006******6311
+    expire     TEXT NOT NULL,      -- 03/99
+    created_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS fit_price_checks (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -508,9 +517,17 @@ class Repo:
         for column, kind in (("address", "TEXT NOT NULL DEFAULT ''"), ("start_date", "TEXT"), ("paid_at", "TEXT"),
                              ("paid_ref", "TEXT"), ("closed_at", "TEXT"), ("transferred", "INTEGER NOT NULL DEFAULT 0"),
                              ("lat", "REAL"), ("lng", "REAL"),  # the point on the map
-                             ("followup_at", "TEXT")):  # a trial: when the person was asked how it was
+                             ("followup_at", "TEXT"),  # a trial: when the person was asked how it was
+                             ("trial", "INTEGER NOT NULL DEFAULT 0"),  # the trial set (once one day, now three)
+                             ("renew", "INTEGER NOT NULL DEFAULT 0"),  # auto-renewal on
+                             ("renew_of", "INTEGER"),     # the order this one renews
+                             ("renewed_to", "INTEGER"),   # the order that renews this one
+                             ("renew_off_at", "TEXT"), ("renew_off_by", "INTEGER"),  # turned off: when, by whom
+                             ("reminded_at", "TEXT")):    # told that it renews tonight
             if column not in nutr_columns:  # the demand test's requests became orders
                 await self.db.execute(f"ALTER TABLE nutrition_leads ADD COLUMN {column} {kind}")
+        if "trial" not in nutr_columns:  # the one-day trials, told apart by their days until then
+            await self.db.execute("UPDATE nutrition_leads SET trial=1 WHERE days=1 AND status!='new'")
         async with self.db.execute("PRAGMA table_info(fee_payments)") as cur:
             fee_columns = {r[1] for r in await cur.fetchall()}
         if "refunded_at" not in fee_columns:
@@ -1763,8 +1780,10 @@ class Repo:
 
     async def add_nutrition_lead(self, user_id: int, lead: dict[str, Any]) -> dict[str, Any]:
         cols = ("program", "days", "price_per_day", "total", "name", "phone", "district", "delivery_time",
-                "allergies", "payment_pref", "variant", "lang", "source", "address", "start_date", "status", "lat", "lng")
-        lead = {"address": "", "start_date": None, "status": "new", "lat": None, "lng": None, **lead}
+                "allergies", "payment_pref", "variant", "lang", "source", "address", "start_date", "status", "lat", "lng",
+                "trial", "renew", "renew_of")
+        lead = {"address": "", "start_date": None, "status": "new", "lat": None, "lng": None, "trial": 0, "renew": 0,
+                "renew_of": None, **lead}
         async with self.tx():
             cur = await self.db.execute(
                 f"INSERT INTO nutrition_leads(user_id, {', '.join(cols)}, created_at) VALUES ({', '.join('?' * (len(cols) + 2))})",
@@ -1779,13 +1798,77 @@ class Repo:
         """Has this person a trial set already (one waiting for the money, paid, or refunded)?"""
         marks = ",".join("?" * len(nutr.TRIAL_TAKEN))
         return bool(await self._scalar(
-            f"SELECT COUNT(*) FROM nutrition_leads WHERE user_id=? AND days=? AND status IN ({marks})",
-            (user_id, nutr.TRIAL_DAYS, *nutr.TRIAL_TAKEN)))
+            f"SELECT COUNT(*) FROM nutrition_leads WHERE user_id=? AND trial=1 AND status IN ({marks})",
+            (user_id, *nutr.TRIAL_TAKEN)))
 
     async def nutrition_trials_to_follow(self) -> list[dict[str, Any]]:
-        """Paid trial sets nobody has asked about yet (whether their day has come is the caller's to see)."""
-        return await self._all("SELECT * FROM nutrition_leads WHERE days=? AND status='active' AND followup_at IS NULL",
-                               (nutr.TRIAL_DAYS,))
+        """Paid trial sets nobody has asked about yet, not renewing (whether their days are over is the caller's
+        to see)."""
+        return await self._all("SELECT * FROM nutrition_leads WHERE trial=1 AND status='active' AND followup_at IS NULL "
+                               "AND renew=0 AND renewed_to IS NULL")
+
+    # ------------------------------------------------------------------ nutrition: auto-renewal
+    async def nutrition_renewing(self) -> list[dict[str, Any]]:
+        """Paid orders with auto-renewal on and no next order yet (whether their last day has come is the
+        caller's to see)."""
+        return await self._all("SELECT * FROM nutrition_leads WHERE renew=1 AND status='active' AND renewed_to IS NULL")
+
+    async def nutrition_set_renew(self, order_id: int, on: bool, by: int | None = None) -> dict[str, Any] | None:
+        """Auto-renewal on or off (off: from whom, the person or an admin). None: the order is renewed already."""
+        async with self.tx():
+            cur = await self.db.execute(
+                "UPDATE nutrition_leads SET renew=?, renew_off_at=?, renew_off_by=? WHERE id=? AND renewed_to IS NULL",
+                (int(on), None if on else now_iso(), None if on else by, order_id))
+            return await self.nutrition_order(order_id) if cur.rowcount else None
+
+    async def nutrition_reminded(self, order_id: int) -> None:
+        await self.db.execute("UPDATE nutrition_leads SET reminded_at=? WHERE id=?", (now_iso(), order_id))
+        await self.db.commit()
+
+    async def nutrition_renewal(self, order: dict[str, Any], days: int, per_day: int, total: int,
+                                start: date) -> dict[str, Any] | None:
+        """The order that renews ``order``: the same program, person, address and time, ``days`` from ``start``,
+        waiting for its money, renewing in turn. None: ``order`` is renewed already, or renewal was turned off."""
+        cols = ("program", "days", "price_per_day", "total", "name", "phone", "district", "delivery_time", "allergies",
+                "payment_pref", "variant", "lang", "source", "address", "start_date", "status", "lat", "lng",
+                "trial", "renew", "renew_of")
+        values = {**{c: order[c] for c in cols if c in order}, "days": days, "price_per_day": per_day, "total": total,
+                  "payment_pref": "payme", "start_date": start.isoformat(), "status": nutr.UNPAID, "trial": 0,
+                  "renew": 1, "renew_of": order["id"]}
+        async with self.tx():
+            fresh = await self.nutrition_order(order["id"])
+            if not fresh or not fresh["renew"] or fresh["renewed_to"]:
+                return None
+            cur = await self.db.execute(
+                f"INSERT INTO nutrition_leads(user_id, {', '.join(cols)}, created_at) VALUES ({', '.join('?' * (len(cols) + 2))})",
+                (order["user_id"], *(values[c] for c in cols), now_iso()))
+            await self.db.execute("UPDATE nutrition_leads SET renewed_to=? WHERE id=?", (cur.lastrowid, order["id"]))
+            return await self._one("SELECT * FROM nutrition_leads WHERE id=?", (cur.lastrowid,))
+
+    async def nutrition_card(self, user_id: int) -> dict[str, Any] | None:
+        return await self._one("SELECT * FROM nutrition_cards WHERE user_id=?", (user_id,))
+
+    async def save_nutrition_card(self, user_id: int, token: str, number: str, expire: str) -> None:
+        await self.db.execute(
+            """INSERT INTO nutrition_cards(user_id, token, number, expire, created_at) VALUES (?,?,?,?,?)
+               ON CONFLICT(user_id) DO UPDATE SET token=excluded.token, number=excluded.number,
+               expire=excluded.expire, created_at=excluded.created_at""",
+            (user_id, token, number, expire, now_iso()))
+        await self.db.commit()
+
+    async def drop_nutrition_card(self, user_id: int) -> dict[str, Any] | None:
+        """The card forgotten; returns it (its token is to be removed at Payme too)."""
+        card = await self.nutrition_card(user_id)
+        if card:
+            await self.db.execute("DELETE FROM nutrition_cards WHERE user_id=?", (user_id,))
+            await self.db.commit()
+        return card
+
+    async def nutrition_renews_any(self, user_id: int) -> bool:
+        """Has the person an order that will still renew (paid or waiting for its money)?"""
+        return bool(await self._scalar(
+            "SELECT 1 FROM nutrition_leads WHERE user_id=? AND renew=1 AND renewed_to IS NULL "
+            "AND status IN ('unpaid', 'active')", (user_id,)))
 
     async def nutrition_followed(self, order_id: int) -> None:
         await self.db.execute("UPDATE nutrition_leads SET followup_at=? WHERE id=?",
@@ -1811,7 +1894,9 @@ class Repo:
         if not order or order["status"] not in ("unpaid", "nasiya"):
             return None
         start = order["start_date"]
-        if not start or date.fromisoformat(start) < earliest:
+        if order["renew_of"] and ref.startswith("subscribe:") and start and date.fromisoformat(start) > nutr.local_now().date():
+            pass  # a renewal charged from the card at the cut-off of the day before its start: no gap in the delivery
+        elif not start or date.fromisoformat(start) < earliest:
             start = earliest.isoformat()
         await self.db.execute("UPDATE nutrition_leads SET status='active', paid_at=?, paid_ref=?, start_date=? WHERE id=?",
                               (now_iso(), ref, start, order_id))

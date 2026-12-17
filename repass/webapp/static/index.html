@@ -378,8 +378,8 @@ a.btn { text-decoration: none; }
   box-shadow: inset 0 0 0 1.5px var(--line); }
 .paybox button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
 .paybox b { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.paybox .plogo { flex: none; height: 26px; padding: 4px 8px; border-radius: var(--r-sm); background: #fff; }
-.paybox .plogo img { display: block; height: 20px; width: auto; }
+.paybox .plogo, .payme-note .plogo { flex: none; height: 26px; padding: 4px 8px; border-radius: var(--r-sm); background: #fff; }
+.paybox .plogo img, .payme-note .plogo img { display: block; height: 20px; width: auto; }
 .paybox .plogo img[alt="Uzum Nasiya"] { height: 22px; margin: -1px 0; }
 /* the delivery point: the map moves under a pin fixed in its middle */
 .lmapwrap { position: relative; height: 230px; margin-top: 6px; border-radius: var(--r-md); overflow: hidden; background: var(--page);
@@ -431,6 +431,12 @@ a.btn { text-decoration: none; }
 .np-perks li { display: flex; align-items: center; gap: 8px; }
 .np-perks svg { width: 17px; height: 17px; flex: none; color: var(--pc); }
 .np-body .btn { margin-top: auto; }
+/* auto-renewal: the tick in the order's form, the block on the order's page, Payme's note under the card form */
+.renew-row .check { align-items: flex-start; padding: 0; }
+.renew-row .check span { display: flex; flex-direction: column; gap: var(--sp-1); }
+.renew-card.on { box-shadow: inset 0 0 0 2px var(--green); }
+.payme-note { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--gap); }
+.payme-note small { color: var(--hint); font-size: var(--fs-xs); line-height: 1.35; }
 /* the trial set under «Выбрать»: a quiet link-like button, the price in it */
 .np-trial { display: block; width: 100%; margin-top: 8px; padding: 8px 4px; font-size: var(--fs-md); font-weight: 600; color: var(--mark); text-align: center; }
 .nutr-item { display: block; width: 100%; padding: 0; overflow: hidden; text-align: left; }
@@ -1497,6 +1503,7 @@ function myNutrSub(o, count) {
         h("div", { class: "t" }, T(o.trial ? "app.nutr.trial" : "app.nutr.my_tile") + " · " + nutrName(o.program)),
         h("div", { class: "s" }, ostBadge(o.status), " " + when),
         o.freezes.length ? h("div", { class: "s" }, T("app.nutr.sub_frozen", { list: o.freezes.map((x) => nDay(x.from) + "–" + nDay(x.to)).join(", ") })) : null,
+        o.renew && o.status === "active" && o.end ? h("div", { class: "s" }, "🔁 " + T("app.nutr.sub_renews", { date: nDay(o.end), total: money(o.renew_total) })) : null,
         pending),
       h("span", { class: "go", "aria-hidden": "true" }, "›")),
     acts.length ? h("div", { class: "acts" }, acts) : null,
@@ -1505,7 +1512,7 @@ function myNutrSub(o, count) {
 const nutrName = (code) => T("nutr.p." + code + ".name");
 // «Подписка №12» or «Пробный день №12»
 const orderName = (o) => T(o.trial ? "app.nutr.trial_n" : "app.nutr.order_n", { id: o.id });
-// The trial set (one day, the day's price less a little, once a person): may this person take it now?
+// The trial (three days for one low price, once a person): may this person take it now?
 const trialOpen = () => S.nutr && S.nutr.trial && !S.nutr.trial.taken;
 function startTrial(p) {
   api("POST", "nutrition/event", { event: "clicked", program: p.code, days: S.nutr.trial.days }).catch(() => {});
@@ -1668,7 +1675,8 @@ function nprogView(view, rev) {
     h("button", { class: "btn mt-lg", type: "button", onclick: order }, T("app.nutr.order")),
     trialOpen() && p.trial ? h("button", { class: "btn ghost mt", type: "button", onclick: () => startTrial(p) },
       T("app.nutr.trial_btn", { total: money(p.trial.total) })) : null,
-    trialOpen() && p.trial ? h("p", { class: "note center" }, T("app.nutr.trial_note", { discount: S.nutr.trial.discount })) : null,
+    trialOpen() && p.trial ? h("p", { class: "note center" }, T("app.nutr.trial_note", { days: S.nutr.trial.days,
+      renew_days: S.nutr.renew.days, renew_total: money(p.prices[S.nutr.renew.days].total) })) : null,
   ];
 }
 
@@ -1799,12 +1807,20 @@ function nleadView(view, rev) {
   };
   fields.delivery_time.error = fields.delivery_time.lastChild;
   fields.payment_pref.error = fields.payment_pref.lastChild;
+  // Auto-renewal: on for the trial (that is the offer), a choice for the rest; what comes next and how to stop it
+  if (f.renew === undefined) f.renew = trial;
+  const next = p.prices[S.nutr.renew.days];
+  const renew = h("input", { type: "checkbox", checked: f.renew });
+  renew.addEventListener("change", () => { f.renew = renew.checked; });
+  const renewRow = h("div", { class: "renew-row" }, h("label", { class: "check" }, renew, h("span", null, h("b", null, T("app.nutr.renew_tick")),
+    h("small", { class: "note under" }, T(trial ? "app.nutr.renew_hint_trial" : "app.nutr.renew_hint", { days: S.nutr.renew.days,
+      total: money(next.total), program: nutrName(p.code), at: S.nutr.renew.at }), " ", T(S.nutr.cards ? "app.nutr.renew_by_card" : "app.nutr.renew_by_link")))));
   const pr = trial ? p.trial : p.prices[S.nutrDays];
   const submitLabel = () => T(f.payment_pref === "payme" && S.nutr.payme ? "app.nutr.submit_pay" : "app.nutr.submit", { total: money(pr.total) });
   const submit = (e) => busy(e.currentTarget, async () => {
     let made;
     try {
-      made = await api("POST", "nutrition/leads", { ...f, program: p.code, days });
+      made = await api("POST", "nutrition/leads", { ...f, program: p.code, days, trial });
     } catch (err) {
       if (err.field) { showFieldError(fields, err); return; }
       throw err;
@@ -1812,6 +1828,7 @@ function nleadView(view, rev) {
     haptic("success");
     S.nutr.orders = (S.nutr.orders || 0) + 1; S.my = null;  // «My membership» shows the order too
     if (trial) S.nutr.trial.taken = true;
+    if (made.order.card_needed && made.order.status === "unpaid") { replace({ name: "ncard", order: made.order }); return; }
     replace({ name: "norder", id: made.id, data: made.order });
     if (made.order.pay_url) payInvoice(made.order.pay_url);
   });
@@ -1820,9 +1837,10 @@ function nleadView(view, rev) {
   return [
     h("h1", null, T(trial ? "app.nutr.trial_title" : "app.nutr.form_title", { program: nutrName(p.code) })),
     h("p", { class: "note lead" }, trial
-      ? T("app.nutr.trial_summary", { program: nutrName(p.code), total: money(pr.total), discount: pr.discount })
+      ? T("app.nutr.trial_summary", { program: nutrName(p.code), days, total: money(pr.total), full: money(pr.full) })
       : T("app.nutr.summary", { program: nutrName(p.code), days: S.nutrDays, total: money(pr.total) })),
     h("div", { class: "card" }, Object.values(fields)),
+    h("div", { class: "card pad mt" }, renewRow),
     h("p", { class: "note mt mb" }, T("app.nutr.rules"), " ", docLink("offer", "app.nutr.offer_link"), "."),
     submitBtn,
   ];
@@ -1859,7 +1877,16 @@ function norderView(view, rev) {
   const pending = o.pending ? h("div", { class: "card st-warn" }, "⏳ " + (o.pending.kind === "freeze"
     ? T("app.nutr.pending_freeze", { start: nDay(o.pending.from), days: o.pending.days })
     : T("app.nutr.pending_transfer", { name: o.pending.name }))) : null;
-  const pay = (e) => busy(e.currentTarget, async () => { payInvoice((await api("POST", "nutrition/orders/" + o.id + "/pay")).url); });
+  const pay = (e) => busy(e.currentTarget, async () => {
+    if (o.card_needed) { go({ name: "ncard", order: o }); return; }
+    payInvoice((await api("POST", "nutrition/orders/" + o.id + "/pay")).url);
+  });
+  const setRenew = (on) => (e) => busy(e.currentTarget, async () => {
+    if (!on && !(await ask(T("app.nutr.renew_off_ask", { end: o.end ? nDay(o.end) : "—" })))) return;
+    view.data = (await api("POST", "nutrition/orders/" + o.id + "/renew", { on })).order;
+    S.my = null;
+    toast(T(on ? "app.nutr.renew_on_done" : "app.nutr.renew_off_done")); render();
+  });
   const cancel = (e) => busy(e.currentTarget, async () => {
     if (!(await ask(T("app.nutr.cancel_ask")))) return;
     view.data = (await api("POST", "nutrition/orders/" + o.id + "/cancel")).order;
@@ -1879,6 +1906,7 @@ function norderView(view, rev) {
       h("div", { class: "total" }, nDates(o)), ostBadge(o.status)),
     h("p", { class: "note mb" }, status),
     pending,
+    renewCard(o, setRenew),
     h("h2", null, T("app.nutr.delivery")),
     h("div", { class: "card ord-lines" },
       line(T("app.nutr.f.name"), o.name), line(T("app.nutr.f.phone"), o.phone),
@@ -1894,6 +1922,108 @@ function norderView(view, rev) {
     h("div", { class: "stack-btns" }, buttons),
   ];
 }
+
+// The subscription under an order: renews tonight / on its last day for N сум from the card (or by a link), with
+// «Отключить»; off: «Включить» while it still may be; renewed: which order goes on.
+function renewCard(o, setRenew) {
+  if (o.renewed_to) return h("button", { class: "card pad tap renew-card", type: "button", onclick: () => go({ name: "norder", id: o.renewed_to }) },
+    h("div", null, "🔁 " + T("app.nutr.renewed_to", { id: o.renewed_to })), h("div", { class: "note under" }, T("app.nutr.renewed_to_sub")));
+  if (o.renew && (o.status === "active" || o.status === "unpaid")) {
+    const when = o.status === "active" && o.end ? T("app.nutr.renew_when", { date: nDay(o.end, true), at: o.renew_at }) : T("app.nutr.renew_after");
+    return h("div", { class: "card pad renew-card on" },
+      h("div", { class: "ttl" }, "🔁 " + T("app.nutr.renew_on")),
+      h("p", { class: "note under" }, when + " " + T("app.nutr.renew_what", { days: o.renew_days, total: money(o.renew_total) }) + " " +
+        (o.card ? T("app.nutr.renew_card", { card: o.card.slice(-4) }) : T(o.card_needed ? "app.nutr.renew_no_card" : "app.nutr.renew_link"))),
+      o.card_needed && o.status === "active" ? h("button", { class: "btn mt", type: "button", onclick: () => go({ name: "ncard", order: o }) }, T("app.nutr.card_add")) : null,
+      o.status === "active" ? h("button", { class: "btn ghost mt", type: "button", onclick: setRenew(false) }, T("app.nutr.renew_off_btn")) : null,
+      o.status === "active" ? h("p", { class: "note under" }, T("app.nutr.renew_off_note")) : null);
+  }
+  if (o.can_renew) return h("div", { class: "card pad renew-card" },
+    h("div", { class: "ttl" }, "🔁 " + T("app.nutr.renew_offd")),
+    h("p", { class: "note under" }, T("app.nutr.renew_offer", { days: o.renew_days, total: money(o.renew_total), date: o.end ? nDay(o.end) : "—" })),
+    h("button", { class: "btn ghost mt", type: "button", onclick: setRenew(true) }, T("app.nutr.renew_on_btn")));
+  return null;
+}
+
+// The card for auto-renewal, saved at Payme: its number goes from here straight to Payme (cards.create with the
+// desk's id), Payme sends a code by SMS (cards.get_verify_code, cards.verify), and the server gets Payme's token
+// only — it checks it, keeps it, and pays the order with it. Payme's rules for the form: its logo, its offer, no
+// «name» on the fields and no form «action».
+async function paymeCards(method, params) {
+  const c = S.nutr.cards;
+  let r;
+  try {
+    r = await fetch(c.url, { method: "POST", headers: { "X-Auth": c.id, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: Date.now(), method, params }) });
+  } catch (e) { throw new Error(T("app.nutr.card_offline")); }
+  const data = await r.json().catch(() => ({}));
+  if (data.error) {
+    const m = data.error.message;
+    throw new Error((m && typeof m === "object" ? (m[B.lang] || m.ru || m.en) : m) || T("app.nutr.card_failed"));
+  }
+  if (!data.result) throw new Error(T("app.nutr.card_failed"));
+  return data.result;
+}
+function ncardView(view, rev) {
+  if (needNutr(rev)) return [skeletonRows(1)];
+  const o = view.order;
+  if (!S.nutr.cards) return [h("h1", null, T("app.nutr.card_title")), h("p", { class: "note" }, T("app.nutr.err.no_cards"))];
+  const st = view.st = view.st || { step: "card", number: "", expire: "", code: "" };
+  const digits = (v) => v.replace(/\D/g, "");
+  const number = h("input", { type: "text", inputMode: "numeric", autocomplete: "cc-number", placeholder: "8600 0000 0000 0000", maxLength: 19, value: st.number });
+  number.addEventListener("input", () => { const d = digits(number.value).slice(0, 16); number.value = d.replace(/(\d{4})(?=\d)/g, "$1 "); st.number = number.value; });
+  const expire = h("input", { type: "text", inputMode: "numeric", autocomplete: "cc-exp", placeholder: T("app.nutr.card_expire_ph"), maxLength: 5, value: st.expire });
+  expire.addEventListener("input", () => { const d = digits(expire.value).slice(0, 4); expire.value = d.length > 2 ? d.slice(0, 2) + "/" + d.slice(2) : d; st.expire = expire.value; });
+  const code = h("input", { type: "text", inputMode: "numeric", autocomplete: "one-time-code", maxLength: 6, value: st.code });
+  code.addEventListener("input", () => { code.value = digits(code.value).slice(0, 6); st.code = code.value; });
+  const fields = { number: field(T("app.nutr.card_number"), number), expire: field(T("app.nutr.card_expire"), expire), code: field(T("app.nutr.card_code"), code) };
+  const pays = o.status === "unpaid";
+  const sendCode = (e) => busy(e.currentTarget, async () => {
+    const n = digits(st.number), x = digits(st.expire);
+    if (n.length !== 16) { setError(fields.number, T("app.nutr.card_bad_number")); return; }
+    if (x.length !== 4 || +x.slice(0, 2) < 1 || +x.slice(0, 2) > 12) { setError(fields.expire, T("app.nutr.card_bad_expire")); return; }
+    try {
+      const made = await paymeCards("cards.create", { card: { number: n, expire: x }, save: true });
+      st.token = made.card.token;
+      const sent = await paymeCards("cards.get_verify_code", { token: st.token });
+      st.phone = sent.phone || ""; st.step = "code";
+    } catch (err) { haptic("error"); setError(fields.number, err.message); return; }
+    render();
+  });
+  const confirm = (e) => busy(e.currentTarget, async () => {
+    if (digits(st.code).length < 4) { setError(fields.code, T("app.nutr.card_bad_code")); return; }
+    try { await paymeCards("cards.verify", { token: st.token, code: digits(st.code) }); }
+    catch (err) { haptic("error"); setError(fields.code, err.message); return; }
+    const done = (await api("POST", "nutrition/orders/" + o.id + "/card", { token: st.token })).order;
+    haptic("success"); S.my = null;
+    toast(T(pays ? "app.nutr.card_paid" : "app.nutr.card_saved"));
+    replace({ name: "norder", id: o.id, data: done });
+  });
+  // without saving a card: the order is paid on Payme's page and does not renew by itself
+  const once = pays && o.payme ? h("button", { class: "btn ghost mt", type: "button", onclick: (e) => busy(e.currentTarget, async () => {
+    if (!(await ask(T("app.nutr.card_skip_ask")))) return;
+    await api("POST", "nutrition/orders/" + o.id + "/renew", { on: false });
+    const url = (await api("POST", "nutrition/orders/" + o.id + "/pay")).url;
+    replace({ name: "norder", id: o.id });
+    payInvoice(url);
+  }) }, T("app.nutr.card_skip")) : null;
+  const payme = h("div", { class: "payme-note" }, h("span", { class: "plogo" }, h("img", { src: "/brand/payme.png", alt: "Payme" })),
+    h("small", null, T("app.nutr.card_payme"), " ", h("a", { href: "#", onclick: (e) => { e.preventDefault(); try { tg.openLink(PAYME_TERMS); } catch (x) { window.open(PAYME_TERMS, "_blank"); } } },
+      T("app.nutr.card_payme_offer")), ". Powered by Payme"));
+  return [
+    h("h1", null, T("app.nutr.card_title")),
+    h("p", { class: "note lead" }, pays ? T("app.nutr.card_lead_pay", { total: money(o.total), days: o.renew_days, renew_total: money(o.renew_total) })
+      : T("app.nutr.card_lead", { days: o.renew_days, total: money(o.renew_total) })),
+    st.step === "card"
+      ? [h("div", { class: "card" }, fields.number, fields.expire), payme,
+         h("button", { class: "btn mt", type: "button", onclick: sendCode }, T("app.nutr.card_send_code"))]
+      : [h("p", { class: "note" }, T("app.nutr.card_code_sent", { phone: st.phone || "—" })), h("div", { class: "card" }, fields.code), payme,
+         h("button", { class: "btn mt", type: "button", onclick: confirm }, pays ? T("app.nutr.card_pay", { total: money(o.total) }) : T("app.nutr.card_save")),
+         h("button", { class: "btn ghost mt", type: "button", onclick: () => { st.step = "card"; st.code = ""; render(); } }, T("app.nutr.card_other"))],
+    once,
+  ].flat();
+}
+const PAYME_TERMS = "https://cdn.payme.uz/terms/main.html";
 
 function nfreezeView(view, rev) {
   const o = view.order;
@@ -2823,7 +2953,7 @@ function moreView() {
 }
 function logout() { setSession(null); S.my = null; S.offers = null; S.deals = null; S.draft = null; S.stack = []; S.tab = "catalog"; login(); }
 
-const VIEWS = { deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, boost: boostView, pay: payView, more: moreView, alerts: alertsView,
+const VIEWS = { ncard: ncardView, deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, boost: boostView, pay: payView, more: moreView, alerts: alertsView,
   nutrition: nutritionView, nprog: nprogView, nlead: nleadView, norders: nordersView, norder: norderView, nfreeze: nfreezeView,
   ntransfer: ntransferView, nstats: nstatsView };
 

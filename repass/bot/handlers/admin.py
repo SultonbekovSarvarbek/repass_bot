@@ -25,8 +25,9 @@ from ..offers import listing_line
 from ..safe import announce as announce_safe, money as deal_money
 from ..middlewares import IsAdmin
 from ..notify import Notifier
-from ..nutrition import (announce_change_decided, announce_order_paid, change_note, fmt_day, order_confirm_kb, leads_csv,
-                         order_note, order_state, render_nutrition, render_orders, render_people, render_tomorrow)
+from ..nutrition import (announce_change_decided, announce_order_paid, announce_renew_off, change_note, fmt_day,
+                         leads_csv, order_confirm_kb, order_note, order_state, render_nutrition, render_orders,
+                         render_people, render_tomorrow, renew_off)
 from ... import nutrition as nutr
 from ..payments import announce_paid
 from ..ui import (
@@ -444,6 +445,19 @@ async def _nutrition_action(call: CallbackQuery, ctx: Ctx, notifier: Notifier, a
     if a == "no":
         await call.answer()
         await _show(call, *order_note(ctx, order, user, await order_state(ctx, order)))
+    elif a == "nren":  # the person asked the operator: auto-renewal off (asked once more)
+        await call.answer()
+        text, _ = order_note(ctx, order, user, await order_state(ctx, order))
+        await _show(call, text + "\n\n" + ctx.t("admin.nutr.ask_renew_off"), order_confirm_kb(ctx, a, order["id"]))
+    elif a == "nren!":
+        done = await renew_off(notifier, ctx, order, ctx.user_id)
+        if done is None:
+            await call.answer(ctx.t("admin.nutr.answered"), show_alert=True)
+        else:
+            await call.answer(ctx.t("admin.nutr.done"))
+            await announce_renew_off(notifier, ctx, done, by_admin=True)
+            order = done
+        await _show(call, *order_note(ctx, order, user, await order_state(ctx, order)))
     elif a in ("nopay", "nocan"):  # asked once more: money and cancelling are not undone
         await call.answer()
         text, _ = order_note(ctx, order, user, await order_state(ctx, order))
@@ -517,7 +531,7 @@ async def on_admin(call: CallbackQuery, callback_data: AdmCb, state: FSMContext,
             data, name = await leads_csv(ctx, extra)
             await call.message.answer_document(BufferedInputFile(data, filename=name),
                                                caption=ctx.t("admin.nutr.csv_caption"))
-        elif a in ("no", "nopay", "nopay!", "nocan", "nocan!", "nch", "nords", "ntmr"):
+        elif a in ("no", "nopay", "nopay!", "nocan", "nocan!", "nren", "nren!", "nch", "nords", "ntmr"):
             await _nutrition_action(call, ctx, notifier, a, oid, page, extra)
         elif a == "sdtaps":
             await call.answer()

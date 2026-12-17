@@ -7,6 +7,11 @@ demand test stay there with the status ``new``) is delivered every day from its 
 frozen (its days move to the end) and given to another person once; the admins confirm both.
 The funnel (``nutrition_events``) still counts every step, now up to the payment.
 
+The trial: three days of any program for one price (``TRIAL_DAYS``, ``TRIAL_PRICE``), once a person. Auto-renewal
+(``renew`` on the order; on by default for the trial): on the last day the person is reminded (``REMIND_AT``), at
+``RENEW_AT`` the next ``RENEW_DAYS`` of the same program are ordered from the day after — paid from the card saved
+at Payme (``payme_subscribe``) or by a link. Turning it off stops the next periods only; the paid days go on.
+
 Assumption: the programs live here, in code (like ``clubs.py``), not in a table: four of them, the prices
 change with a deploy. Their texts are in the locales (``nutr.p.<code>.*``).
 """
@@ -35,11 +40,21 @@ PROGRAMS: dict[str, Program] = {p.code: p for p in (
 # How many days, and the discount for them (percent).
 DAYS: dict[int, int] = {3: 0, 7: 5, 14: 10}
 
-# The trial set: one day of any program, to taste it before a subscription. One a person (the cancelled ones
-# aside), paid at once (no instalments), no freeze or change of hands; the day's price less TRIAL_DISCOUNT.
-TRIAL_DAYS = 1
-TRIAL_DISCOUNT = 10
+# The trial: three days of any program for one low price, to taste it before a subscription. One a person (the
+# cancelled ones aside), paid at once, no freeze or change of hands. Orders are marked ``trial`` (the old one-day
+# trials too): three days are also an ordinary term, so the days alone do not tell.
+TRIAL_DAYS = 3
+TRIAL_PRICE = 99_000  # сум, whatever the program and the price group
 TRIAL_TAKEN = ("unpaid", "nasiya", "active", "refunded")  # these trials count as taken: no second one
+
+# Auto-renewal: an order with ``renew`` on gets a new one when its last day comes — RENEW_DAYS of the same
+# program, delivery and address, from the next day, at the price of those days (with their discount). The person
+# hears of it at REMIND_AT on that last day and may turn it off until RENEW_AT (the cut-off for tomorrow), when
+# the saved card is charged (Payme's Subscribe API) — or, without a card, a payment link is sent. Turning it off
+# stops the next periods only: the days paid for are delivered to their end and not returned.
+RENEW_DAYS = 7
+REMIND_AT = (12, 0)
+RENEW_AT = (20, 0)
 
 # The optional price test: group «b» sees every price this much lower (NUTRITION_AB=1 in .env).
 AB_DISCOUNT = 10
@@ -89,7 +104,7 @@ CLIENT_EVENTS = {"viewed": E_VIEWED, "clicked": E_CLICKED}
 
 
 def is_trial(order: dict) -> bool:
-    return order["days"] == TRIAL_DAYS
+    return bool(order.get("trial"))
 
 
 def round_k(value: float) -> int:
@@ -103,9 +118,16 @@ def price(program: Program, days: int, variant: str = "a") -> dict[str, int]:
     if variant == "b":
         per_day = round_k(per_day * (100 - AB_DISCOUNT) / 100)
     full = per_day * days
-    discount = TRIAL_DISCOUNT if days == TRIAL_DAYS else DAYS[days]
+    discount = DAYS[days]
     total = round_k(full * (100 - discount) / 100)
     return {"per_day": per_day, "full": full, "discount": discount, "total": total}
+
+
+def trial_price(program: Program, variant: str = "a") -> dict[str, int]:
+    """The trial: TRIAL_DAYS for TRIAL_PRICE; «full» is what those days cost at the ordinary price."""
+    full = price(program, TRIAL_DAYS, variant)["full"]
+    return {"per_day": round_k(TRIAL_PRICE / TRIAL_DAYS), "full": full,
+            "discount": max(0, round((full - TRIAL_PRICE) * 100 / full)), "total": TRIAL_PRICE}
 
 
 # ------------------------------------------------------------------ days
@@ -178,7 +200,23 @@ def order_state(order: dict, changes: list[dict], now: datetime | None = None) -
         "can_freeze": status == ACTIVE and bool(left) and not pending and not is_trial(order),
         "can_transfer": status == ACTIVE and not order.get("transferred") and bool(left) and not pending
                         and not is_trial(order),
+        # auto-renewal: on, and not renewed yet (the next order not made); it may be turned on or off until RENEW_AT
+        # of the last day
+        "renew": bool(order.get("renew")) and status == ACTIVE and not order.get("renewed_to"),
+        "can_renew": status == ACTIVE and not order.get("renewed_to") and bool(dates)
+                     and not renew_closed(dates[-1], now),
     }
+
+
+def renew_closed(last: date, now: datetime | None = None) -> bool:
+    """Past RENEW_AT of the order's last day: the next period is decided."""
+    t = local_now(now)
+    return t.date() > last or (t.date() == last and (t.hour, t.minute) >= RENEW_AT)
+
+
+def renewal_start(state: dict) -> date:
+    """The first day of the order that renews this one: the day after its last."""
+    return state["end"] + timedelta(days=1)
 
 
 def freeze_problem(state: dict, start: date, days: int) -> str | None:

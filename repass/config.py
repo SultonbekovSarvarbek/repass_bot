@@ -60,6 +60,7 @@ class Config:
     nutrition_payme_ikpu: str = ""
     nutrition_payme_package_code: str = ""
     nutrition_payme_vat_percent: int = 0
+    nutrition_subscribe: bool = False  # Payme's Subscribe API is on for «Питание»'s desk: cards are saved and charged
     # Until Payme works: the seller pays the operator by hand, an admin presses «Payment received».
     # Takes over from Payme and Telegram Payments while it is on.
     fee_manual: bool = False
@@ -81,6 +82,11 @@ class Config:
     @property
     def nutrition_payme_enabled(self) -> bool:
         return bool(self.nutrition_payme_merchant_id and self.nutrition_payme_key)
+
+    @property
+    def nutrition_cards_enabled(self) -> bool:
+        """Auto-renewal charges a saved card; without it the person gets a payment link instead."""
+        return self.nutrition_subscribe and self.nutrition_payme_enabled
 
     @property
     def payments_on(self) -> bool:
@@ -180,6 +186,7 @@ def load_config() -> Config:
         nutrition_payme_ikpu=os.getenv("NUTRITION_PAYME_IKPU", "").strip(),
         nutrition_payme_package_code=os.getenv("NUTRITION_PAYME_PACKAGE_CODE", "").strip(),
         nutrition_payme_vat_percent=int(os.getenv("NUTRITION_PAYME_VAT_PERCENT", "0") or 0),
+        nutrition_subscribe=os.getenv("NUTRITION_SUBSCRIBE", "").strip().lower() in ("1", "true", "yes", "on"),
         fee_manual=os.getenv("FEE_MANUAL", "").strip().lower() in ("1", "true", "yes", "on"),
         **{f"legal_{k}": os.getenv(f"LEGAL_{k.upper()}", "").strip()
            for k in ("name", "inn", "address", "bank", "account", "mfo", "phone", "email", "date")},

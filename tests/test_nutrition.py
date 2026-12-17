@@ -233,7 +233,7 @@ async def test_statistics_page_is_for_admins_only(h, api):
     assert [(s["people"], s["times"]) for s in data["steps"]] == [(2, 2), (1, 1), (0, 0), (1, 1), (0, 0)]
     assert data["leads_total"] == 1
     assert {p["code"]: (p["viewed"], p["leads"]) for p in data["programs"]}["sport"] == (1, 1)
-    assert [p["n"] for p in data["payments"]] == [1] and [x["n"] for x in data["days"]] == [0, 0, 0, 1]
+    assert [p["n"] for p in data["payments"]] == [1] and [x["n"] for x in data["days"]] == [0, 0, 1]
     assert data["people"]["total"] == 2 and data["people"]["items"][0]["user_id"] == 1  # the latest first
     assert data["people"]["items"][0]["programs"] == ["sport"] and data["people"]["items"][0]["username"] == "user1"
     lead_row, = data["leads"]

@@ -42,6 +42,8 @@ from ..config import Config
 from .. import nutrition as nutr
 from .. import ocr
 from ..payme import NutritionPayme, Payme, checkout_url, nutrition_desk
+from .. import payme_subscribe
+from ..payme_subscribe import API as SUBSCRIBE_API, API_TEST as SUBSCRIBE_API_TEST, SubscribeError
 from ..price_watch import PriceWatcher
 from ..money import add_fee, fmt_money, round_k
 from ..ocr import MAX_SCREENSHOTS
@@ -306,6 +308,8 @@ class WebApp:
         r.add_get("/api/nutrition/orders", self.nutrition_orders)
         r.add_get(r"/api/nutrition/orders/{id:\d+}", self.nutrition_order)
         r.add_post(r"/api/nutrition/orders/{id:\d+}/{action:pay|cancel|freeze|transfer}", self.nutrition_order_action)
+        r.add_post(r"/api/nutrition/orders/{id:\d+}/card", self.nutrition_card)    # the card saved at Payme: pays
+        r.add_post(r"/api/nutrition/orders/{id:\d+}/renew", self.nutrition_renew)  # auto-renewal on / off
         r.add_get("/api/admin/nutrition", self.admin_nutrition)  # the admins' statistics page
         if self.cfg.payme_enabled:
             r.add_post("/payme", self.payme_rpc)  # Payme's own Basic auth, not initData
@@ -601,7 +605,8 @@ class WebApp:
                           "kcal": p.kcal, "meals": p.meals, "per_day": p.price_per_day,
                           "prices": {str(d): nutr.price(p, d) for d in nutr.DAYS}} for p in nutr.PROGRAMS.values()],
             "days": [{"days": d, "discount": pct} for d, pct in nutr.DAYS.items()],
-            "trial_discount": nutr.TRIAL_DISCOUNT,
+            "trial": {"days": nutr.TRIAL_DAYS, "price": nutr.TRIAL_PRICE},
+            "renew": {"days": nutr.RENEW_DAYS, "discount": nutr.DAYS[nutr.RENEW_DAYS]},
         })
 
     # ------------------------------------------------------------------ alerts
@@ -658,7 +663,8 @@ class WebApp:
         await self.repo.nutrition_event(ctx.user_id, nutr.E_OPENED, lang=ctx.lang, source=request[SOURCE], variant=variant)
         programs = [{"code": p.code, "kcal": p.kcal, "meals": p.meals,
                      "prices": {str(d): nutr.price(p, d, variant) for d in nutr.DAYS},
-                     "trial": nutr.price(p, nutr.TRIAL_DAYS, variant)} for p in nutr.PROGRAMS.values()]
+                     "trial": nutr.trial_price(p, variant)} for p in nutr.PROGRAMS.values()]
+        desk = nutrition_desk(self.cfg)
         return web.json_response({
             "programs": programs,
             "days": [{"days": d, "discount": pct} for d, pct in nutr.DAYS.items()],
@@ -668,17 +674,24 @@ class WebApp:
             "payme": self.cfg.nutrition_payme_enabled,  # «at once» opens Payme's page; without it the operator takes the money
             "starts": [d.isoformat() for d in nutr.start_choices()],
             "orders": len(await self.repo.nutrition_orders_of(ctx.user_id)),
-            # the trial set: one day to taste it, the day's price less this percent; once a person
-            "trial": {"days": nutr.TRIAL_DAYS, "discount": nutr.TRIAL_DISCOUNT,
+            # the trial: three days for one low price, once a person
+            "trial": {"days": nutr.TRIAL_DAYS, "price": nutr.TRIAL_PRICE,
                       "taken": await self.repo.nutrition_trial_taken(ctx.user_id)},
+            # auto-renewal: the next RENEW_DAYS, charged from a card saved at Payme (``cards``: the page sends the
+            # card straight to Payme with the desk's id), or paid by a link when cards are off
+            "renew": {"days": nutr.RENEW_DAYS, "discount": nutr.DAYS[nutr.RENEW_DAYS], "at": "%02d:%02d" % nutr.RENEW_AT},
+            "cards": {"url": SUBSCRIBE_API_TEST if desk.test else SUBSCRIBE_API, "id": desk.merchant_id}
+                     if self.cfg.nutrition_cards_enabled else None,
         })
 
     def _nutr_pick(self, ctx: Ctx, body: dict[str, Any]) -> tuple[nutr.Program, int]:
         program = nutr.PROGRAMS.get(body.get("program"))
         if program is None:
             raise ApiError(400, "bad_program", ctx.t("app.nutr.err.program"), "program")
+        if body.get("trial") is True:
+            return program, nutr.TRIAL_DAYS
         days = body.get("days")
-        if isinstance(days, bool) or (days not in nutr.DAYS and days != nutr.TRIAL_DAYS):
+        if isinstance(days, bool) or days not in nutr.DAYS:
             raise ApiError(400, "bad_days", ctx.t("app.nutr.err.days"), "days")
         return program, days
 
@@ -748,32 +761,43 @@ class WebApp:
             raise ApiError(400, "too_long", ctx.t("app.nutr.err.allergies", max=nutr.ALLERGIES_MAX), "allergies")
         if await self.repo.nutrition_leads_today(ctx.user_id) >= nutr.LEADS_PER_DAY:
             raise ApiError(429, "too_many", ctx.t("app.nutr.err.too_many"))
-        if days == nutr.TRIAL_DAYS:  # the trial set: paid at once, once a person
+        trial = body.get("trial") is True
+        if trial:  # the trial: paid at once, once a person
             if pay != "payme":
                 raise ApiError(400, "trial_payment", ctx.t("app.nutr.err.trial_payment"), "payment_pref")
             if await self.repo.nutrition_trial_taken(ctx.user_id):
                 raise ApiError(409, "trial_taken", ctx.t("app.nutr.err.trial_taken"))
         variant = await self._nutr_variant(request)
-        p = nutr.price(program, days, variant)
+        p = nutr.trial_price(program, variant) if trial else nutr.price(program, days, variant)
         source = request[SOURCE]
         order = await self.repo.add_nutrition_lead(ctx.user_id, {
             "program": program.code, "days": days, "price_per_day": p["per_day"], "total": p["total"], **person,
             "delivery_time": delivery, "allergies": allergies, "payment_pref": pay, "variant": variant, "lang": ctx.lang,
-            "source": source, "start_date": body["start_date"], "status": nutr.UNPAID})
+            "source": source, "start_date": body["start_date"], "status": nutr.UNPAID,
+            "trial": int(trial), "renew": int(body.get("renew") is True)})
         await self.repo.nutrition_event(ctx.user_id, nutr.E_LEAD, lang=ctx.lang, source=source, variant=variant,
                                         program=program.code, days=days, payload={"payment_pref": pay, "lead": order["id"]})
         await self.notifier.admins(ctx, lambda a: nutrition_lead_note(a, order, ctx.user))
         view = await self._order_view(ctx, order)
         return web.json_response({"ok": True, "id": order["id"], "total": p["total"], "order": view}, status=201)
 
+    async def _card_needed(self, order: dict[str, Any]) -> bool:
+        """Renews from a saved card, and none is saved: the first payment is made with the card, to save it."""
+        return (self.cfg.nutrition_cards_enabled and bool(order["renew"]) and not order["renewed_to"]
+                and order["status"] in (nutr.UNPAID, nutr.ACTIVE)
+                and not await self.repo.nutrition_card(order["user_id"]))
+
     async def _pay_url(self, ctx: Ctx, order: dict[str, Any]) -> str | None:
         if order["status"] != nutr.UNPAID or not self.cfg.nutrition_payme_enabled:
+            return None
+        if await self._card_needed(order):  # paid in the page, through the card form
             return None
         return checkout_url(self.cfg, order["id"], order["total"], ctx.lang, await bot_link(self.bot),
                             desk=nutrition_desk(self.cfg))
 
     async def _order_view(self, ctx: Ctx, order: dict[str, Any], with_url: bool = True) -> dict[str, Any]:
         changes = await self.repo.nutrition_changes(order["id"])
+        card = await self.repo.nutrition_card(order["user_id"]) if self.cfg.nutrition_cards_enabled else None
         st = nutr.order_state(order, changes)
         iso = lambda d: d.isoformat() if d else None  # noqa: E731
         pending = st["pending"]
@@ -789,6 +813,12 @@ class WebApp:
             "can_cancel": st["can_cancel"], "can_freeze": st["can_freeze"], "can_transfer": st["can_transfer"],
             "payme": self.cfg.nutrition_payme_enabled,
             "pay_url": await self._pay_url(ctx, order) if with_url else None,
+            # auto-renewal: on, what the next period costs and when it is decided; the saved card
+            "renew": st["renew"] or (bool(order["renew"]) and order["status"] == nutr.UNPAID),
+            "can_renew": st["can_renew"], "renew_days": nutr.RENEW_DAYS,
+            "renew_total": nutr_msgs.renewal_price(order)["total"], "renew_at": "%02d:%02d" % nutr.RENEW_AT,
+            "renew_of": order["renew_of"], "renewed_to": order["renewed_to"],
+            "card": (card or {}).get("number"), "card_needed": await self._card_needed(order),
         }
 
     async def _own_order(self, request: web.Request) -> dict[str, Any]:
@@ -850,6 +880,54 @@ class WebApp:
         await self.notifier.admins(ctx, lambda a: nutr_msgs.change_note(a, change, order, ctx.user))
         return web.json_response({"order": await self._order_view(ctx, order)})
 
+    async def nutrition_card(self, request: web.Request) -> web.Response:
+        """{token}: Payme's token of the card the page saved there (cards.create + cards.verify). Checked with Payme
+        and kept; an order waiting for its money is then paid with it. A refused charge leaves the order unpaid
+        (Payme's page still pays it)."""
+        ctx = request[CTX]
+        order = await self._own_order(request)
+        if not self.cfg.nutrition_cards_enabled:
+            raise ApiError(409, "no_cards", ctx.t("app.nutr.err.no_cards"))
+        token = str((await self._json(request)).get("token") or "").strip()
+        if not token or len(token) > 2000:
+            raise ApiError(400, "bad_token", ctx.t("app.nutr.err.card"))
+        api = payme_subscribe.client(self.cfg, ctx.lang)
+        try:
+            card = await api.check_card(token)
+        except SubscribeError as e:
+            raise ApiError(400, "bad_card", e.message) from None
+        if not card.verify or not card.recurrent:
+            raise ApiError(400, "bad_card", ctx.t("app.nutr.err.card_recurrent"))
+        old = await self.repo.nutrition_card(ctx.user_id)
+        await self.repo.save_nutrition_card(ctx.user_id, card.token, card.number, card.expire)
+        if old and old["token"] != card.token:
+            await api.remove_card(old["token"])
+        if order["status"] == nutr.UNPAID:
+            try:
+                rid = await api.charge(order["id"], order["total"], nutr_msgs.order_title(self.i18n.t, order), card.token)
+            except SubscribeError as e:
+                raise ApiError(402, "charge_failed", ctx.t("app.nutr.err.charge", why=e.message)) from None
+            paid = await self.repo.nutrition_pay(order["id"], f"subscribe:{rid}", nutr.earliest_day())
+            if paid:
+                await nutr_msgs.announce_order_paid(self.notifier, ctx, paid)
+        return web.json_response({"order": await self._order_view(ctx, await self.repo.nutrition_order(order["id"]))})
+
+    async def nutrition_renew(self, request: web.Request) -> web.Response:
+        """{on}: auto-renewal of the subscription this order belongs to. Off stops the next periods only."""
+        ctx = request[CTX]
+        order = await nutr_msgs.latest(ctx, await self._own_order(request))
+        on = (await self._json(request)).get("on") is True
+        if on:
+            done = await nutr_msgs.renew_on(ctx, order)
+            if done is None:
+                raise ApiError(409, "not_now", ctx.t("app.nutr.err.renew_closed"))
+        else:
+            done = await nutr_msgs.renew_off(self.notifier, ctx, order, ctx.user_id)
+            if done is None:
+                raise ApiError(409, "not_now", ctx.t("app.nutr.err.not_now"))
+            await nutr_msgs.announce_renew_off(self.notifier, ctx, done, by_admin=False)
+        return web.json_response({"order": await self._order_view(ctx, await self.repo.nutrition_order(order["id"]))})
+
     async def admin_nutrition(self, request: web.Request) -> web.Response:
         """«Питание»'s statistics for the admins' page: the funnel (people and every tap), by program, what people
         prefer, the price groups, who came (a page of people) and the latest requests. The admins' own taps are not counted."""
@@ -874,7 +952,7 @@ class WebApp:
                           "clicked": f["by_program"].get(c, {}).get(nutr.E_CLICKED, 0),
                           "leads": f["leads_by_program"].get(c, 0)} for c in nutr.PROGRAMS],
             "payments": [{"code": k, "n": sum(1 for x in leads if x["payment_pref"] == k)} for k in nutr.PAYMENTS],
-            "days": [{"days": d, "n": sum(1 for x in leads if x["days"] == d)} for d in (nutr.TRIAL_DAYS, *nutr.DAYS)],
+            "days": [{"days": d, "n": sum(1 for x in leads if x["days"] == d)} for d in sorted({*nutr.DAYS, *(x["days"] for x in leads)})],
             "variants": [{"variant": v, "opened": f["by_variant"].get(v, {}).get(nutr.E_OPENED, 0),
                           "leads": f["by_variant"].get(v, {}).get(nutr.E_LEAD, 0)} for v in nutr.VARIANTS],
             "people": {"total": people_total, "offset": offset, "size": PEOPLE_PAGE, "items": [

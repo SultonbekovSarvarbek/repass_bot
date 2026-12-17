@@ -27,7 +27,8 @@ from .bot.context import Ctx
 from .bot.offers import announce_swept
 from .bot.safe import announce_swept as announce_swept_deals
 from .bot.views import announce_views
-from .bot.nutrition import announce_trial_followups
+from .bot.nutrition import announce_renew_reminders, announce_trial_followups, run_renewals
+from . import nutrition as nutr
 from .bot.handlers import build_router
 from .bot.middlewares import ContextMiddleware
 from .bot.notify import Notifier
@@ -131,6 +132,27 @@ async def trial_followups_daily(repo: Repo, i18n: I18n, cfg: Config, notifier: N
             log.exception("trial follow-up failed")
 
 
+# «Питание»'s auto-renewal: the reminder on an order's last day, then the charge at the cut-off; once more a little
+# later in case a run was missed. Both are done once an order, so a run too many does nothing.
+RENEW_TIMES = [nutr.REMIND_AT, nutr.RENEW_AT, (20, 30), (21, 0)]
+
+
+async def renewals_daily(repo: Repo, i18n: I18n, cfg: Config, notifier: Notifier) -> None:
+    """Runs now (a restart in the evening still renews) and then at RENEW_TIMES in Tashkent."""
+    from datetime import datetime
+    while True:
+        try:
+            ctx = Ctx(repo, i18n, cfg, {"id": 0, "lang": "ru"})
+            told = await announce_renew_reminders(notifier, ctx)
+            renewed = await run_renewals(notifier, ctx)
+            if told or renewed:
+                log.info("nutrition renewal: %d reminded, %d renewed", told, renewed)
+        except Exception:  # noqa: BLE001 — a failed run must not stop the next one
+            log.exception("nutrition renewal failed")
+        at = next_run(datetime.now(TZ), RENEW_TIMES)
+        await asyncio.sleep(max(30.0, (at - datetime.now(TZ)).total_seconds()))
+
+
 SWEEP_EVERY = 15 * 60  # seconds
 
 
@@ -182,6 +204,7 @@ async def run() -> None:
     sweep_task = asyncio.create_task(sweep_offers(repo, i18n, cfg, dp["notifier"]))
     views_task = asyncio.create_task(views_daily(repo, i18n, cfg, dp["notifier"]))
     trial_task = asyncio.create_task(trial_followups_daily(repo, i18n, cfg, dp["notifier"]))
+    renew_task = asyncio.create_task(renewals_daily(repo, i18n, cfg, dp["notifier"]))
     watch_task = None
     if cfg.fit_watch:
         watch_task = asyncio.create_task(dp["price_watcher"].run())
@@ -194,6 +217,7 @@ async def run() -> None:
         sweep_task.cancel()
         views_task.cancel()
         trial_task.cancel()
+        renew_task.cancel()
         if watch_task is not None:
             watch_task.cancel()
         if web_runner is not None:

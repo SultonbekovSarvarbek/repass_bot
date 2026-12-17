@@ -9,13 +9,19 @@ from typing import Any
 
 from aiogram.types import InlineKeyboardMarkup
 
+from aiogram.types import InlineKeyboardButton
+
 from .notify import Notifier
 
 from .. import nutrition as nutr
+from .. import payme_subscribe
 from ..money import fmt_money
+from ..payme import checkout_url, nutrition_desk
+from ..payme_subscribe import SubscribeError
 from ..repo import TZ, today_local
-from .callbacks import AdmCb
+from .callbacks import AdmCb, NutrCb
 from .context import Ctx
+from .payments import bot_link
 from .ui import app_btn, btn, esc, fmt_dt, kb, pager, pages_count
 
 PERIODS = ("1", "7", "30", "all")  # today, 7 days, 30 days, everything
@@ -92,6 +98,7 @@ def order_note(a: Ctx, order: dict[str, Any], user: dict[str, Any] | None,
         text += "\n" + a.t("admin.nutr.map", url=nutr.map_url(order["lat"], order["lng"]))
     if order.get("transferred"):
         text += "\n" + a.t("admin.nutr.transferred")
+    text += renew_lines(a, order, state)
     rows = []
     if status == nutr.UNPAID:
         text += "\n\n" + a.t("admin.nutr.hint.unpaid" if a.cfg.nutrition_payme_enabled else "admin.nutr.hint.manual")
@@ -101,6 +108,8 @@ def order_note(a: Ctx, order: dict[str, Any], user: dict[str, Any] | None,
         rows.append([btn(a.t("admin.nutr.btn.nasiya"), AdmCb(action="nopay", id=order["id"]))])
     if status in nutr.OPEN:
         rows.append([btn(a.t("admin.nutr.btn.cancel"), AdmCb(action="nocan", id=order["id"]))])
+    if order.get("renew") and not order.get("renewed_to") and status in (nutr.ACTIVE, nutr.UNPAID):
+        rows.append([btn(a.t("admin.nutr.btn.renew_off"), AdmCb(action="nren", id=order["id"]))])
     rows.append([btn(a.t("admin.nutr.orders_btn"), AdmCb(action="nords", extra="open"))])
     return text, kb(*rows)
 
@@ -124,10 +133,17 @@ async def announce_order_paid(notifier: Notifier, ctx: Ctx, order: dict[str, Any
     the admins hear."""
     state = await order_state(ctx, order)
     v = dict(id=order["id"], program=program_name(ctx, order["program"]), days=order["days"],
-             start=fmt_day(state["start"]), end=fmt_day(state["end"]))
-    await notifier.user(ctx, order["user_id"], lambda u: (
-        u.t("nutr.n.paid_trial" if nutr.is_trial(order) else "nutr.n.paid", **{**v, "program": program_name(u, order["program"]),
-                              "time": u.t(f"nutr.time.{order['delivery_time']}")}), _open_order_kb(u, order["id"])))
+             start=fmt_day(state["start"]), end=fmt_day(state["end"]), total=fmt_money(order["total"]))
+    key = "nutr.n.renewed" if order.get("renew_of") else "nutr.n.paid_trial" if nutr.is_trial(order) else "nutr.n.paid"
+
+    def paid_text(u: Ctx) -> str:
+        text = u.t(key, **{**v, "program": program_name(u, order["program"]), "time": u.t(f"nutr.time.{order['delivery_time']}")})
+        if order.get("renew"):  # what comes next, and that it may be turned off
+            nxt = renewal_price(order)
+            text += "\n\n" + u.t("nutr.n.renew_next", end=fmt_day(state["end"]), days=nutr.RENEW_DAYS,
+                                  total=fmt_money(nxt["total"]))
+        return text
+    await notifier.user(ctx, order["user_id"], lambda u: (paid_text(u), _open_order_kb(u, order["id"])))
     await notifier.admins(ctx, lambda a: (a.t("admin.n.nutr_paid", **{**v, "program": program_name(a, order["program"]),
                                                                        "total": fmt_money(order["total"]),
                                                                        "pay": a.t(f"nutr.pay.{order['payment_pref']}")}),
@@ -271,7 +287,7 @@ async def render_nutrition(ctx: Ctx, extra: str) -> tuple[str, InlineKeyboardMar
                            clicked=p.get(nutr.E_CLICKED, 0), leads=f["leads_by_program"].get(code, 0)))
     if leads:
         pays = {k: sum(1 for x in leads if x["payment_pref"] == k) for k in nutr.PAYMENTS}
-        days = {d: sum(1 for x in leads if x["days"] == d) for d in (nutr.TRIAL_DAYS, *nutr.DAYS)}
+        days = {d: sum(1 for x in leads if x["days"] == d) for d in sorted({*nutr.DAYS, *(x["days"] for x in leads)})}
         lines += ["", ctx.t("admin.nutr.prefs",
                             pays=", ".join(f"{ctx.t(f'nutr.pay.{k}')} — {n}" for k, n in pays.items()),
                             days=", ".join(ctx.t("admin.nutr.days_n", days=d, n=n) for d, n in days.items()))]
@@ -376,3 +392,173 @@ async def announce_trial_followups(notifier: Notifier, ctx: Ctx) -> int:
             kb([app_btn(u, u.t("nutr.n.trial_followup_btn"), "nutrition=1")]) if u.cfg.webapp_url else None))
         told += 1
     return told
+
+
+# ------------------------------------------------------------------ auto-renewal
+def renewal_price(order: dict[str, Any]) -> dict[str, int]:
+    """What the next period costs: RENEW_DAYS of the order's program, at its price group's price."""
+    return nutr.price(nutr.PROGRAMS[order["program"]], nutr.RENEW_DAYS, order.get("variant") or "a")
+
+
+def renew_lines(a: Ctx, order: dict[str, Any], state: dict[str, Any] | None) -> str:
+    """For the admins: where the order stands in a subscription."""
+    text = ""
+    if order.get("renew_of"):
+        text += "\n" + a.t("admin.nutr.renew_of", id=order["renew_of"])
+    if order.get("renewed_to"):
+        text += "\n" + a.t("admin.nutr.renewed_to", id=order["renewed_to"])
+    elif order.get("renew") and state and state["status"] == nutr.ACTIVE and state["end"]:
+        text += "\n" + a.t("admin.nutr.renew_on", date=fmt_day(state["end"]), days=nutr.RENEW_DAYS,
+                           total=fmt_money(renewal_price(order)["total"]))
+    elif order.get("renew_off_at"):
+        who = a.t("admin.nutr.renew_by_admin") if order.get("renew_off_by") != order["user_id"] else a.t("admin.nutr.renew_by_person")
+        text += "\n" + a.t("admin.nutr.renew_off", date=fmt_dt(order["renew_off_at"]), who=who)
+    return text
+
+
+def _renew_kb(u: Ctx, order_id: int, pay_url: str | None = None) -> InlineKeyboardMarkup:
+    rows = []
+    if pay_url:
+        rows.append([InlineKeyboardButton(text=u.t("nutr.n.renew_pay_btn"), url=pay_url)])
+    rows.append([btn(u.t("nutr.n.renew_off_btn"), NutrCb(a="off", id=order_id))])
+    if u.cfg.webapp_url:
+        rows.append([app_btn(u, u.t("nutr.open_order"), f"norder={order_id}")])
+    return kb(*rows)
+
+
+async def _pay_link(notifier: Notifier, ctx: Ctx, order: dict[str, Any], lang: str) -> str | None:
+    if not ctx.cfg.nutrition_payme_enabled:
+        return None
+    return checkout_url(ctx.cfg, order["id"], order["total"], lang, await bot_link(notifier.bot),
+                        desk=nutrition_desk(ctx.cfg))
+
+
+async def _renewal(ctx: Ctx, order: dict[str, Any], state: dict[str, Any]) -> dict[str, Any] | None:
+    pr = renewal_price(order)
+    return await ctx.repo.nutrition_renewal(order, nutr.RENEW_DAYS, pr["per_day"], pr["total"], nutr.renewal_start(state))
+
+
+async def _card(ctx: Ctx, user_id: int) -> dict[str, Any] | None:
+    return await ctx.repo.nutrition_card(user_id) if ctx.cfg.nutrition_cards_enabled else None
+
+
+async def _send_link(notifier: Notifier, ctx: Ctx, renewal: dict[str, Any], key: str, **extra: Any) -> None:
+    """The next period waits for its money: the person gets Payme's link (and may say no)."""
+    row = await ctx.repo.get_user(renewal["user_id"])
+    url = await _pay_link(notifier, ctx, renewal, (row or {}).get("lang") or "ru")
+    await notifier.user(ctx, renewal["user_id"], lambda u: (
+        u.t(key, id=renewal["id"], program=program_name(u, renewal["program"]), days=renewal["days"],
+            total=fmt_money(renewal["total"]), start=fmt_day(renewal["start_date"]), **extra),
+        _renew_kb(u, renewal["id"], url)))
+
+
+async def announce_renew_reminders(notifier: Notifier, ctx: Ctx) -> int:
+    """On an order's last day, at REMIND_AT: «tonight it renews for N сум — turn it off?». Without a saved card
+    the next order is made now and its link sent, so a payment before the cut-off keeps the delivery going."""
+    now = nutr.local_now()
+    told, today = 0, now.date()
+    if (now.hour, now.minute) < nutr.REMIND_AT:
+        return 0
+    for order in await ctx.repo.nutrition_renewing():
+        if order["reminded_at"]:
+            continue
+        state = await order_state(ctx, order)
+        if state["end"] != today or not state["renew"] or nutr.renew_closed(state["end"]):
+            continue
+        await ctx.repo.nutrition_reminded(order["id"])
+        card = await _card(ctx, order["user_id"])
+        if card:
+            pr = renewal_price(order)
+            await notifier.user(ctx, order["user_id"], lambda u: (
+                u.t("nutr.n.renew_soon", program=program_name(u, order["program"]), days=nutr.RENEW_DAYS,
+                    total=fmt_money(pr["total"]), card=card["number"][-4:], start=fmt_day(nutr.renewal_start(state))),
+                _renew_kb(u, order["id"])))
+        else:
+            renewal = await _renewal(ctx, order, state)
+            if renewal is None:
+                continue
+            await _send_link(notifier, ctx, renewal, "nutr.n.renew_link")
+        told += 1
+    return told
+
+
+async def run_renewals(notifier: Notifier, ctx: Ctx) -> int:
+    """At RENEW_AT of an order's last day: the next one is made and the saved card charged; the delivery goes
+    on the next morning. A refused card, or none: the person gets the link to pay, the admins hear."""
+    done, today = 0, nutr.local_now().date()
+    for order in await ctx.repo.nutrition_renewing():
+        state = await order_state(ctx, order)
+        if state["end"] != today or not state["renew"] or not nutr.renew_closed(state["end"]):
+            continue  # not its last day, or before the cut-off: it may still be turned off
+        renewal = await _renewal(ctx, order, state)
+        if renewal is None:
+            continue
+        done += 1
+        card = await _card(ctx, order["user_id"])
+        if not card:
+            await _send_link(notifier, ctx, renewal, "nutr.n.renew_link")
+            continue
+        try:
+            rid = await payme_subscribe.client(ctx.cfg).charge(renewal["id"], renewal["total"],
+                                                              order_title(ctx.i18n.t, renewal), card["token"])
+        except SubscribeError as e:
+            await _send_link(notifier, ctx, renewal, "nutr.n.renew_failed", card=card["number"][-4:], why=esc(e.message))
+            await notifier.admins(ctx, lambda a: (
+                a.t("admin.n.nutr_renew_failed", id=renewal["id"], of=order["id"], total=fmt_money(renewal["total"]),
+                    why=esc(e.message)),
+                kb([btn(a.t("admin.nutr.btn.open"), AdmCb(action="no", id=renewal["id"]))])))
+            continue
+        paid = await ctx.repo.nutrition_pay(renewal["id"], f"subscribe:{rid}", nutr.earliest_day())
+        if paid:  # (else Payme's own call to the desk has marked it paid and announced it)
+            await announce_order_paid(notifier, ctx, paid)
+    return done
+
+
+async def renew_off(notifier: Notifier, ctx: Ctx, order: dict[str, Any], by: int) -> dict[str, Any] | None:
+    """Auto-renewal turned off, by the person or an admin: the days paid for go on to their end; a next order
+    still waiting for its money is cancelled; the saved card is forgotten once nothing renews. None: nothing
+    was renewing."""
+    repo = ctx.repo
+    changed = await repo.nutrition_set_renew(order["id"], False, by) if order["renew"] else None
+    nxt = await repo.nutrition_order(order["renewed_to"]) if order.get("renewed_to") else None
+    if nxt and nxt["status"] == nutr.UNPAID:  # made with a link, not paid: not wanted after all
+        await repo.nutrition_cancel(nxt["id"])
+        await repo.nutrition_set_renew(nxt["id"], False, by)
+        changed = changed or nxt
+    if changed is None:
+        return None
+    if not await repo.nutrition_renews_any(order["user_id"]):
+        card = await repo.drop_nutrition_card(order["user_id"])
+        if card and ctx.cfg.nutrition_cards_enabled:
+            await payme_subscribe.client(ctx.cfg).remove_card(card["token"])
+    return await repo.nutrition_order(order["id"])
+
+
+async def renew_on(ctx: Ctx, order: dict[str, Any]) -> dict[str, Any] | None:
+    """Auto-renewal turned on again (by the person, until the cut-off of the last day)."""
+    state = await order_state(ctx, order)
+    if not state["can_renew"]:
+        return None
+    return await ctx.repo.nutrition_set_renew(order["id"], True)
+
+
+async def announce_renew_off(notifier: Notifier, ctx: Ctx, order: dict[str, Any], by_admin: bool) -> None:
+    state = await order_state(ctx, order)
+    end = fmt_day(state["end"]) if state["end"] else "—"
+    await notifier.user(ctx, order["user_id"], lambda u: (
+        u.t("nutr.n.renew_off_admin" if by_admin else "nutr.n.renew_off", id=order["id"], end=end), None))
+    if not by_admin:
+        await notifier.admins(ctx, lambda a: (a.t("admin.n.nutr_renew_off", id=order["id"], end=end),
+                                              kb([btn(a.t("admin.nutr.btn.open"), AdmCb(action="no", id=order["id"]))])))
+
+
+async def latest(ctx: Ctx, order: dict[str, Any]) -> dict[str, Any]:
+    """The paid order a subscription stands at now: this one, or the one that renewed it (and so on); a next one
+    still waiting for its money is not it (``renew_off`` cancels that one)."""
+    seen = 0
+    while order.get("renewed_to") and seen < 1000:
+        nxt = await ctx.repo.nutrition_order(order["renewed_to"])
+        if not nxt or nxt["status"] != nutr.ACTIVE:
+            break
+        order, seen = nxt, seen + 1
+    return order
