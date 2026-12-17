@@ -442,6 +442,7 @@ a.btn { text-decoration: none; }
 .np-btns .btn { margin-top: 0; }
 .pc-ofis .np-perks svg, [class*="pc-"] .np-perks svg { color: var(--pc); }
 .card.pad .np-perks { margin: 0; }
+.sf-pricecard .np-price { margin: 0; }
 .sf-hero { margin-bottom: var(--gap); }
 .sf-brand { display: inline-block; padding: 4px 10px; border-radius: var(--r-pill); background: var(--accent); color: var(--on-accent); font: 700 var(--fs-xs)/1.2 var(--display); letter-spacing: 0.06em; text-transform: uppercase; }
 .sf-hero h1 { margin-top: 10px; }
@@ -460,23 +461,26 @@ a.btn { text-decoration: none; }
 .sf-more small { display: block; font-size: var(--fs-xs); color: var(--hint); }
 .sf-more b { font-weight: 700; }
 .sf-days .chip.warn, .sf-days .chip.warn[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px var(--danger); }
-.sf-dish { margin-top: var(--gap); }
+.sf-dish { display: flex; align-items: center; gap: 14px; width: 100%; margin-top: var(--gap); padding: 10px 12px 10px 10px; text-align: left; }
+.sf-dish.nophoto { padding-left: 16px; }
 .sf-dish.warn { box-shadow: inset 0 0 0 1.5px var(--danger); }
-.sf-slot { font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--hint); }
-.sf-dname { margin-top: 4px; font-weight: 700; line-height: 1.3; }
-.sf-dline { margin-top: 4px; font-size: var(--fs-sm); }
-.sf-dbju { margin-top: 2px; font-size: var(--fs-sm); color: var(--hint); }
-.sf-all { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 8px; }
-.sf-all small { color: var(--hint); font-size: var(--fs-xs); }
-.sf-all .badge { margin-top: 0; }
-.sf-all .badge.warn { background: var(--danger); color: #fff; }
-.sf-ing { margin-top: 8px; font-size: var(--fs-sm); }
-.sf-ing summary { cursor: pointer; color: var(--hint); }
-.sf-ing ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 3px; }
-.sf-ing li { display: flex; justify-content: space-between; gap: 10px; }
+.sf-dimg { flex: none; width: 92px; height: 92px; border-radius: var(--r-md); object-fit: cover; background: var(--page); }
+.sf-dtext { flex: 1; min-width: 0; }
+.sf-dish .go { flex: none; color: var(--hint); font-size: var(--fs-2xl); }
+.sf-slot { font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--pc, var(--hint)); }
+.sf-dname { margin-top: 4px; font-weight: 700; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sf-dline { margin-top: 6px; font-size: var(--fs-sm); color: var(--hint); }
+.sf-dline b { color: var(--text); font-weight: 700; }
+.sf-dall { display: flex; align-items: center; gap: 5px; margin-top: 6px; font-size: var(--fs-xs); color: var(--danger); }
+.sf-dall svg { flex: none; width: 13px; height: 13px; }
+.sf-dall span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sf-bigimg { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: var(--r-xl); background: var(--card); }
+.sf-dtitle { margin-top: 6px; }
+.sf-alert b { display: flex; align-items: center; gap: 6px; color: var(--danger); }
+.sf-alert svg { flex: none; width: 16px; height: 16px; }
 .sf-step { font-size: var(--fs-xs); color: var(--hint); font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; }
-.sf-bar { height: 6px; margin: 8px 0 4px; border-radius: var(--r-pill); background: var(--page); overflow: hidden; }
-.card .sf-bar { background: var(--page); }
+.sf-bar { height: 6px; margin: 8px 0 4px; border-radius: var(--r-pill); background: var(--line); overflow: hidden; }
+.sf-bar + h1 { margin-top: 14px; }
 .sf-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 0.25s; }
 .sf-opts { display: grid; gap: 8px; }
 .sf-opt { width: 100%; padding: 14px 16px; border-radius: var(--r-lg); background: var(--card); text-align: left; font-weight: 600; }
@@ -1729,12 +1733,12 @@ function nprogView(view, rev) {
         p.fruit_g ? fact(T("app.sf.fruit_short"), money(p.fruit_g) + " " + T("app.sf.g")) : null,
         p.fiber ? fact(T("app.sf.fiber"), money(p.fiber) + " " + T("app.sf.g")) : null),
       p.workday ? h("p", { class: "note under" }, T("app.sf.workday_note")) : null),
-    h("div", { class: "card pad pc-" + p.code }, nutrPerks(p)),
+    h("div", { class: "card pad mt pc-" + p.code }, nutrPerks(p)),
     p.menu ? h("button", { class: "btn ghost mt", type: "button", onclick: () => go({ name: "nmenu", code: p.code }) }, T("app.sf.menu_btn")) : null,
     h("h2", null, T("app.nutr.who")), lines(T("nutr.p." + p.code + ".who")),
     p.active ? [
       h("div", { class: "card mt" }, h("div", { class: "field" }, h("span", null, T("app.nutr.term")), nutrDaysSeg(drawSum))),
-      h("div", { class: "card pad mt" }, priceEl),
+      h("div", { class: "card pad mt sf-pricecard pc-" + p.code }, priceEl),
       h("h2", null, T("app.nutr.how")), lines(T("app.nutr.how_text")),
       h("h2", null, T("app.nutr.sum.title")), sumBox,
       p.preliminary ? h("p", { class: "note mt" }, T("app.sf.preliminary")) : null,
@@ -1781,21 +1785,59 @@ function nmenuView(view, rev) {
         nutrMacros(d, "wide"),
         h("div", { class: "sf-more" }, fact(T("app.sf.meals_short"), String(d.meals)), fact(T("app.sf.fruit_short"), g(d.fruit_g)),
           fact(T("app.sf.fiber"), g(d.fiber)))),
-      d.dishes.map((x) => h("div", { class: "card pad sf-dish" + (hits(x.allergen_keys) ? " warn" : "") },
-        h("div", { class: "sf-slot" }, T("app.sf.slot." + x.slot)),
-        h("div", { class: "sf-dname" }, x.name),
-        h("div", { class: "sf-dline num" }, g(x.weight) + " · " + money(x.kcal) + " " + T("app.sf.kcal")),
-        h("div", { class: "sf-dbju num" }, T("app.sf.bju_short", { p: x.protein, f: x.fat, c: x.carbs, fiber: x.fiber })),
-        x.allergens.length ? h("div", { class: "sf-all" }, h("small", null, T("app.sf.allergens") + ": "),
-          x.allergens.map((a, i) => h("span", { class: "badge" + (bad().has(x.allergen_keys[i]) ? " warn" : "") }, a))) : null,
-        h("details", { class: "sf-ing" }, h("summary", null, T("app.sf.composition")),
-          h("ul", null, x.ingredients.map((i) => h("li", null, h("span", null, i.name), h("span", { class: "num" }, g(i.g)))))))),
+      d.dishes.map((x) => dishRow(x, hits(x.allergen_keys), () => go({ name: "ndish", code: p.code, day: d.day, dish: x, verified: m.allergens_verified }))),
+      d.dishes.some((x) => x.photo) ? h("p", { class: "note mt" }, T("app.sf.photo_ai")) : null,
       h("p", { class: "note mt" }, T("app.sf.est_note") + " " + T(m.allergens_verified ? "app.sf.allergens_note" : "app.sf.allergens_unverified")),
       p.active ? h("button", { class: "btn mt", type: "button", onclick: () => go({ name: "nprog", code: p.code }) }, T("app.sf.choose")) : null,
     ].flat(Infinity).filter(Boolean));
   };
   draw();
   return [title, days, h("h2", null, T("app.sf.avoid")), avoid, body];
+}
+
+// A dish's illustration (an AI-made example of serving), or nothing: no empty frame, and hidden if it fails to load.
+function dishPhoto(x, cls) {
+  if (!x.photo) return null;
+  return h("img", { class: cls, src: new URL("food/sportfit/" + x.id + ".webp", document.baseURI).href, alt: "", width: 720, height: 720,
+    loading: "lazy", decoding: "async", onerror: (e) => e.currentTarget.remove() });
+}
+// A dish in the day's list: its photo, the meal, the name in one or two lines, calories and protein; its allergens
+// stay in sight. Tapping opens the dish.
+function dishRow(x, warn, open) {
+  return h("button", { class: "card sf-dish" + (x.photo ? "" : " nophoto") + (warn ? " warn" : ""), type: "button", onclick: open },
+    dishPhoto(x, "sf-dimg"),
+    h("div", { class: "sf-dtext" },
+      h("div", { class: "sf-slot" }, T("app.sf.slot." + x.slot)),
+      h("div", { class: "sf-dname" }, x.name),
+      h("div", { class: "sf-dline num" }, h("b", null, money(x.kcal) + " " + T("app.sf.kcal")), " · ",
+        T("app.sf.protein_of", { g: String(x.protein1).replace(".", ",") })),
+      x.allergens.length ? h("div", { class: "sf-dall" }, icon("triangle-alert"), h("span", null, x.allergens.join(", "))) : null),
+    h("span", { class: "go", "aria-hidden": "true" }, "›"));
+}
+// One dish: the large picture, the full name, what is in it and how much, its calories and macros, and its allergens.
+function ndishView(view) {
+  const x = view.dish;
+  if (!x) { back(); return []; }
+  const g = (n) => money(n) + " " + T("app.sf.g");
+  const fact = (label, value) => h("div", null, h("small", null, label), h("b", { class: "num" }, value));
+  return [
+    dishPhoto(x, "sf-bigimg"),
+    x.photo ? h("p", { class: "photo-note" }, T("app.sf.photo_ai")) : null,
+    h("div", { class: "sf-slot mt" }, T("app.sf.slot." + x.slot) + " · " + T("app.sf.day", { n: view.day })),
+    h("h1", { class: "sf-dtitle" }, x.name),
+    h("div", { class: "card pad sf-facts pc-" + view.code },
+      h("div", { class: "sf-kcal" }, h("b", { class: "num" }, money(x.kcal)), h("span", null, T("app.sf.kcal"))),
+      nutrMacros(x, "wide"),
+      h("div", { class: "sf-more" }, fact(T("app.sf.weight"), g(x.weight)), fact(T("app.sf.fiber"), g(x.fiber)))),
+    x.allergens.length
+      ? h("div", { class: "card pad mt sf-alert" }, h("b", null, icon("triangle-alert"), " " + T("app.sf.allergens") + ": " + x.allergens.join(", ")),
+          view.verified ? null : h("p", { class: "note under" }, T("app.sf.allergens_unverified")))
+      : h("div", { class: "card pad mt" }, h("p", { class: "note" }, T("app.sf.no_allergens_found"))),
+    h("h2", null, T("app.sf.composition")),
+    h("div", { class: "card ord-lines" }, x.ingredients.map((i) =>
+      h("div", { class: "ln" }, h("span", null, i.name), h("span", { class: "num" }, g(i.g))))),
+    h("p", { class: "note mt" }, T("app.sf.est_note")),
+  ];
 }
 
 // «Подобрать питание для меня»: eleven questions, one a screen; the answers stay on this page (S.fit) and go to the
@@ -1885,6 +1927,7 @@ function toPrograms() {
   if (!S.stack.length) S.stack.push({ name: "nutrition" });
   render();
 }
+const opBtn = () => { const b = operatorBtn(true); b.classList.add("mt"); return b; };
 function nfitresView(view) {
   const r = view.data, n = r.need;
   const p = r.program && nutrProgram(r.program.code);
@@ -1893,7 +1936,7 @@ function nfitresView(view) {
   const disclaimer = h("p", { class: "note mt" }, T("app.fit.disclaimer"));
   if (r.status === "minor" || r.status === "medical") {
     return [h("h1", null, T("app.fit.res." + r.status + "_title")), h("div", { class: "card pad" }, h("p", null, T("app.fit.res." + r.status))),
-      operatorBtn(true), others, again, disclaimer];
+      opBtn(), others, again, disclaimer];
   }
   const needBox = h("div", { class: "card pad sf-need" },
     h("div", null, h("small", null, T("app.fit.need")), h("b", { class: "num" }, money(n.kcal) + " " + T("app.sf.kcal"))),
@@ -1902,7 +1945,7 @@ function nfitresView(view) {
     return [h("h1", null, T("app.fit.res.none_title")), h("p", { class: "note lead" }, T("app.fit.goal_is", { goal: lower1(T("app.fit.goal." + S.fit.goal)) })),
       needBox, h("div", { class: "card pad mt" }, h("p", null, T("app.fit.res.none")),
         r.soon && r.soon.length ? h("p", { class: "note under" }, T("app.fit.res.soon", { list: r.soon.map(nutrName).join(", ") })) : null),
-      operatorBtn(true), others, again, disclaimer];
+      opBtn(), others, again, disclaimer];
   }
   const bar = (label, pct) => h("div", { class: "sf-match" }, h("div", { class: "sf-mrow" }, h("span", null, label), h("b", { class: "num" }, pct + "%")),
     h("div", { class: "sf-bar" }, h("i", { style: "width:" + Math.min(100, pct) + "%" })));
@@ -1925,7 +1968,7 @@ function nfitresView(view) {
       Object.keys(r.restrictions || {}).length ? h("ul", null, Object.entries(r.restrictions).map(([g, d]) =>
         h("li", null, T("app.fit.res.days_with", { what: T("app.fit.restrictions." + g), n: d })))) : null) : null,
     p.menu ? h("button", { class: "btn ghost mt", type: "button", onclick: () => go({ name: "nmenu", code: p.code }) }, T("app.sf.menu_btn")) : null,
-    restr ? operatorBtn(true) : h("button", { class: "btn mt", type: "button", onclick: () => go({ name: "nprog", code: p.code }) }, T("app.fit.subscribe")),
+    restr ? opBtn() : h("button", { class: "btn mt", type: "button", onclick: () => go({ name: "nprog", code: p.code }) }, T("app.fit.subscribe")),
     others, again, disclaimer,
   ];
 }
@@ -3254,7 +3297,7 @@ function logout() { setSession(null); S.my = null; S.offers = null; S.deals = nu
 
 const VIEWS = { ncard: ncardView, deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, boost: boostView, pay: payView, more: moreView, alerts: alertsView,
   nutrition: nutritionView, nprog: nprogView, nlead: nleadView, norders: nordersView, norder: norderView, nfreeze: nfreezeView,
-  ntransfer: ntransferView, nstats: nstatsView, nmenu: nmenuView, nfit: nfitView, nfitres: nfitresView, nadmin: nadminView };
+  ntransfer: ntransferView, nstats: nstatsView, nmenu: nmenuView, nfit: nfitView, nfitres: nfitresView, nadmin: nadminView, ndish: ndishView };
 
 /* ---------------------------------------------------------------- start */
 function gate(lines, retry) {

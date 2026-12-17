@@ -27,6 +27,17 @@ log = logging.getLogger(__name__)
 
 DATA = Path(__file__).parent / "data"
 MENU_FILE = DATA / "sportfit_14d.json"
+# A dish's illustration, by its recipe id (D01_lunch.webp): AI-made examples of serving, shown only where the file is.
+PHOTO_DIR = Path(__file__).parent / "webapp" / "static" / "nutrition" / "sportfit"
+_photos: set[str] | None = None
+
+
+def photos() -> set[str]:
+    """The recipe ids that have an illustration (read once: the files come with the code)."""
+    global _photos
+    if _photos is None:
+        _photos = {f.stem for f in PHOTO_DIR.glob("*.webp")} if PHOTO_DIR.is_dir() else set()
+    return _photos
 UZ_FILE = DATA / "sportfit_uz.json"
 SETTINGS_KEY = "sportfit"          # {"prices": {code: сум}, "active": {code: bool}}
 MENU_KEY = "sportfit_menu"         # a menu file an admin uploaded, whole
@@ -191,6 +202,7 @@ def day_view(menu: Menu, day: dict[str, Any], lang: str) -> dict[str, Any]:
         e = p["estimated"]
         dishes.append({
             "id": p["recipe_id"], "slot": rec.get("slot", ""), "name": menu.recipe_name(p["recipe_id"], lang),
+            "photo": p["recipe_id"] in photos(), "protein1": round(e.get("protein_g", 0), 1),
             "weight": round(e.get("component_mass_g", 0)), "kcal": round(e.get("kcal", 0)),
             "protein": round(e.get("protein_g", 0)), "fat": round(e.get("fat_g", 0)),
             "carbs": round(e.get("carbohydrate_total_g", 0)), "fiber": round(e.get("fiber_g", 0)),
@@ -200,10 +212,13 @@ def day_view(menu: Menu, day: dict[str, Any], lang: str) -> dict[str, Any]:
             "allergen_keys": menu.portion_allergens(p),
         })
     keys = sorted({a for d in dishes for a in d["allergen_keys"]})
+    # the day's totals as the kitchen computed them (before rounding the dishes); summed only for a made-up day (Fitness)
+    est = day.get("estimated") or {}
+    total = lambda key: est[key] if key in est else _sum(portions, key)  # noqa: E731
     return {"day": day["day"], "meals": len(dishes),
-            "kcal": round(_sum(portions, "kcal")), "protein": round(_sum(portions, "protein_g")),
-            "fat": round(_sum(portions, "fat_g")), "carbs": round(_sum(portions, "carbohydrate_total_g")),
-            "fiber": round(_sum(portions, "fiber_g")), "fruit_g": round(_fruit(portions)),
+            "kcal": round(total("kcal")), "protein": round(total("protein_g")),
+            "fat": round(total("fat_g")), "carbs": round(total("carbohydrate_total_g")),
+            "fiber": round(total("fiber_g")), "fruit_g": round(_fruit(portions)),
             "allergens": [menu.allergen_name(a, lang) for a in keys], "allergen_keys": keys, "dishes": dishes}
 
 

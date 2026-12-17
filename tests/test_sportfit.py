@@ -81,6 +81,25 @@ def test_a_day_of_the_menu():
     assert fit["meals"] == 5 and 2100 <= fit["kcal"] <= 2200
 
 
+def test_every_dish_has_its_own_picture():
+    assert sportfit.photos() == set(sportfit.MENU.data["recipes"])  # by recipe id: never another dish's
+    d1 = sportfit.menu_view("sport", "ru")["days"][0]
+    assert all(d["photo"] for d in d1["dishes"])
+    breakfast = d1["dishes"][0]
+    assert breakfast["id"] == "D01_breakfast" and breakfast["protein1"] == 24.6
+    # the same recipe in another program: the same picture, its own portion's figures
+    office = sportfit.menu_view("ofis", "ru")["days"][0]["dishes"][0]
+    assert office["id"] == "D01_breakfast" and office["kcal"] < breakfast["kcal"]
+    # the day's totals are the kitchen's, not the sum of the rounded dishes
+    raw = next(p for p in sportfit.MENU.data["plans"] if p["id"] == "sport")["days"][0]["estimated"]
+    assert (d1["kcal"], d1["protein"]) == (round(raw["kcal"]), round(raw["protein_g"])) == (2498, 144)
+
+
+async def test_dish_pictures_are_served(api):
+    res = await api.client.get("/food/sportfit/D01_lunch.webp")
+    assert res.status == 200 and res.content_type == "image/webp" and len(await res.read()) < 120_000
+
+
 def test_allergen_days():
     assert sportfit.days_with("sport", "fish") > 0
     assert 0 < sportfit.days_with("ofis", "nuts") <= 14

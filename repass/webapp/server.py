@@ -14,6 +14,7 @@ import hashlib
 import html
 import hmac
 import json
+import mimetypes
 import logging
 import re
 from datetime import date, datetime, timezone
@@ -24,7 +25,7 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import BufferedInputFile
 from aiogram.utils.web_app import safe_parse_webapp_init_data
-from aiohttp import web
+from aiohttp import web, web_fileresponse
 
 from ..clubs import CLUBS, FIT, is_fit
 from ..bot.callbacks import AdmCb
@@ -271,6 +272,8 @@ class WebApp:
         r.add_static("/clubs", STATIC_DIR / "clubs")  # the clubs' logos
         r.add_static("/vendor", STATIC_DIR / "vendor")  # Leaflet (the map of the delivery point), served by us
         r.add_static("/brand", STATIC_DIR / "pay")  # Payme's and Uzum Nasiya's logos
+        # the dishes' pictures: not every system knows the type (aiohttp keeps its own table since 3.10)
+        getattr(web_fileresponse, "CONTENT_TYPES", mimetypes).add_type("image/webp", ".webp")
         r.add_static("/food", STATIC_DIR / "nutrition")  # «Питание»: a photo of each program's day, for illustration
         r.add_get("/offer", self.legal)  # opened in the browser: no Telegram login needed
         r.add_get("/terms", self.legal)
