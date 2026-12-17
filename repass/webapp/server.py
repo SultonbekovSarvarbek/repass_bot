@@ -13,6 +13,7 @@ import asyncio
 import hashlib
 import html
 import hmac
+import json
 import logging
 import re
 from datetime import date, datetime, timezone
@@ -40,6 +41,8 @@ from ..bot.nutrition import MIN_VIEWS, PEOPLE_PAGE, nutrition_lead_note, parse_f
 from ..bot.ui import btn, kb, price_advice
 from ..config import Config
 from .. import nutrition as nutr
+from .. import sportfit
+from ..sportfit_fit import Answers as FitAnswers, FitError, recommend as fit_recommend
 from .. import ocr
 from ..payme import NutritionPayme, Payme, checkout_url, nutrition_desk
 from .. import payme_subscribe
@@ -310,7 +313,13 @@ class WebApp:
         r.add_post(r"/api/nutrition/orders/{id:\d+}/{action:pay|cancel|freeze|transfer}", self.nutrition_order_action)
         r.add_post(r"/api/nutrition/orders/{id:\d+}/card", self.nutrition_card)    # the card saved at Payme: pays
         r.add_post(r"/api/nutrition/orders/{id:\d+}/renew", self.nutrition_renew)  # auto-renewal on / off
+        r.add_get(r"/api/nutrition/menu/{code:[a-z_]+}", self.nutrition_menu)  # a program's 14 days
+        r.add_post("/api/nutrition/fit", self.nutrition_fit)  # «Подобрать питание для меня»: nothing is stored
         r.add_get("/api/admin/nutrition", self.admin_nutrition)  # the admins' statistics page
+        r.add_get("/api/admin/sportfit", self.admin_sportfit)    # the programs' prices, on sale, the menu file
+        r.add_post("/api/admin/sportfit", self.admin_sportfit_save)
+        r.add_post("/api/admin/sportfit/menu", self.admin_sportfit_menu)
+        r.add_delete("/api/admin/sportfit/menu", self.admin_sportfit_menu)
         if self.cfg.payme_enabled:
             r.add_post("/payme", self.payme_rpc)  # Payme's own Basic auth, not initData
         if self.cfg.nutrition_payme_enabled:
@@ -597,13 +606,22 @@ class WebApp:
         return self._public({"items": [view(r) for r in vip] + [view(r) for r in rows if r["id"] not in seen],
                              "total": total})
 
+    @staticmethod
+    def _program(p: nutr.Program, variant: str = "a") -> dict[str, Any]:
+        """A SportFit program for a page: what it is, its macros, on sale or not, and its prices for 3 / 7 / 14 days."""
+        return {"code": p.code, "kcal": p.kcal, "meals": p.meals, "protein": p.protein, "fat": p.fat, "carbs": p.carbs,
+                "fruit_g": p.fruit_g, "fiber": p.fiber, "active": p.active, "workday": p.workday,
+                "preliminary": p.preliminary, "photo": p.photo, "menu": bool(p.menu and sportfit.MENU.days(p.menu)),
+                "per_day": nutr.price(p, 3, variant)["per_day"],
+                "prices": {str(d): nutr.price(p, d, variant) for d in nutr.DAYS}}
+
     async def public_nutrition(self, request: web.Request) -> web.Response:
-        """The meal programs with their usual prices (never the A/B test's): names and words in Russian, as the site is."""
+        """The meal programs on sale with their usual prices (never the A/B test's): names and words in Russian, as the
+        site is."""
         t = lambda key: self.i18n.t("ru", key)  # noqa: E731
         return self._public({
-            "programs": [{"code": p.code, "name": t(f"nutr.p.{p.code}.name"), "desc": t(f"nutr.p.{p.code}.desc"),
-                          "kcal": p.kcal, "meals": p.meals, "per_day": p.price_per_day,
-                          "prices": {str(d): nutr.price(p, d) for d in nutr.DAYS}} for p in nutr.PROGRAMS.values()],
+            "programs": [{**self._program(p), "name": t(f"nutr.p.{p.code}.name"), "desc": t(f"nutr.p.{p.code}.desc")}
+                         for p in nutr.PROGRAMS.values() if p.active],
             "days": [{"days": d, "discount": pct} for d, pct in nutr.DAYS.items()],
             "renew": {"days": nutr.RENEW_DAYS, "discount": nutr.DAYS[nutr.RENEW_DAYS]},
         })
@@ -660,11 +678,12 @@ class WebApp:
         ctx = request[CTX]
         variant = await self._nutr_variant(request)
         await self.repo.nutrition_event(ctx.user_id, nutr.E_OPENED, lang=ctx.lang, source=request[SOURCE], variant=variant)
-        programs = [{"code": p.code, "kcal": p.kcal, "meals": p.meals,
-                     "prices": {str(d): nutr.price(p, d, variant) for d in nutr.DAYS}} for p in nutr.PROGRAMS.values()]
+        programs = [self._program(p, variant) for p in nutr.PROGRAMS.values()]
         desk = nutrition_desk(self.cfg)
         return web.json_response({
             "programs": programs,
+            "halal_verified": sportfit.MENU.halal_verified,
+            "extras": [{"code": x["code"], "price": x["price"]} for x in sportfit.extras_on_sale()],
             "days": [{"days": d, "discount": pct} for d, pct in nutr.DAYS.items()],
             "districts": list(nutr.DISTRICTS), "delivery": list(nutr.DELIVERY), "payments": list(nutr.PAYMENTS),
             "photos": nutr.PHOTOS,
@@ -683,6 +702,8 @@ class WebApp:
         program = nutr.PROGRAMS.get(body.get("program"))
         if program is None:
             raise ApiError(400, "bad_program", ctx.t("app.nutr.err.program"), "program")
+        if not program.active:  # «в разработке»: shown, never sold
+            raise ApiError(409, "not_on_sale", ctx.t("app.nutr.err.not_on_sale"), "program")
         days = body.get("days")
         if isinstance(days, bool) or days not in nutr.DAYS:
             raise ApiError(400, "bad_days", ctx.t("app.nutr.err.days"), "days")
@@ -914,6 +935,91 @@ class WebApp:
                 raise ApiError(409, "not_now", ctx.t("app.nutr.err.not_now"))
             await nutr_msgs.announce_renew_off(self.notifier, ctx, done, by_admin=False)
         return web.json_response({"order": await self._order_view(ctx, await self.repo.nutrition_order(order["id"]))})
+
+    async def nutrition_menu(self, request: web.Request) -> web.Response:
+        """A program's 14 days: each day's totals and its dishes (weight, calories, macros, what is in it, allergens)."""
+        ctx = request[CTX]
+        view = sportfit.menu_view(request.match_info["code"], ctx.lang)
+        if view is None:
+            raise ApiError(404, "no_menu", ctx.t("app.nutr.err.no_menu"))
+        return web.json_response(view)
+
+    async def nutrition_fit(self, request: web.Request) -> web.Response:
+        """The questionnaire's answers → the estimated need and the nearest program. The answers are not kept."""
+        ctx = request[CTX]
+        try:
+            answers = FitAnswers.parse(await self._json(request))
+        except FitError as e:
+            raise ApiError(400, "bad_answer", ctx.t("app.fit.err"), e.field) from None
+        return web.json_response(fit_recommend(answers))
+
+    def _admin(self, ctx: Ctx) -> None:
+        if ctx.user_id not in self.cfg.admin_ids:
+            raise ApiError(403, "forbidden", ctx.t("app.err.forbidden"))
+
+    def _sportfit_state(self) -> dict[str, Any]:
+        m = sportfit.MENU.data
+        return {"programs": [{"code": p.code, "price": p.price_per_day, "default_price": d.price_per_day, "active": p.active,
+                              "menu": bool(p.menu and sportfit.MENU.days(p.menu)), "preliminary": p.preliminary}
+                             for d, p in ((d, sportfit.PROGRAMS[d.code]) for d in sportfit.DEFAULTS)],
+                "menu": {"status": m.get("status"), "schema": m.get("schema_version"), "recipes": len(m.get("recipes", {})),
+                         "halal": m.get("halal_verification_status"), "allergens_verified": bool(m.get("allergen_labels_verified"))},
+                "step": sportfit.PRICE_STEP, "min": sportfit.PRICE_MIN, "max": sportfit.PRICE_MAX}
+
+    async def admin_sportfit(self, request: web.Request) -> web.Response:
+        self._admin(request[CTX])
+        return web.json_response(self._sportfit_state())
+
+    async def admin_sportfit_save(self, request: web.Request) -> web.Response:
+        """The programs' day prices and on sale / off; a program without a menu never goes on sale."""
+        ctx = request[CTX]
+        self._admin(ctx)
+        body = await self._json(request)
+        prices, active = body.get("prices") or {}, body.get("active") or {}
+        if not isinstance(prices, dict) or not isinstance(active, dict):
+            raise ApiError(400, "bad_request", "Bad request")
+        for code, v in prices.items():
+            if (code not in sportfit.PROGRAMS or isinstance(v, bool) or not isinstance(v, int)
+                    or not sportfit.PRICE_MIN <= v <= sportfit.PRICE_MAX or v % sportfit.PRICE_STEP):
+                raise ApiError(400, "bad_price", ctx.t("app.sfa.bad_price", step=fmt_money(sportfit.PRICE_STEP)), code)
+        for code, v in active.items():
+            if code not in sportfit.PROGRAMS or not isinstance(v, bool):
+                raise ApiError(400, "bad_request", "Bad request")
+            p = sportfit.PROGRAMS[code]
+            if v and not (p.menu and sportfit.MENU.days(p.menu)):
+                raise ApiError(409, "no_menu", ctx.t("app.sfa.no_menu"), code)
+        saved = await self.repo.get_setting(sportfit.SETTINGS_KEY) or {}
+        saved = {"prices": {**(saved.get("prices") or {}), **prices}, "active": {**(saved.get("active") or {}), **active}}
+        await self.repo.set_setting(sportfit.SETTINGS_KEY, saved)
+        sportfit.apply(saved)
+        log.info("admin %s set SportFit prices %s, on sale %s", ctx.user_id, prices, active)
+        return web.json_response(self._sportfit_state())
+
+    async def admin_sportfit_menu(self, request: web.Request) -> web.Response:
+        """A new menu file (the kitchen's JSON, as sportfit_14d.json), checked, then used at once; DELETE: back to the
+        bundled one. Up to 2 MB, read by hand: the page's other requests stay under 64 KB."""
+        ctx = request[CTX]
+        self._admin(ctx)
+        if request.method == "DELETE":
+            await self.repo.set_setting(sportfit.MENU_KEY, None)
+            sportfit.apply(await self.repo.get_setting(sportfit.SETTINGS_KEY), sportfit._read(sportfit.MENU_FILE))
+            return web.json_response(self._sportfit_state())
+        buf = bytearray()
+        while chunk := await request.content.read(64 * 1024):
+            buf += chunk
+            if len(buf) > 2 * 1024 * 1024:
+                raise ApiError(413, "too_big", ctx.t("app.sfa.too_big"))
+        try:
+            data = json.loads(bytes(buf).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise ApiError(400, "bad_menu", ctx.t("app.sfa.bad_menu", why="JSON")) from None
+        why = sportfit.check_menu(data)
+        if why:
+            raise ApiError(400, "bad_menu", ctx.t("app.sfa.bad_menu", why=why))
+        await self.repo.set_setting(sportfit.MENU_KEY, data)
+        sportfit.apply(await self.repo.get_setting(sportfit.SETTINGS_KEY), data)
+        log.info("admin %s uploaded a SportFit menu (%d recipes)", ctx.user_id, len(data["recipes"]))
+        return web.json_response(self._sportfit_state())
 
     async def admin_nutrition(self, request: web.Request) -> web.Response:
         """«Питание»'s statistics for the admins' page: the funnel (people and every tap), by program, what people

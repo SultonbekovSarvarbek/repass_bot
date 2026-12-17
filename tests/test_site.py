@@ -60,7 +60,8 @@ async def test_catalog_without_a_login_and_without_contacts(h, client):
 async def test_meal_programs_without_a_login(client):
     data = await (await client.get("/public/nutrition")).json()
     sport = next(p for p in data["programs"] if p["code"] == "sport")
-    assert len(data["programs"]) == 4 and sport["name"] == "Спорт" and sport["per_day"] == 200_000
+    assert [p["code"] for p in data["programs"]] == ["ofis", "balans", "fitness", "sport", "massa"]  # on sale only
+    assert sport["name"] == "Спорт" and sport["per_day"] == 200_000 and sport["protein"] == 144
     assert sport["prices"]["7"]["total"] == 1_330_000 and "trial" not in data
 
 

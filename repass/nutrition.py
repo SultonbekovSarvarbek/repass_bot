@@ -11,31 +11,17 @@ Auto-renewal (``renew`` on the order, the person's choice): on the last day the 
 ``RENEW_AT`` the next ``RENEW_DAYS`` of the same program are ordered from the day after — paid from the card saved
 at Payme (``payme_subscribe``) or by a link. Turning it off stops the next periods only; the paid days go on.
 
-Assumption: the programs live here, in code (like ``clubs.py``), not in a table: four of them, the prices
-change with a deploy. Their texts are in the locales (``nutr.p.<code>.*``).
+The programs (SportFit: their calories, macros, menu, price, on sale or not) are in ``sportfit.py``; an admin may
+change the prices and put a program on sale or off in the Mini App. Their texts: ``nutr.p.<code>.*``.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-
-@dataclass(frozen=True)
-class Program:
-    code: str
-    kcal: int
-    meals: int
-    price_per_day: int  # сум, the test price of one day
-
+from .sportfit import PROGRAMS, Program  # noqa: F401  (the live catalogue: an admin's price is the next order's)
 
 # Prices (December 2026): the menu's food at Korzinka's prices (Ofis ~50 000 a day, Balans ~63 000, Sport ~81 000,
-# Massa ~134 000 with the salmon), plus containers, the delivery and the kitchen, plus 25%.
-PROGRAMS: dict[str, Program] = {p.code: p for p in (
-    Program("ofis", 1200, 3, 125_000),
-    Program("balans", 1800, 4, 150_000),
-    Program("sport", 2500, 5, 200_000),
-    Program("massa", 3200, 5, 250_000),
-)}
+# Massa ~134 000 with the salmon), plus containers, the delivery and the kitchen, plus 25%. In sportfit.DEFAULTS.
 
 # How many days, and the discount for them (percent).
 DAYS: dict[int, int] = {3: 0, 7: 5, 14: 10}
@@ -109,14 +95,17 @@ def round_k(value: float) -> int:
 
 
 def price(program: Program, days: int, variant: str = "a") -> dict[str, int]:
-    """What the person sees: the day's price, the full price of the days, the discount and the total."""
+    """What the person sees: the day's price, the full price of the days, the discount, the total, what is saved and
+    what one day costs with the discount — exact sums, nothing rounded (a day's price is a multiple of 100 сум, so
+    5% and 10% of the days come out whole)."""
     per_day = program.price_per_day
     if variant == "b":
-        per_day = round_k(per_day * (100 - AB_DISCOUNT) / 100)
+        per_day = per_day * (100 - AB_DISCOUNT) // 100
     full = per_day * days
     discount = DAYS[days]
-    total = round_k(full * (100 - discount) / 100)
-    return {"per_day": per_day, "full": full, "discount": discount, "total": total}
+    total = full * (100 - discount) // 100
+    return {"per_day": per_day, "full": full, "discount": discount, "total": total, "saved": full - total,
+            "day_total": total // days if total % days == 0 else round(total / days)}
 
 
 # ------------------------------------------------------------------ days

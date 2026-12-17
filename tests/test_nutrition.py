@@ -47,19 +47,25 @@ def admin_texts(h):
 # ------------------------------------------------------------------ prices
 def test_price_with_the_discount_for_the_days():
     sport = nutr.PROGRAMS["sport"]
-    assert nutr.price(sport, 3) == {"per_day": 200_000, "full": 600_000, "discount": 0, "total": 600_000}
-    assert nutr.price(sport, 7)["total"] == 1_330_000      # 1 400 000 − 5%, to the thousand
+    assert nutr.price(sport, 3) == {"per_day": 200_000, "full": 600_000, "discount": 0, "total": 600_000, "saved": 0,
+                                    "day_total": 200_000}
+    assert nutr.price(sport, 7) == {"per_day": 200_000, "full": 1_400_000, "discount": 5, "total": 1_330_000,
+                                    "saved": 70_000, "day_total": 190_000}
     assert nutr.price(sport, 14)["total"] == 2_520_000     # 2 800 000 − 10%
     b = nutr.price(sport, 7, "b")                           # the price test: 10% lower a day
     assert b["per_day"] == 180_000 and b["total"] == 1_197_000
-    assert [p.meals for p in nutr.PROGRAMS.values()] == [3, 4, 5, 5]
+    # exact sums, nothing rounded: «Офис» for 7 days is 875 000 − 5% = 831 250
+    office = nutr.price(nutr.PROGRAMS["ofis"], 7)
+    assert office["total"] == 831_250 and office["day_total"] == 118_750 and office["saved"] == 43_750
+    assert [p.meals for p in nutr.PROGRAMS.values()] == [3, 4, 5, 5, 5, 5, 6]
 
 
 # ------------------------------------------------------------------ the page
 async def test_section_shows_programs_and_counts_the_visit(h, api):
     status, data = await api.call("GET", "/api/nutrition", USER)
     assert status == 200
-    assert [p["code"] for p in data["programs"]] == ["ofis", "balans", "sport", "massa"]
+    assert [p["code"] for p in data["programs"]] == ["ofis", "balans", "fitness", "sport", "muscle", "massa", "mass_pro"]
+    assert [p["code"] for p in data["programs"] if not p["active"]] == ["muscle", "mass_pro"]  # shown, not sold
     assert data["programs"][0]["prices"]["14"]["total"] == 1_575_000  # 125 000 × 14 − 10%
     assert [d["days"] for d in data["days"]] == [3, 7, 14] and len(data["districts"]) == 12
     _, boot = await api.call("GET", "/api/bootstrap", USER)
@@ -135,10 +141,10 @@ async def test_price_test_splits_people_for_good(h):
         seen = {}
         for uid in range(1, 41):
             _, data = await ab.call("GET", "/api/nutrition", uid)
-            seen[uid] = data["programs"][2]["prices"]["7"]["per_day"]
+            seen[uid] = next(p for p in data["programs"] if p["code"] == "sport")["prices"]["7"]["per_day"]
         assert set(seen.values()) == {200_000, 180_000}  # 40 people: both groups are there
         _, again = await ab.call("GET", "/api/nutrition", 1)
-        assert again["programs"][2]["prices"]["7"]["per_day"] == seen[1]  # the same group every time
+        assert next(p for p in again["programs"] if p["code"] == "sport")["prices"]["7"]["per_day"] == seen[1]  # the same group every time
         cheap = next(uid for uid, v in seen.items() if v == 180_000)
         _, made = await ab.call("POST", "/api/nutrition/leads", cheap, lead())
         assert made["total"] == 1_197_000
@@ -246,7 +252,7 @@ async def test_statistics_page_is_for_admins_only(h, api):
 
 
 async def test_program_photos_are_served(api):
-    for code in [*nutr.PROGRAMS, "cover"]:
+    for code in {*(p.photo for p in nutr.PROGRAMS.values()), "cover", *(f"cards/{p.photo}" for p in nutr.PROGRAMS.values())}:
         res = await api.client.get(f"/food/{code}.jpg")  # images: no sign-in needed, like the clubs' logos
         assert res.status == 200 and res.content_type == "image/jpeg", code
         assert len(await res.read()) < 200_000  # small enough for a phone

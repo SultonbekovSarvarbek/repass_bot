@@ -29,6 +29,7 @@ from .bot.safe import announce_swept as announce_swept_deals
 from .bot.views import announce_views
 from .bot.nutrition import announce_renew_reminders, announce_trial_followups, run_renewals
 from . import nutrition as nutr
+from . import sportfit
 from .bot.handlers import build_router
 from .bot.middlewares import ContextMiddleware
 from .bot.notify import Notifier
@@ -191,6 +192,7 @@ async def run() -> None:
                 installment_fee=cfg.installment_fee, safe_fee=cfg.safe_fee,
                 listings_max=cfg.listings_max, free_placement=cfg.listing_fee == 0)
     await repo.connect()
+    await sportfit.load(repo)  # SportFit: the prices and on-sale switches an admin set, an uploaded menu
     i18n = I18n()
     bot = Bot(cfg.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML, link_preview_is_disabled=True))
     dp = create_dispatcher(repo, i18n, cfg, bot)
