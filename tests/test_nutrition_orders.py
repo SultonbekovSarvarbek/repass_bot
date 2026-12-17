@@ -19,7 +19,7 @@ from .test_webapp import Api
 
 USER, OTHER, ADMIN = 1, 2, 900
 KEY, MAIN_KEY = "food-key", "main-key"
-TOTAL = 1_264_000  # «Спорт», 7 days
+TOTAL = 1_330_000  # «Спорт», 7 days
 
 
 @pytest.fixture
@@ -276,62 +276,23 @@ async def test_order_point_on_the_map(h, api):
 
 
 # ------------------------------------------------------------------ the trial set
-TRIAL = 99_000  # three days of any program
-
-
-def test_trial_is_three_days_for_one_price():
-    assert nutr.trial_price(nutr.PROGRAMS["sport"]) == {"per_day": 33_000, "full": 570_000, "discount": 83, "total": TRIAL}
-    assert nutr.trial_price(nutr.PROGRAMS["ofis"], "b")["total"] == TRIAL  # whatever the program and the price group
-
-
-async def test_trial_set_once_a_person_paid_at_once_no_freeze(h, api):
+async def test_there_is_no_trial_any_more(h, api):
     _, section = await api.call("GET", "/api/nutrition", USER)
-    assert section["trial"] == {"days": 3, "price": TRIAL, "taken": False}
-    assert section["renew"]["days"] == 7 and section["cards"] is None  # no Subscribe API: renewal by a link
-    assert {p["code"]: p["trial"]["total"] for p in section["programs"]}["sport"] == TRIAL
-
-    status, data = await api.call("POST", "/api/nutrition/leads", USER, lead(trial=True, payment_pref="nasiya"))
-    assert status == 400 and data["field"] == "payment_pref"
-
-    made = await order(api, trial=True)
-    assert made["total"] == TRIAL and made["order"]["trial"] is True and made["order"]["days"] == 3
-    assert made["order"]["pay_url"] and not made["order"]["card_needed"]
-    status, data = await api.call("POST", "/api/nutrition/leads", USER, lead(trial=True))
-    assert status == 409 and data["error"] == "trial_taken"
-    assert (await api.call("GET", "/api/nutrition", USER))[1]["trial"]["taken"] is True
-    assert any("🎁 Пробные дни" in t for t in texts_to(h, ADMIN))
-
-    check = await rpc(api, "CheckPerformTransaction", amount=TRIAL * 100, account={"order_id": str(made["id"])})
-    assert check["result"]["detail"]["items"][0]["title"] == f"Пробные дни питания «Спорт», 3 дн., №{made['id']}"
-    now = int(datetime.now(timezone.utc).timestamp() * 1000)
-    account = {"order_id": str(made["id"])}
-    assert "result" in await rpc(api, "CreateTransaction", id="tx-t", time=now, amount=TRIAL * 100, account=account)
-    assert "result" in await rpc(api, "PerformTransaction", id="tx-t")
-    assert any("Пробные дни №1 оплачены" in t for t in texts_to(h, USER))
-    _, view = await api.call("GET", f"/api/nutrition/orders/{made['id']}", USER)
-    assert view["order"]["status"] == "active" and not view["order"]["can_freeze"] and not view["order"]["can_transfer"]
-    # three ordinary days are a subscription, not a trial; another person may take a trial
-    assert (await order(api, days=3))["order"]["trial"] is False
-    assert (await order(api, uid=OTHER, trial=True))["order"]["trial"] is True
+    assert "trial" not in section and all("trial" not in p for p in section["programs"])
+    made = await order(api, days=3, trial=True)  # an old page's «trial»: an ordinary order at the full price
+    assert made["order"]["trial"] is False and made["total"] == nutr.price(nutr.PROGRAMS["sport"], 3)["total"]
 
 
-async def test_a_cancelled_trial_may_be_taken_again(h, api):
-    made = await order(api, trial=True)
-    assert (await api.call("POST", f"/api/nutrition/orders/{made['id']}/cancel", USER))[0] == 200
-    assert (await order(api, trial=True))["order"]["trial"] is True
-
-
-async def test_the_evening_after_the_trial_the_person_is_asked_how_it_was(h, api):
+async def test_an_old_trial_keeps_its_name_and_its_evening_question(h, api):
     from repass.bot.context import Ctx
     from repass.bot.nutrition import announce_trial_followups
-    made = await order(api, trial=True)  # without auto-renewal: renewing ones hear of the renewal instead
-    await h.repo.db.execute("UPDATE nutrition_leads SET status='active' WHERE id=?", (made["id"],))
-    await h.repo.db.commit()
-    system = Ctx(h.repo, I18n(), h.cfg, {"id": 0, "lang": "ru"})
-    assert await announce_trial_followups(h.dp["notifier"], system) == 0  # its days are still ahead
+    made = await order(api, days=3)
     two_ago = (nutr.local_now().date() - timedelta(days=2)).isoformat()
-    await h.repo.db.execute("UPDATE nutrition_leads SET start_date=? WHERE id=?", (two_ago, made["id"]))
+    await h.repo.db.execute("UPDATE nutrition_leads SET status='active', trial=1, start_date=? WHERE id=?", (two_ago, made["id"]))
     await h.repo.db.commit()
+    _, view = await api.call("GET", f"/api/nutrition/orders/{made['id']}", USER)
+    assert view["order"]["trial"] is True and not view["order"]["can_freeze"]
+    system = Ctx(h.repo, I18n(), h.cfg, {"id": 0, "lang": "ru"})
     assert await announce_trial_followups(h.dp["notifier"], system) == 1
     assert any("Как вам пробные дни «Спорт»" in t for t in texts_to(h, USER))
     assert await announce_trial_followups(h.dp["notifier"], system) == 0  # once

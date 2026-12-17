@@ -1794,13 +1794,6 @@ class Repo:
     async def nutrition_order(self, order_id: int) -> dict[str, Any] | None:
         return await self._one("SELECT * FROM nutrition_leads WHERE id=?", (int(order_id),))
 
-    async def nutrition_trial_taken(self, user_id: int) -> bool:
-        """Has this person a trial set already (one waiting for the money, paid, or refunded)?"""
-        marks = ",".join("?" * len(nutr.TRIAL_TAKEN))
-        return bool(await self._scalar(
-            f"SELECT COUNT(*) FROM nutrition_leads WHERE user_id=? AND trial=1 AND status IN ({marks})",
-            (user_id, *nutr.TRIAL_TAKEN)))
-
     async def nutrition_trials_to_follow(self) -> list[dict[str, Any]]:
         """Paid trial sets nobody has asked about yet, not renewing (whether their days are over is the caller's
         to see)."""

@@ -7,8 +7,7 @@ demand test stay there with the status ``new``) is delivered every day from its 
 frozen (its days move to the end) and given to another person once; the admins confirm both.
 The funnel (``nutrition_events``) still counts every step, now up to the payment.
 
-The trial: three days of any program for one price (``TRIAL_DAYS``, ``TRIAL_PRICE``), once a person. Auto-renewal
-(``renew`` on the order; on by default for the trial): on the last day the person is reminded (``REMIND_AT``), at
+Auto-renewal (``renew`` on the order, the person's choice): on the last day the person is reminded (``REMIND_AT``), at
 ``RENEW_AT`` the next ``RENEW_DAYS`` of the same program are ordered from the day after — paid from the card saved
 at Payme (``payme_subscribe``) or by a link. Turning it off stops the next periods only; the paid days go on.
 
@@ -29,23 +28,20 @@ class Program:
     price_per_day: int  # сум, the test price of one day
 
 
-# Test prices: Tashkent's market (Spot.uz review, January 2025), to check against the kitchens before stage 2.
+# Prices (December 2026): the menu's food at Korzinka's prices (Ofis ~50 000 a day, Balans ~63 000, Sport ~81 000,
+# Massa ~134 000 with the salmon), plus containers, the delivery and the kitchen, plus 25%.
 PROGRAMS: dict[str, Program] = {p.code: p for p in (
-    Program("ofis", 1200, 3, 90_000),
-    Program("balans", 1800, 4, 140_000),
-    Program("sport", 2500, 5, 190_000),
-    Program("massa", 3200, 5, 230_000),
+    Program("ofis", 1200, 3, 125_000),
+    Program("balans", 1800, 4, 150_000),
+    Program("sport", 2500, 5, 200_000),
+    Program("massa", 3200, 5, 250_000),
 )}
 
 # How many days, and the discount for them (percent).
 DAYS: dict[int, int] = {3: 0, 7: 5, 14: 10}
 
-# The trial: three days of any program for one low price, to taste it before a subscription. One a person (the
-# cancelled ones aside), paid at once, no freeze or change of hands. Orders are marked ``trial`` (the old one-day
-# trials too): three days are also an ordinary term, so the days alone do not tell.
-TRIAL_DAYS = 3
-TRIAL_PRICE = 99_000  # сум, whatever the program and the price group
-TRIAL_TAKEN = ("unpaid", "nasiya", "active", "refunded")  # these trials count as taken: no second one
+# Trials (a few days at a low price, once a person) are sold no more; the orders marked ``trial`` that were
+# keep their name, no freeze or change of hands, and the evening question after them.
 
 # Auto-renewal: an order with ``renew`` on gets a new one when its last day comes — RENEW_DAYS of the same
 # program, delivery and address, from the next day, at the price of those days (with their discount). The person
@@ -121,13 +117,6 @@ def price(program: Program, days: int, variant: str = "a") -> dict[str, int]:
     discount = DAYS[days]
     total = round_k(full * (100 - discount) / 100)
     return {"per_day": per_day, "full": full, "discount": discount, "total": total}
-
-
-def trial_price(program: Program, variant: str = "a") -> dict[str, int]:
-    """The trial: TRIAL_DAYS for TRIAL_PRICE; «full» is what those days cost at the ordinary price."""
-    full = price(program, TRIAL_DAYS, variant)["full"]
-    return {"per_day": round_k(TRIAL_PRICE / TRIAL_DAYS), "full": full,
-            "discount": max(0, round((full - TRIAL_PRICE) * 100 / full)), "total": TRIAL_PRICE}
 
 
 # ------------------------------------------------------------------ days

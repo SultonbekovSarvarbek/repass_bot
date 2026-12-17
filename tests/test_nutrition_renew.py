@@ -21,7 +21,8 @@ from .test_nutrition import lead
 from .test_nutrition_orders import ADMIN, KEY, USER, texts_to
 from .test_webapp import Api
 
-WEEK = 1_264_000  # «Спорт», 7 days less 5%
+WEEK = 1_330_000  # «Спорт», 7 days less 5%
+THREE = 600_000  # «Спорт», 3 days
 TODAY = nutr.local_now().date()
 
 
@@ -79,9 +80,9 @@ def system(h):
     return Ctx(h.repo, I18n(), h.cfg, {"id": 0, "lang": "ru"})
 
 
-async def trial_ending_today(h, api, fake, card=True):
-    """A paid trial with auto-renewal whose last day is today (it started two days ago)."""
-    status, made = await api.call("POST", "/api/nutrition/leads", USER, lead(trial=True, renew=True))
+async def order_ending_today(h, api, fake, card=True):
+    """Three paid days with auto-renewal whose last day is today (it started two days ago)."""
+    status, made = await api.call("POST", "/api/nutrition/leads", USER, lead(days=3, renew=True))
     assert status == 201, made
     await h.repo.set_lang(USER, "ru")  # the person has met the bot: a button in the chat works
     if card:
@@ -89,7 +90,7 @@ async def trial_ending_today(h, api, fake, card=True):
         status, data = await api.call("POST", f"/api/nutrition/orders/{made['id']}/card", USER, {"token": "tok-1"})
         assert status == 200, data
         assert data["order"]["status"] == "active" and data["order"]["card"] == "860006******6311"
-        assert fake.charges[-1][:2] == (made["id"], 99_000)
+        assert fake.charges[-1][:2] == (made["id"], THREE)
     else:
         await h.repo.nutrition_pay(made["id"], "test", nutr.earliest_day())
     start = (TODAY - timedelta(days=2)).isoformat()
@@ -99,14 +100,14 @@ async def trial_ending_today(h, api, fake, card=True):
 
 
 async def test_the_card_is_reminded_of_then_charged_at_the_cut_off(h, api, fake, monkeypatch):
-    oid = await trial_ending_today(h, api, fake)
+    oid = await order_ending_today(h, api, fake)
     assert any("Автопродление включено" in t for t in texts_to(h, USER))  # told at the payment already
     at(monkeypatch, 11, 0)
     assert await announce_renew_reminders(h.dp["notifier"], system(h)) == 0  # not yet
     at(monkeypatch, 12, 0)
     assert await announce_renew_reminders(h.dp["notifier"], system(h)) == 1
     soon = texts_to(h, USER)[-1]
-    assert "Сегодня в 20:00 подписка продлится" in soon and "1 264 000" in soon.replace("\xa0", " ") and "6311" in soon
+    assert "Сегодня в 20:00 подписка продлится" in soon and "1 330 000" in soon.replace("\xa0", " ") and "6311" in soon
     assert await announce_renew_reminders(h.dp["notifier"], system(h)) == 0  # once
     at(monkeypatch, 19, 59)
     assert await run_renewals(h.dp["notifier"], system(h)) == 0  # it may still be turned off
@@ -123,7 +124,7 @@ async def test_the_card_is_reminded_of_then_charged_at_the_cut_off(h, api, fake,
 
 
 async def test_a_refused_card_gets_a_link_and_the_admins_hear(h, api, fake, monkeypatch):
-    await trial_ending_today(h, api, fake)
+    await order_ending_today(h, api, fake)
     fake.refuse = "Недостаточно средств"
     at(monkeypatch, 20, 0)
     assert await run_renewals(h.dp["notifier"], system(h)) == 1
@@ -134,7 +135,7 @@ async def test_a_refused_card_gets_a_link_and_the_admins_hear(h, api, fake, monk
 
 
 async def test_without_a_card_the_link_comes_with_the_reminder(h, api, fake, monkeypatch):
-    oid = await trial_ending_today(h, api, fake, card=False)
+    oid = await order_ending_today(h, api, fake, card=False)
     at(monkeypatch, 12, 0)
     assert await announce_renew_reminders(h.dp["notifier"], system(h)) == 1
     new = await h.repo.nutrition_order(oid + 1)
@@ -150,7 +151,7 @@ async def test_without_a_card_the_link_comes_with_the_reminder(h, api, fake, mon
 
 
 async def test_turned_off_in_the_app_nothing_is_charged_and_the_card_is_forgotten(h, api, fake, monkeypatch):
-    oid = await trial_ending_today(h, api, fake)
+    oid = await order_ending_today(h, api, fake)
     at(monkeypatch, 15, 0)
     status, data = await api.call("POST", f"/api/nutrition/orders/{oid}/renew", USER, {"on": False})
     assert status == 200 and data["order"]["renew"] is False and data["order"]["status"] == "active"  # its days go on
@@ -164,7 +165,7 @@ async def test_turned_off_in_the_app_nothing_is_charged_and_the_card_is_forgotte
 
 
 async def test_an_admin_turns_it_off_on_the_persons_request(h, api, fake, monkeypatch):
-    oid = await trial_ending_today(h, api, fake)
+    oid = await order_ending_today(h, api, fake)
     note = (await h.click(ADMIN, AdmCb(action="no", id=oid).pack()))[-1]
     assert "Автопродление:" in str(note)
     await h.click(ADMIN, AdmCb(action="nren", id=oid).pack())
@@ -178,7 +179,7 @@ async def test_an_admin_turns_it_off_on_the_persons_request(h, api, fake, monkey
 
 async def test_a_card_payme_will_not_charge_again_is_refused(h, api, fake):
     fake.recurrent = False
-    status, made = await api.call("POST", "/api/nutrition/leads", USER, lead(trial=True, renew=True))
+    status, made = await api.call("POST", "/api/nutrition/leads", USER, lead(days=3, renew=True))
     status, data = await api.call("POST", f"/api/nutrition/orders/{made['id']}/card", USER, {"token": "tok-x"})
     assert status == 400 and data["error"] == "bad_card" and not fake.charges
     assert (await h.repo.nutrition_order(made["id"]))["status"] == "unpaid"
