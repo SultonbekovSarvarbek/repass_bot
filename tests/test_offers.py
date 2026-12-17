@@ -334,3 +334,19 @@ async def test_admin_sees_who_offered_and_who_only_pressed(h, api):
     assert "• нажали, но цену не отправили: 1" in board
     # through the buttons too
     assert "предложения цены (2)" in texts(await h.click(ADMIN, f"ad:offs:{lid}:0:"))
+
+
+async def test_the_buyer_hears_of_the_meal_programs_the_seller_does_not(h):
+    from repass.bot.offers import render
+    import dataclasses
+    cfg = dataclasses.replace(h.cfg, webapp_url="https://app.example")
+    offer = await h.repo.make_offer(await listing(h), BUYER, 1_500_000)
+    listing_row = await h.repo.get_listing(offer["listing_id"])
+    for side, shown in (("buyer", True), ("seller", False)):
+        ctx = Ctx(h.repo, I18n(), cfg, {"id": BUYER if side == "buyer" else SELLER, "lang": "ru"})
+        text, markup = render(ctx, offer, listing_row, side)
+        assert ("Начинаете тренировки?" in text) is shown
+        assert any("Питание" in b.text for row in markup.inline_keyboard for b in row) is shown
+    declined = await h.repo.decline_offer(offer["id"], SELLER)  # a no: nothing to start
+    text, _m = render(Ctx(h.repo, I18n(), cfg, {"id": BUYER, "lang": "ru"}), declined, listing_row, "buyer")
+    assert "Начинаете тренировки?" not in text

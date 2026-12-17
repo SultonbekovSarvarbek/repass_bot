@@ -109,6 +109,10 @@ def render(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], side: str,
         rows.append([app_btn(ctx, ctx.t("offer.btn.app"), f"offer={oid}")])
     if offer["status"] == OS.AGREED:  # a deal is on: the official group, for both sides
         rows += group_rows(ctx)
+    if side == BUYER and ctx.cfg.webapp_enabled and offer["status"] in (OS.OPEN, OS.AGREED):
+        # the buyer is about to start training: the meal programs, a line and a button, last
+        lines += ["", ctx.t("offer.nutr")]
+        rows.append([app_btn(ctx, ctx.t("app.nutr.open_btn"), "nutrition=1")])
     return "\n".join(lines), kb(*rows) if rows else None
 
 
