@@ -499,6 +499,11 @@ a.btn { text-decoration: none; }
 /* auto-renewal: the tick in the order's form, the block on the order's page, Payme's note under the card form */
 .renew-row .check { align-items: flex-start; padding: 0; }
 .renew-row .check span { display: flex; flex-direction: column; gap: var(--sp-1); }
+/* «Спортпит»: a partner's program, its day price; the admins' switch with its explanation under it */
+.sp-prog .big { font: 700 var(--fs-xl)/1.2 var(--display); letter-spacing: -0.01em; margin-top: var(--sp-2); }
+.sp-card .s { margin-top: var(--sp-1); font-weight: 600; }
+.sp-switch .check { align-items: flex-start; padding: 0; }
+.sp-switch .check > span { display: flex; flex-direction: column; gap: var(--sp-1); }
 .renew-card.on { box-shadow: inset 0 0 0 2px var(--green); }
 .payme-note { display: flex; align-items: center; gap: var(--sp-3); margin-top: var(--gap); }
 .payme-note small { color: var(--hint); font-size: var(--fs-xs); line-height: 1.35; }
@@ -1526,15 +1531,16 @@ function openFilters(c, section) {
 function nutrTile() {
   return h("button", { class: "card nutr-tile", type: "button", onclick: () => go({ name: "nutrition" }) },
     h("img", { class: "thumb", src: foodPhoto("cover"), alt: "", width: 56, height: 56, loading: "lazy", decoding: "async" }),
-    h("div", { class: "grow" }, h("div", { class: "t" }, T("app.nutr.tile")), h("div", { class: "s" }, T("app.nutr.tile_sub")),
-      h("div", { class: "inst" }, "🔁 " + T("app.nutr.tile_trial"))),
+    B.sportfit ? h("div", { class: "grow" }, h("div", { class: "t" }, T("app.nutr.tile")), h("div", { class: "s" }, T("app.nutr.tile_sub")),
+      h("div", { class: "inst" }, "🔁 " + T("app.nutr.tile_trial")))
+      : h("div", { class: "grow" }, h("div", { class: "t" }, T("app.sp.tile")), h("div", { class: "s" }, T("app.sp.tile_sub"))),
     h("span", { class: "go", "aria-hidden": "true" }, "›"));
 }
 // «Питание» offered where people think of training: a listing's page and the «More» tab.
 function nutrPromo() {
   return h("button", { class: "card nutr-tile promo", type: "button", onclick: () => go({ name: "nutrition" }) },
     h("img", { class: "thumb", src: foodPhoto("cover"), alt: "", width: 56, height: 56, loading: "lazy", decoding: "async" }),
-    h("div", { class: "grow" }, h("div", { class: "t" }, T("app.nutr.promo")), h("div", { class: "s" }, T("app.nutr.promo_sub"))),
+    h("div", { class: "grow" }, h("div", { class: "t" }, T("app.nutr.promo")), h("div", { class: "s" }, T(B.sportfit ? "app.nutr.promo_sub" : "app.sp.tile_sub"))),
     h("span", { class: "go", "aria-hidden": "true" }, "›"));
 }
 // In «My membership»: the meal subscription, held like a gym membership. The live one (paid, or waiting for the money)
@@ -1543,6 +1549,7 @@ function nutrPromo() {
 function myNutrTile(orders) {
   const live = orders.find((o) => o.status === "active") || orders.find((o) => o.status === "unpaid" || o.status === "nasiya");
   if (live) return myNutrSub(live, orders.length);
+  if (!orders.length && !B.sportfit) return null;  // our own programs hidden: nothing to subscribe to here
   const last = orders[0];
   return h("button", { class: "card nutr-tile mine", type: "button", onclick: () => go(orders.length ? { name: "norders" } : { name: "nutrition" }) },
     h("img", { class: "thumb", src: foodPhoto("cover"), alt: "", width: 56, height: 56, loading: "lazy", decoding: "async" }),
@@ -1651,13 +1658,153 @@ function nutrCard(p, priceEl) {
         p.active ? h("button", { class: "btn", type: "button", onclick: stop(open) }, T("app.sf.choose")) : null)));
 }
 
+// «Питание»: the partner kitchens («Спортпит»), and our own SportFit programs above them when the admins show them.
 function nutritionView(view, rev) {
+  if (!view.sp) {  // fetched on every visit: opening the section is the funnel's first step
+    load(rev, api("GET", "sportpit"), (data) => { S.sp = view.sp = data; B.sportfit = data.sportfit; render(); });
+    return [spHero(), skeletonRows()];
+  }
+  if (view.sp.sportfit) {
+    const own = sportfitView(view, rev);
+    return view.data ? [...own, h("h2", null, T("app.sp.title")), spList(view.sp)] : own;
+  }
+  const mine = view.sp.orders ? h("button", { class: "btn ghost mb", type: "button", onclick: () => go({ name: "norders" }) },
+    T("app.nutr.my_orders", { n: view.sp.orders })) : null;
+  return [spHero(), nutrAdminBtns(), mine, spList(view.sp)];
+}
+function nutrAdminBtns() {
+  return B.is_admin ? h("div", { class: "sf-admin" },
+    h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "nstats" }) }, T("app.nst.entry")),
+    h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "spadmin" }) }, T("app.spa.entry")),
+    B.sportfit ? h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "nadmin" }) }, T("app.sfa.entry")) : null) : null;
+}
+const spHero = () => h("div", { class: "sf-hero" }, h("div", { class: "sf-brand" }, T("app.sp.brand")), h("h1", null, T("app.sp.slogan")),
+  h("p", { class: "note lead" }, T("app.sp.sub")));
+const spPrice = (n) => n ? T("app.nutr.per_day", { price: money(n) }) : "";
+// The partners as cards: the name, what they are, how many programs and the lowest day price.
+function spList(sp) {
+  if (!sp.partners.length) return h("div", { class: "empty" }, h("p", null, T("app.sp.empty")));
+  return h("div", { class: "stack" }, sp.partners.map((p) => {
+    const prices = p.programs.map((x) => x.price).filter(Boolean);
+    return h("button", { class: "card pad tap sp-card", type: "button", onclick: () => go({ name: "sppartner", id: p.id }) },
+      h("div", { class: "ord-head" }, h("span", { class: "title" }, p.name), h("span", { class: "go", "aria-hidden": "true" }, "›")),
+      p.about ? h("p", { class: "note under" }, p.about) : null,
+      h("div", { class: "s" }, T("app.sp.programs_n", { n: p.programs.length }) + (prices.length ? " · " + T("app.sp.from", { price: money(Math.min(...prices)) }) : "")));
+  }));
+}
+function spPartner(id, rev) {  // from the section, or a screen opened anew: the list first
+  const p = S.sp && S.sp.partners.find((x) => x.id === id);
+  if (!p && !S.sp) load(rev, api("GET", "sportpit"), (data) => { S.sp = data; render(); });
+  return p;
+}
+// A partner: who they are and their programs, each with «Оставить заявку».
+function sppartnerView(view, rev) {
+  const p = spPartner(view.id, rev);
+  if (!p) return S.sp ? [h("div", { class: "empty" }, h("p", null, T("app.sp.err.partner")))] : [skeletonRows(2)];
+  return [h("h1", null, p.name), p.about ? h("p", { class: "note lead" }, p.about) : null,
+    h("div", { class: "stack" }, p.programs.map((x, i) => h("div", { class: "card pad sp-prog" },
+      h("div", { class: "ord-head" }, h("span", { class: "title" }, x.name), x.kcal ? h("span", { class: "badge num" }, money(x.kcal) + " " + T("app.sf.kcal")) : null),
+      x.about ? h("p", { class: "note under" }, x.about) : null,
+      x.price ? h("div", { class: "big num" }, spPrice(x.price)) : null,
+      h("button", { class: "btn mt", type: "button", onclick: () => go({ name: "splead", id: p.id, program: i }) }, T("app.sp.ask"))))),
+    h("p", { class: "note mt" }, T("app.sp.how"))];
+}
+// The request: who, the phone, where, a word to the kitchen. The partner calls back and takes the payment.
+function spleadView(view, rev) {
+  const p = spPartner(view.id, rev);
+  const x = p && p.programs[view.program];
+  if (!x) return S.sp ? [h("div", { class: "empty" }, h("p", null, T("app.sp.err.partner")))] : [skeletonRows(1)];
+  if (view.done) {
+    return [h("div", { class: "empty" }, h("p", null, h("b", null, T("app.sp.done_title"))), h("p", null, T("app.sp.done", { partner: p.name })),
+      h("button", { class: "btn", type: "button", onclick: () => back() }, T("app.sp.done_back")))];
+  }
+  const f = view.f = view.f || { name: B.user.name || "", phone: B.user.phone || "", address: "", comment: "" };
+  const input = (key, el) => { el.value = f[key]; el.addEventListener("input", () => { f[key] = el.value; }); return el; };
+  const fields = {
+    name: field(T("app.nutr.f.name"), input("name", h("input", { type: "text", autocomplete: "name", maxLength: B.limits.name_max }))),
+    phone: field(T("app.nutr.f.phone"), input("phone", h("input", { type: "tel", autocomplete: "tel", inputMode: "tel" }))),
+    address: field(T("app.sp.f.address"), input("address", h("input", { type: "text", maxLength: S.sp.address_max })), { hint: T("app.sp.f.address_hint") }),
+    comment: field(T("app.sp.f.comment"), input("comment", h("textarea", { maxLength: S.sp.comment_max })), { hint: T("app.sp.f.comment_hint") }),
+  };
+  const submit = (e) => busy(e.currentTarget, async () => {
+    try {
+      await api("POST", "sportpit/leads", { ...f, partner: p.id, program: view.program });
+    } catch (err) {
+      if (err.field) { showFieldError(fields, err); return; }
+      throw err;
+    }
+    haptic("success");
+    view.done = true; render();
+  });
+  return [h("h1", null, T("app.sp.form_title")),
+    h("p", { class: "note lead" }, p.name + " · " + x.name + (x.price ? " · " + spPrice(x.price) : "")),
+    h("div", { class: "card" }, Object.values(fields)),
+    h("p", { class: "note mt mb" }, T("app.sp.form_note", { partner: p.name })),
+    h("button", { class: "btn", type: "button", onclick: submit }, T("app.sp.send"))];
+}
+// The admins' «Партнёры»: our own SportFit shown or not, and the partner kitchens — name, words, the chat the requests
+// go to, on show or not, their programs — saved all at once.
+function spadminView(view, rev) {
+  const title = h("h1", null, T("app.spa.title"));
+  if (!view.data) {
+    load(rev, api("GET", "admin/sportpit"), (data) => { view.data = data; view.items = structuredClone(data.partners); render(); });
+    return [title, skeletonRows()];
+  }
+  const d = view.data, items = view.items;
+  const bindTo = (obj, key, el, num) => {
+    el.value = obj[key] == null || (num && !obj[key]) ? "" : (num ? money(obj[key]) : String(obj[key]));
+    el.addEventListener("input", () => { obj[key] = num ? Number(el.value.replace(/\D/g, "")) || 0 : el.value; });
+    return el;
+  };
+  const check = (obj, key, label) => {
+    const el = h("input", { type: "checkbox", checked: !!obj[key] });
+    el.addEventListener("change", () => { obj[key] = el.checked; });
+    return h("label", { class: "check" }, el, h("span", null, label));
+  };
+  const sfBox = h("input", { type: "checkbox", checked: d.sportfit });
+  const cards = items.map((p, n) => h("div", { class: "card pad sfa-row" },
+    h("div", { class: "sfa-head" }, h("b", null, (n + 1) + ". " + (p.name || T("app.spa.new"))),
+      p.leads ? h("span", { class: "badge" }, T("app.spa.leads", { month: p.leads.month, total: p.leads.total })) : null),
+    field(T("app.spa.name"), bindTo(p, "name", h("input", { type: "text", maxLength: 60 }))),
+    field(T("app.spa.about"), bindTo(p, "about", h("textarea", { maxLength: 400 }))),
+    field(T("app.spa.chat"), bindTo(p, "chat_id", h("input", { type: "text", inputMode: "numeric" })), { hint: T("app.spa.chat_hint") }),
+    field(T("app.spa.contact"), bindTo(p, "contact", h("input", { type: "text", maxLength: 60 })), { hint: T("app.spa.contact_hint") }),
+    check(p, "active", T("app.spa.active")),
+    h("h3", null, T("app.spa.programs")),
+    p.programs.map((x, k) => h("div", { class: "card pad mt sp-prog" },
+      field(T("app.spa.p_name"), bindTo(x, "name", h("input", { type: "text", maxLength: 60 }))),
+      field(T("app.spa.p_kcal"), bindTo(x, "kcal", h("input", { type: "text", inputMode: "numeric" }), true)),
+      field(T("app.spa.p_price"), bindTo(x, "price", h("input", { type: "text", inputMode: "numeric" }), true)),
+      field(T("app.spa.p_about"), bindTo(x, "about", h("textarea", { maxLength: 200 }))),
+      h("button", { class: "btn ghost", type: "button", onclick: () => { p.programs.splice(k, 1); render(); } }, T("app.spa.p_remove")))),
+    p.programs.length < d.limits.programs ? h("button", { class: "btn ghost mt", type: "button",
+      onclick: () => { p.programs.push({ name: "", kcal: 0, price: 0, about: "" }); render(); } }, T("app.spa.p_add")) : null,
+    h("button", { class: "btn ghost mt", type: "button", onclick: async () => {
+      if (await ask(T("app.spa.remove_ask", { name: p.name || T("app.spa.new") }))) { items.splice(n, 1); render(); }
+    } }, T("app.spa.remove"))));
+  const save = (e) => busy(e.currentTarget, async () => {
+    const list = items.map(({ leads, ...p }) => ({ ...p, chat_id: p.chat_id == null ? "" : String(p.chat_id).trim() }));
+    view.data = await api("POST", "admin/sportpit", { partners: list, sportfit: sfBox.checked });
+    view.items = structuredClone(view.data.partners);
+    B.sportfit = view.data.sportfit; S.sp = null; S.nutr = null;  // the section reloads
+    toast(T("app.sfa.saved")); render();
+  });
+  return [title, h("p", { class: "note lead" }, T("app.spa.lead")),
+    h("div", { class: "card pad mb sp-switch" }, h("label", { class: "check" }, sfBox, h("span", null, h("b", null, T("app.spa.sportfit")),
+      h("small", { class: "note under" }, T("app.spa.sportfit_hint"))))),
+    cards,
+    items.length < d.limits.partners ? h("button", { class: "btn ghost mt", type: "button",
+      onclick: () => { items.push({ name: "", about: "", contact: "", chat_id: "", active: true, programs: [{ name: "", kcal: 0, price: 0, about: "" }] }); render(); } },
+      T("app.spa.add")) : null,
+    h("button", { class: "btn mt", type: "button", onclick: save }, T("app.sfa.save"))];
+}
+
+// Our own SportFit programs (shown when the admins turn them on).
+function sportfitView(view, rev) {
   const head = [
     h("div", { class: "sf-hero" }, h("div", { class: "sf-brand" }, "SportFit"), h("h1", null, T("app.sf.slogan")),
       h("p", { class: "note lead" }, T("app.sf.sub"))),
-    B.is_admin ? h("div", { class: "sf-admin" },
-      h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "nstats" }) }, T("app.nst.entry")),
-      h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "nadmin" }) }, T("app.sfa.entry"))) : null];
+    nutrAdminBtns()];
   if (!view.data) {  // fetched on every visit: opening the section is the funnel's first step
     load(rev, api("GET", "nutrition"), (data) => { S.nutr = view.data = data; render(); });
     return [...head, skeletonRows()];
@@ -3297,7 +3444,8 @@ function logout() { setSession(null); S.my = null; S.offers = null; S.deals = nu
 
 const VIEWS = { ncard: ncardView, deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, boost: boostView, pay: payView, more: moreView, alerts: alertsView,
   nutrition: nutritionView, nprog: nprogView, nlead: nleadView, norders: nordersView, norder: norderView, nfreeze: nfreezeView,
-  ntransfer: ntransferView, nstats: nstatsView, nmenu: nmenuView, nfit: nfitView, nfitres: nfitresView, nadmin: nadminView, ndish: ndishView };
+  ntransfer: ntransferView, nstats: nstatsView, nmenu: nmenuView, nfit: nfitView, nfitres: nfitresView, nadmin: nadminView, ndish: ndishView,
+  sppartner: sppartnerView, splead: spleadView, spadmin: spadminView };
 
 /* ---------------------------------------------------------------- start */
 function gate(lines, retry) {

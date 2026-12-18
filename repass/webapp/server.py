@@ -42,6 +42,7 @@ from ..bot.nutrition import MIN_VIEWS, PEOPLE_PAGE, nutrition_lead_note, parse_f
 from ..bot.ui import btn, kb, price_advice
 from ..config import Config
 from .. import nutrition as nutr
+from .. import partners
 from .. import sportfit
 from ..sportfit_fit import Answers as FitAnswers, FitError, recommend as fit_recommend
 from .. import ocr
@@ -318,6 +319,10 @@ class WebApp:
         r.add_post(r"/api/nutrition/orders/{id:\d+}/renew", self.nutrition_renew)  # auto-renewal on / off
         r.add_get(r"/api/nutrition/menu/{code:[a-z_]+}", self.nutrition_menu)  # a program's 14 days
         r.add_post("/api/nutrition/fit", self.nutrition_fit)  # «Подобрать питание для меня»: nothing is stored
+        r.add_get("/api/sportpit", self.sportpit)  # «Спортпит»: the partner kitchens and their programs
+        r.add_post("/api/sportpit/leads", self.sportpit_lead)  # a request, sent to the partner's chat
+        r.add_get("/api/admin/sportpit", self.admin_sportpit)
+        r.add_post("/api/admin/sportpit", self.admin_sportpit_save)
         r.add_get("/api/admin/nutrition", self.admin_nutrition)  # the admins' statistics page
         r.add_get("/api/admin/sportfit", self.admin_sportfit)    # the programs' prices, on sale, the menu file
         r.add_post("/api/admin/sportfit", self.admin_sportfit_save)
@@ -534,6 +539,7 @@ class WebApp:
             "group_url": self.cfg.group_url,  # the official Telegram group; empty: not shown
             "cities": list(CITIES),
             "is_admin": ctx.user_id in self.cfg.admin_ids,  # the statistics page; the API checks it again
+            "sportfit": await self._sportfit_shown(),  # our own programs; hidden: «Питание» is the partners'
             "user": {"name": ctx.user.get("contact_name") or ctx.user.get("tg_name") or "",
                      "phone": ctx.user.get("contact_phone") or "", "username": ctx.user.get("username") or ""},
             "limits": {
@@ -1023,6 +1029,106 @@ class WebApp:
         sportfit.apply(await self.repo.get_setting(sportfit.SETTINGS_KEY), data)
         log.info("admin %s uploaded a SportFit menu (%d recipes)", ctx.user_id, len(data["recipes"]))
         return web.json_response(self._sportfit_state())
+
+    # ------------------------------------------------------------------ «Спортпит»: partner kitchens
+    async def _sportfit_shown(self) -> bool:
+        return await self.repo.get_setting(partners.SPORTFIT_KEY) is True
+
+    async def _partners(self) -> list[dict[str, Any]]:
+        return await self.repo.get_setting(partners.KEY) or []
+
+    async def sportpit(self, request: web.Request) -> web.Response:
+        """The partners on show and their programs; ``sportfit``: our own programs are shown too."""
+        ctx = request[CTX]
+        shown = await self._sportfit_shown()
+        if not shown:  # else the programs' own request counts the visit
+            await self.repo.nutrition_event(ctx.user_id, nutr.E_OPENED, lang=ctx.lang, source=request[SOURCE],
+                                            variant=await self._nutr_variant(request))
+        return web.json_response({"partners": [partners.public(p) for p in partners.on_show(await self._partners())],
+                                  "sportfit": shown,
+                                  "orders": len(await self.repo.nutrition_orders_of(ctx.user_id)),
+                                  "comment_max": partners.COMMENT_MAX, "address_max": partners.ADDRESS_MAX})
+
+    async def sportpit_lead(self, request: web.Request) -> web.Response:
+        """A request for a partner's program: stored, sent to the partner's chat and to the admins. No money here: the
+        partner calls back, takes the payment and delivers."""
+        ctx = request[CTX]
+        body = await self._json(request)
+        partner = next((p for p in partners.on_show(await self._partners()) if p["id"] == body.get("partner")), None)
+        if partner is None:
+            raise ApiError(404, "no_partner", ctx.t("app.sp.err.partner"))
+        index = body.get("program")
+        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(partner["programs"]):
+            raise ApiError(400, "bad_program", ctx.t("app.nutr.err.program"), "program")
+        program = partner["programs"][index]
+        try:
+            name = parse_name(body.get("name"))
+        except ValidationError as e:
+            raise ApiError(400, e.code, ctx.t(f"err.{e.code}"), "name") from None
+        try:
+            phone = normalize_phone(body.get("phone"))
+        except ValidationError as e:
+            raise ApiError(400, e.code, ctx.t(f"err.{e.code}"), "phone") from None
+        address = " ".join(str(body.get("address") or "").split())
+        if len(address) > partners.ADDRESS_MAX:
+            raise ApiError(400, "too_long", ctx.t("app.nutr.err.too_long", max=partners.ADDRESS_MAX), "address")
+        comment = str(body.get("comment") or "").strip()
+        if len(comment) > partners.COMMENT_MAX:
+            raise ApiError(400, "too_long", ctx.t("app.nutr.err.too_long", max=partners.COMMENT_MAX), "comment")
+        if await self.repo.partner_leads_today(ctx.user_id) >= partners.LEADS_PER_DAY:
+            raise ApiError(429, "too_many", ctx.t("app.sp.err.too_many"))
+        lead = await self.repo.add_partner_lead(ctx.user_id, {
+            "partner_id": partner["id"], "partner_name": partner["name"], "program": program["name"], "name": name,
+            "phone": phone, "address": address, "comment": comment, "lang": ctx.lang})
+        await self.repo.nutrition_event(ctx.user_id, nutr.E_LEAD, lang=ctx.lang, source=request[SOURCE],
+                                        variant=await self._nutr_variant(request),
+                                        payload={"partner": partner["id"], "partner_lead": lead["id"]})
+        username = ctx.user.get("username") or ""
+
+        def note(t: Ctx) -> str:
+            e = html.escape
+            return t.t("sp.n.lead", id=lead["id"], partner=e(partner["name"]), program=e(program["name"]),
+                       price=fmt_money(program["price"]) if program["price"] else "—", name=e(name), phone=phone,
+                       tg="@" + e(username) if username else "—", address=e(address) or "—", comment=e(comment) or "—")
+        sent = False
+        if partner["chat_id"]:  # the partner's chat hears in Russian
+            try:
+                await self.bot.send_message(partner["chat_id"], note(ctx.for_lang("ru", partner["chat_id"])))
+                await self.repo.mark_partner_lead_sent(lead["id"])
+                sent = True
+            except TelegramAPIError as e:
+                log.warning("partner %s chat %s: request %s not sent: %s", partner["id"], partner["chat_id"], lead["id"], e)
+        await self.notifier.admins(ctx, lambda a: (note(a) + "\n\n" + a.t("sp.n.sent" if sent else "sp.n.not_sent"), None))
+        return web.json_response({"ok": True, "id": lead["id"]}, status=201)
+
+    def _sportpit_state(self, items: list[dict[str, Any]], counts: dict[int, dict[str, int]], shown: bool) -> dict[str, Any]:
+        zero = {"total": 0, "month": 0}
+        return {"partners": [{**p, "leads": counts.get(p["id"], zero)} for p in items], "sportfit": shown,
+                "limits": {"partners": partners.PARTNERS_MAX, "programs": partners.PROGRAMS_MAX}}
+
+    async def admin_sportpit(self, request: web.Request) -> web.Response:
+        self._admin(request[CTX])
+        return web.json_response(self._sportpit_state(await self._partners(), await self.repo.partner_lead_counts(),
+                                                      await self._sportfit_shown()))
+
+    async def admin_sportpit_save(self, request: web.Request) -> web.Response:
+        """The whole list of partners as the admins left it, and whether our own SportFit programs are shown."""
+        ctx = request[CTX]
+        self._admin(ctx)
+        body = await self._json(request)
+        if "partners" in body:
+            try:
+                items = partners.clean(body["partners"])
+            except partners.PartnerError as e:
+                raise ApiError(400, e.code, ctx.t(f"app.spa.err.{e.code}", where=e.where or "—")) from None
+            await self.repo.set_setting(partners.KEY, items)
+            log.info("admin %s saved %d partners", ctx.user_id, len(items))
+        if "sportfit" in body:
+            if not isinstance(body["sportfit"], bool):
+                raise ApiError(400, "bad_request", "Bad request")
+            await self.repo.set_setting(partners.SPORTFIT_KEY, body["sportfit"])
+            log.info("admin %s: SportFit shown %s", ctx.user_id, body["sportfit"])
+        return await self.admin_sportpit(request)
 
     async def admin_nutrition(self, request: web.Request) -> web.Response:
         """«Питание»'s statistics for the admins' page: the funnel (people and every tap), by program, what people

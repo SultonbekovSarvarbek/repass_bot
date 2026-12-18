@@ -332,6 +332,22 @@ CREATE TABLE IF NOT EXISTS settings (
     value      TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+-- «Спортпит»: a request for a partner kitchen's program; the bot sends it to the partner's chat (``sent``).
+CREATE TABLE IF NOT EXISTS partner_leads (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    partner_id   INTEGER NOT NULL,
+    partner_name TEXT NOT NULL,
+    program      TEXT NOT NULL,
+    user_id      INTEGER NOT NULL,
+    name         TEXT NOT NULL,
+    phone        TEXT NOT NULL,
+    address      TEXT NOT NULL DEFAULT '',
+    comment      TEXT NOT NULL DEFAULT '',
+    lang         TEXT NOT NULL,
+    sent         INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS partner_leads_user ON partner_leads(user_id, created_at);
 
 -- «Tell me when one appears»: a buyer's club and city (or any) and top price (or any); one per buyer, club and city.
 CREATE TABLE IF NOT EXISTS alerts (
@@ -2260,6 +2276,33 @@ class Repo:
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
                 (key, json.dumps(value, ensure_ascii=False), now_iso()),
             )
+
+    # -------------------------------------------------------------------- «Спортпит»: partners' requests
+    async def partner_leads_today(self, user_id: int) -> int:
+        """Requests to partners from this person in the last 24 hours."""
+        since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
+        return await self._scalar("SELECT COUNT(*) FROM partner_leads WHERE user_id=? AND created_at>=?", (user_id, since))
+
+    async def add_partner_lead(self, user_id: int, lead: dict[str, Any]) -> dict[str, Any]:
+        cols = ("partner_id", "partner_name", "program", "name", "phone", "address", "comment", "lang")
+        async with self.tx():
+            cur = await self.db.execute(
+                f"INSERT INTO partner_leads(user_id, {', '.join(cols)}, created_at) VALUES (?,{','.join('?' * len(cols))},?)",
+                (user_id, *(lead[c] for c in cols), now_iso()))
+            lead_id = cur.lastrowid
+        return await self._one("SELECT * FROM partner_leads WHERE id=?", (lead_id,))
+
+    async def mark_partner_lead_sent(self, lead_id: int) -> None:
+        async with self.tx():
+            await self.db.execute("UPDATE partner_leads SET sent=1 WHERE id=?", (lead_id,))
+
+    async def partner_lead_counts(self) -> dict[int, dict[str, int]]:
+        """Each partner's requests: all of them and the last 30 days'."""
+        since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(timespec="seconds")
+        rows = await self._all(
+            "SELECT partner_id, COUNT(*) AS total, SUM(created_at>=?) AS month FROM partner_leads GROUP BY partner_id",
+            (since,))
+        return {r["partner_id"]: {"total": r["total"], "month": r["month"] or 0} for r in rows}
 
     async def reprice(self, today: date | None = None) -> int:
         """Every day: the automatic price lowered to what the days still left are worth. Listings in a deal
