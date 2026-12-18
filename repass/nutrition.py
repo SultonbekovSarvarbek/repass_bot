@@ -24,7 +24,7 @@ from .sportfit import PROGRAMS, Program  # noqa: F401  (the live catalogue: an a
 # Massa ~134 000 with the salmon), plus containers, the delivery and the kitchen, plus 25%. In sportfit.DEFAULTS.
 
 # How many days, and the discount for them (percent).
-DAYS: dict[int, int] = {3: 0, 7: 5, 14: 10}
+DAYS: dict[int, int] = {3: 0, 7: 5, 14: 7}  # % off; 10% on 14 days left the lighter programs almost nothing
 
 # Trials (a few days at a low price, once a person) are sold no more; the orders marked ``trial`` that were
 # keep their name, no freeze or change of hands, and the evening question after them.

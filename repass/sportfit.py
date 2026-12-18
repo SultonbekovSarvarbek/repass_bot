@@ -79,13 +79,13 @@ class Program:
 # The programs, in the order shown. Calories and macros: the brief (they agree with the file's averages; with a
 # menu they are taken from it, see _derive).
 DEFAULTS: tuple[Program, ...] = (
-    Program("ofis", 1200, 3, 125_000, 70, 40, 147, 174, menu="office", workday=True, photo="ofis"),
-    Program("balans", 1800, 4, 150_000, 105, 58, 223, 184, menu="balance", photo="balans"),
-    Program("fitness", 2150, 5, 175_000, 126, 66, 274, menu="balance+snack2", photo="balans", preliminary=True),
-    Program("sport", 2500, 5, 200_000, 144, 80, 313, 261, menu="sport", photo="sport"),
-    Program("muscle", 2800, 5, 225_000, 165, 88, 337, active=False, photo="sport", preliminary=True),
-    Program("massa", 3200, 5, 250_000, 168, 103, 414, 309, menu="sport_plus", photo="massa"),
-    Program("mass_pro", 3500, 6, 285_000, 190, 108, 442, active=False, photo="massa", preliminary=True),
+    Program("ofis", 1200, 3, 135_000, 70, 40, 147, 174, menu="office", workday=True, photo="ofis"),
+    Program("balans", 1800, 4, 175_000, 105, 58, 223, 184, menu="balance", photo="balans"),
+    Program("fitness", 2150, 5, 205_000, 126, 66, 274, menu="balance+snack2", photo="balans", preliminary=True),
+    Program("sport", 2500, 5, 235_000, 144, 80, 313, 261, menu="sport", photo="sport"),
+    Program("muscle", 2800, 5, 260_000, 165, 88, 337, active=False, photo="sport", preliminary=True),
+    Program("massa", 3200, 5, 285_000, 168, 103, 414, 309, menu="sport_plus", photo="massa"),
+    Program("mass_pro", 3500, 6, 320_000, 190, 108, 442, active=False, photo="massa", preliminary=True),
 )
 PROGRAMS: dict[str, Program] = {}
 

@@ -61,8 +61,8 @@ async def test_meal_programs_without_a_login(client):
     data = await (await client.get("/public/nutrition")).json()
     sport = next(p for p in data["programs"] if p["code"] == "sport")
     assert [p["code"] for p in data["programs"]] == ["ofis", "balans", "fitness", "sport", "massa"]  # on sale only
-    assert sport["name"] == "Спорт" and sport["per_day"] == 200_000 and sport["protein"] == 144
-    assert sport["prices"]["7"]["total"] == 1_330_000 and "trial" not in data
+    assert sport["name"] == "Спорт" and sport["per_day"] == 235_000 and sport["protein"] == 144
+    assert sport["prices"]["7"]["total"] == 1_562_750 and "trial" not in data
 
 
 # ------------------------------------------------------------------ the site's links into the bot

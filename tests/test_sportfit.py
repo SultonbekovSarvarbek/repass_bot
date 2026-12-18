@@ -182,7 +182,7 @@ async def test_menu_endpoint_and_programs_not_on_sale(h, api):
     status, data = await api.call("POST", "/api/nutrition/leads", USER, lead(program="muscle"))
     assert status == 409 and data["error"] == "not_on_sale"
     status, made = await api.call("POST", "/api/nutrition/leads", USER, lead(program="fitness", days=7))
-    assert status == 201 and made["total"] == 1_163_750  # 175 000 × 7 − 5%, exact
+    assert status == 201 and made["total"] == 1_363_250  # 205 000 × 7 − 5%, exact
 
 
 # ------------------------------------------------------------------ the admins

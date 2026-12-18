@@ -19,7 +19,7 @@ from .test_webapp import Api
 
 USER, OTHER, ADMIN = 1, 2, 900
 KEY, MAIN_KEY = "food-key", "main-key"
-TOTAL = 1_330_000  # «Спорт», 7 days
+TOTAL = 1_562_750  # «Спорт», 7 days
 
 
 @pytest.fixture

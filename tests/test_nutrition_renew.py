@@ -21,8 +21,8 @@ from .test_nutrition import lead
 from .test_nutrition_orders import ADMIN, KEY, USER, texts_to
 from .test_webapp import Api
 
-WEEK = 1_330_000  # «Спорт», 7 days less 5%
-THREE = 600_000  # «Спорт», 3 days
+WEEK = 1_562_750  # «Спорт», 7 days less 5%
+THREE = 705_000  # «Спорт», 3 days
 TODAY = nutr.local_now().date()
 
 
@@ -107,7 +107,7 @@ async def test_the_card_is_reminded_of_then_charged_at_the_cut_off(h, api, fake,
     at(monkeypatch, 12, 0)
     assert await announce_renew_reminders(h.dp["notifier"], system(h)) == 1
     soon = texts_to(h, USER)[-1]
-    assert "Сегодня в 20:00 подписка продлится" in soon and "1 330 000" in soon.replace("\xa0", " ") and "6311" in soon
+    assert "Сегодня в 20:00 подписка продлится" in soon and "1 562 750" in soon.replace("\xa0", " ") and "6311" in soon
     assert await announce_renew_reminders(h.dp["notifier"], system(h)) == 0  # once
     at(monkeypatch, 19, 59)
     assert await run_renewals(h.dp["notifier"], system(h)) == 0  # it may still be turned off

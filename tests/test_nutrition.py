@@ -47,16 +47,16 @@ def admin_texts(h):
 # ------------------------------------------------------------------ prices
 def test_price_with_the_discount_for_the_days():
     sport = nutr.PROGRAMS["sport"]
-    assert nutr.price(sport, 3) == {"per_day": 200_000, "full": 600_000, "discount": 0, "total": 600_000, "saved": 0,
-                                    "day_total": 200_000}
-    assert nutr.price(sport, 7) == {"per_day": 200_000, "full": 1_400_000, "discount": 5, "total": 1_330_000,
-                                    "saved": 70_000, "day_total": 190_000}
-    assert nutr.price(sport, 14)["total"] == 2_520_000     # 2 800 000 − 10%
+    assert nutr.price(sport, 3) == {"per_day": 235_000, "full": 705_000, "discount": 0, "total": 705_000, "saved": 0,
+                                    "day_total": 235_000}
+    assert nutr.price(sport, 7) == {"per_day": 235_000, "full": 1_645_000, "discount": 5, "total": 1_562_750,
+                                    "saved": 82_250, "day_total": 223_250}
+    assert nutr.price(sport, 14)["total"] == 3_059_700     # 3 290 000 − 7%
     b = nutr.price(sport, 7, "b")                           # the price test: 10% lower a day
-    assert b["per_day"] == 180_000 and b["total"] == 1_197_000
-    # exact sums, nothing rounded: «Офис» for 7 days is 875 000 − 5% = 831 250
+    assert b["per_day"] == 211_500 and b["total"] == 1_406_475
+    # exact sums, nothing rounded: «Офис» for 7 days is 945 000 − 5% = 897 750
     office = nutr.price(nutr.PROGRAMS["ofis"], 7)
-    assert office["total"] == 831_250 and office["day_total"] == 118_750 and office["saved"] == 43_750
+    assert office["total"] == 897_750 and office["day_total"] == 128_250 and office["saved"] == 47_250
     assert [p.meals for p in nutr.PROGRAMS.values()] == [3, 4, 5, 5, 5, 5, 6]
 
 
@@ -66,7 +66,7 @@ async def test_section_shows_programs_and_counts_the_visit(h, api):
     assert status == 200
     assert [p["code"] for p in data["programs"]] == ["ofis", "balans", "fitness", "sport", "muscle", "massa", "mass_pro"]
     assert [p["code"] for p in data["programs"] if not p["active"]] == ["muscle", "mass_pro"]  # shown, not sold
-    assert data["programs"][0]["prices"]["14"]["total"] == 1_575_000  # 125 000 × 14 − 10%
+    assert data["programs"][0]["prices"]["14"]["total"] == 1_757_700  # 135 000 × 14 − 7%
     assert [d["days"] for d in data["days"]] == [3, 7, 14] and len(data["districts"]) == 12
     _, boot = await api.call("GET", "/api/bootstrap", USER)
     assert boot["texts"]["nutr.p.sport.name"] == "Спорт" and "app.nutr.order" in boot["texts"]
@@ -88,13 +88,13 @@ async def test_events_from_the_page_are_whitelisted(h, api):
 
 async def test_request_is_saved_priced_by_the_server_and_the_admins_hear(h, api):
     status, data = await api.call("POST", "/api/nutrition/leads", USER, lead(total=1, price_per_day=1))
-    assert status == 201 and data["total"] == 1_330_000  # the page's numbers are ignored
+    assert status == 201 and data["total"] == 1_562_750  # the page's numbers are ignored
     row, = await h.repo.nutrition_leads()
     assert (row["phone"], row["district"], row["price_per_day"], row["total"], row["source"], row["lang"]) == \
-        ("+998901112233", "yunusabad", 200_000, 1_330_000, "app", "ru")
+        ("+998901112233", "yunusabad", 235_000, 1_562_750, "app", "ru")
     note, = admin_texts(h)
     assert "Подписка на питание №1" in note and "+998901112233" in note and "Спорт" in note and "орехи" in note
-    assert "Юнусабадский" in note and "Сразу — Payme" in note and "1\u00a0330\u00a0000" in note
+    assert "Юнусабадский" in note and "Сразу — Payme" in note and "1\u00a0562\u00a0750" in note
     assert "Амира Темура" in note and "Ждёт оплаты" in note and row["status"] == nutr.UNPAID
     f = await h.repo.nutrition_funnel()
     assert f["steps"] == {nutr.E_LEAD: 1} and f["leads"] == 1 and f["leads_by_program"] == {"sport": 1}
@@ -142,12 +142,12 @@ async def test_price_test_splits_people_for_good(h):
         for uid in range(1, 41):
             _, data = await ab.call("GET", "/api/nutrition", uid)
             seen[uid] = next(p for p in data["programs"] if p["code"] == "sport")["prices"]["7"]["per_day"]
-        assert set(seen.values()) == {200_000, 180_000}  # 40 people: both groups are there
+        assert set(seen.values()) == {235_000, 211_500}  # 40 people: both groups are there
         _, again = await ab.call("GET", "/api/nutrition", 1)
         assert next(p for p in again["programs"] if p["code"] == "sport")["prices"]["7"]["per_day"] == seen[1]  # the same group every time
-        cheap = next(uid for uid, v in seen.items() if v == 180_000)
+        cheap = next(uid for uid, v in seen.items() if v == 211_500)
         _, made = await ab.call("POST", "/api/nutrition/leads", cheap, lead())
-        assert made["total"] == 1_197_000
+        assert made["total"] == 1_406_475
     f = await h.repo.nutrition_funnel()
     assert f["steps"][nutr.E_VARIANT] == 40  # each group given once
     assert sum(v.get(nutr.E_OPENED, 0) for v in f["by_variant"].values()) == 40
