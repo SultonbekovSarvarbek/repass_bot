@@ -145,7 +145,11 @@ svg.ico { width: 1.15em; height: 1.15em; flex: none; vertical-align: -0.2em; mar
 .drawer .dhead h2 { margin: 0; font-size: var(--fs-2xl); text-transform: none; letter-spacing: normal; color: var(--text); }
 .drawer .dclose { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--card); }
 .drawer .dclose svg { width: 20px; height: 20px; }
-.drawer .dbody { flex: 1; overflow-y: auto; padding: 0 16px 16px; }
+.drawer .dbody { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 16px; }
+/* a drawer or a sheet open: the page under it stays put (iOS scrolls the page through the panel otherwise) */
+body.locked { position: fixed; left: 0; right: 0; overflow: hidden; }
+.drawer-bg, .overlay { overscroll-behavior: contain; touch-action: none; }
+.overlay .sheet-card { touch-action: pan-y; }
 .drawer .dbody h3 { margin: var(--gap-lg) 4px var(--sp-2); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--hint); }
 .drawer .opts { background: var(--card); border-radius: var(--r-lg); overflow: hidden; }
 .drawer .opt { display: flex; align-items: center; gap: 10px; width: 100%; padding: var(--pad-y) var(--pad-x); text-align: left; border-bottom: 1px solid var(--line); }
@@ -596,7 +600,7 @@ a.btn { text-decoration: none; }
 .overlay .title { font-size: var(--fs-lg); font-weight: 700; }
 .overlay .sub { font-size: var(--fs-md); opacity: 0.8; max-width: 280px; }
 .overlay.sheet { justify-content: flex-end; padding: 0; }
-.sheet-card { width: 100%; max-width: 560px; max-height: 92vh; overflow: auto; text-align: left; padding: 20px 16px calc(16px + var(--safe-b));
+.sheet-card { width: 100%; max-width: 560px; max-height: 92vh; overflow: auto; overscroll-behavior: contain; text-align: left; padding: 20px 16px calc(16px + var(--safe-b));
   border-radius: var(--r-xl) var(--r-xl) 0 0; background: var(--card); color: var(--text); display: grid; gap: var(--gap); }
 .sheet-card .title { font: 700 var(--fs-xl)/1.25 var(--display); margin: 2px 4px 4px; }
 .sheet-card .rows { background: var(--page); border-radius: var(--r-md); }
@@ -1029,10 +1033,25 @@ function priceInput(placeholder) {
   input.digits = () => input.value.replace(/\D/g, "");
   return input;
 }
+// The page under a drawer or a sheet is held where it is: body fixed at the scroll it had, put back on close.
+// Counted, so a sheet over the drawer and its closing do not let the page go early.
+let scrollLocks = 0, lockedY = 0;
+function lockScroll() {
+  if (scrollLocks++) return;
+  lockedY = window.scrollY;
+  document.body.style.top = -lockedY + "px";
+  document.body.classList.add("locked");
+}
+function unlockScroll() {
+  if (!scrollLocks || --scrollLocks) return;
+  document.body.classList.remove("locked");
+  document.body.style.top = "";
+  window.scrollTo(0, lockedY);
+}
 // «Offer my price» as a sheet over the page: the prices it is compared with, the field, «Send» and «Cancel».
 // ``send(digits)`` posts the price; a wrong price is shown under the field and the sheet stays open.
 function priceSheet(title, rows, placeholder, hint, sendLabel, send) {
-  const close = () => { box.remove(); document.body.classList.remove("typing"); };
+  const close = () => { if (!box.isConnected) return; box.remove(); unlockScroll(); document.body.classList.remove("typing"); };
   const input = priceInput(placeholder);
   const wrap = field(T("app.offer.bid_label"), input, hint ? { hint } : null);
   const submit = h("button", { class: "btn", type: "button", onclick: (e) => busy(e.currentTarget, async () => {
@@ -1052,6 +1071,7 @@ function priceSheet(title, rows, placeholder, hint, sendLabel, send) {
       h("div", { class: "rows" }, wrap),
       submit,
       h("button", { class: "btn ghost", type: "button", onclick: close }, T("app.offer.cancel"))));
+  lockScroll();
   document.body.append(box);
   setTimeout(() => input.focus(), 60);
 }
@@ -1408,7 +1428,7 @@ function addDays(iso, n) {
 // «Проверьте объявление»: the seller confirms the summary before it goes to moderation.
 function confirmSheet(title, rows, okText, backText) {
   return new Promise((resolve) => {
-    const done = (ok) => { box.remove(); resolve(ok); };
+    const done = (ok) => { box.remove(); unlockScroll(); resolve(ok); };
     const box = h("div", { class: "overlay sheet", role: "dialog", "aria-modal": "true" },
       h("div", { class: "sheet-card" },
         h("div", { class: "title" }, title),
@@ -1416,6 +1436,7 @@ function confirmSheet(title, rows, okText, backText) {
           h("div", { class: strong ? "strong" : null }, h("span", { class: "k" }, k), h("span", { class: "v num" }, v)))),
         h("button", { class: "btn", type: "button", onclick: () => done(true) }, okText),
         h("button", { class: "btn ghost", type: "button", onclick: () => done(false) }, backText)));
+    lockScroll();
     document.body.append(box);
   });
 }
@@ -1495,8 +1516,11 @@ function openFilters(c, section) {
   const cities = [...new Set((B.cities || []).concat((c.cities || []).map((x) => x.code), c.city ? [c.city] : []))]
     .map((code) => ({ code, count: cityCount(code) }));
   const bg = h("div", { class: "drawer-bg" });
+  let closed = false;
   const close = () => {
-    panel.classList.remove("on"); bg.classList.remove("on");
+    if (closed) return;
+    closed = true;
+    panel.classList.remove("on"); bg.classList.remove("on"); unlockScroll();
     document.removeEventListener("keydown", onKey);
     setTimeout(() => { panel.remove(); bg.remove(); }, 230);
   };
@@ -1517,6 +1541,7 @@ function openFilters(c, section) {
   bg.addEventListener("click", close);
   document.addEventListener("keydown", onKey);
   iconize(panel);
+  lockScroll();
   document.body.append(bg, panel);
   requestAnimationFrame(() => {
     bg.classList.add("on"); panel.classList.add("on");
