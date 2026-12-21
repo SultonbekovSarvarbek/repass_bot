@@ -102,7 +102,7 @@ MY_LIMIT = 100
 PUBLIC_CATALOG_MAX = 60  # the landing page shows at most this many listings
 CATALOG_PAGE_MAX = 50
 # Texts the page needs, by key prefix. Everything else stays on the server.
-CLIENT_TEXT_PREFIXES = ("app.", "city.", "status.", "offer.state.", "offer.status.", "safe.state.", "safe.status.", "nutr.")
+CLIENT_TEXT_PREFIXES = ("app.", "city.", "status.", "offer.state.", "offer.status.", "offer.promote", "offer.btn.promote", "safe.state.", "safe.status.", "nutr.")
 
 # Per-request context. Newer aiohttp wants typed keys; older versions only know strings.
 CTX = web.RequestKey("ctx", Ctx) if hasattr(web, "RequestKey") else "ctx"
@@ -181,6 +181,7 @@ def offer_view(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], seller:
                 "again": side == BUYER and offer["status"] in (OS.DECLINED, OS.CLOSED)
                          and ctx.repo.is_available(listing)},             # a no is not the end: another price
     }
+    view["promote"] = offer_msgs.promote(ctx, offer, listing, side)  # «Want more buyers? Raise it to TOP»
     if offer["status"] == OS.AGREED:  # the commission of the agreed price, in sums: at once or month by month
         view["fees"] = ctx.repo.deal_fees(listing, offer["price"], side)
     if offer["status"] in (OS.OPEN, OS.AGREED):

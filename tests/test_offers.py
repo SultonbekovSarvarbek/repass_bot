@@ -127,10 +127,14 @@ async def test_bargain_in_the_chat(h):
     assert "Покупатель предложил свою цену" in to_seller.text and "<b>1\xa0500\xa0000 сум</b>" in to_seller.text
     assert "Объявление №1 · 1Fit · Ташкент" in to_seller.text and "Цена в объявлении: 2\xa0000\xa0000 сум" in to_seller.text
     assert [b.text for b in buttons_of(to_seller)] == [
-        "✅ Согласиться на 1\xa0500\xa0000 сум", "💬 Предложить свою цену", "❌ Отказать", "✈️ Написать покупателю в Telegram"]
+        "✅ Согласиться на 1\xa0500\xa0000 сум", "💬 Предложить свою цену", "❌ Отказать", "✈️ Написать покупателю в Telegram",
+        "🚀 Поднять в ТОП"]
     # ... and the seller the buyer's Telegram: no phone, the buyer gave none
     assert f'🛒 Покупатель: <a href="tg://user?id={BUYER}">Name{BUYER}</a> @user{BUYER}' in to_seller.text
-    assert buttons_of(to_seller)[-1].url == f"https://t.me/user{BUYER}"
+    assert buttons_of(to_seller)[-2].url == f"https://t.me/user{BUYER}"
+    # a buyer is bargaining: the seller is told TOP brings more of them, with the button to the packs
+    assert "Хотите больше покупателей?" in to_seller.text
+    assert buttons_of(to_seller)[-1].callback_data == f"bs:menu:{lid}:"
     # the admins hear of every step: who offered what, with both people to write to
     note = h.to(ADMIN)[-1]
     assert "Покупатель предложил цену" in note.text and "Предложенная цена: <b>1\xa0500\xa0000 сум</b>" in note.text
@@ -237,13 +241,15 @@ async def test_offers_in_the_mini_app(h, api):
     # each side sees how to reach the other from the first price on
     assert o["seller"] == {"name": "Алишер", "phone": "+998901112233", "username": "user1", "user_id": SELLER} and "buyer" not in o
     # the seller hears in the chat, with the buttons, and sees it in the app
-    assert "Покупатель предложил свою цену" in h.to(SELLER)[-1].text and len(buttons_of(h.to(SELLER)[-1])) == 4
+    assert "Покупатель предложил свою цену" in h.to(SELLER)[-1].text and len(buttons_of(h.to(SELLER)[-1])) == 5
     _, boot = await api.call("GET", "/api/bootstrap", SELLER)
     assert boot["offers_waiting"] == 1 and "offer.state.answer_seller" in boot["texts"]
     _, mine = await api.call("GET", "/api/offers", SELLER)
     s = mine["items"][0]
     assert mine["waiting"] == 1 and s["side"] == "seller" and s["can"] == {"answer": True, "withdraw": False, "again": False}
     assert s["buyer"] == {"name": f"Name{BUYER}", "username": f"user{BUYER}"} and "seller" not in s  # the buyer's Telegram, no more
+    assert s["promote"] is True and o["promote"] is False  # «Raise it to TOP»: the seller's plate, not the buyer's
+    assert "offer.promote_ttl" in boot["texts"] and "offer.btn.promote" in boot["texts"]
     assert "buyer_id" not in json.dumps(mine) and "phone" not in json.dumps(s["buyer"])
 
     for uid, path, body, code in (
@@ -350,3 +356,23 @@ async def test_the_buyer_hears_of_the_meal_programs_the_seller_does_not(h):
     declined = await h.repo.decline_offer(offer["id"], SELLER)  # a no: nothing to start
     text, _m = render(Ctx(h.repo, I18n(), cfg, {"id": BUYER, "lang": "ru"}), declined, listing_row, "buyer")
     assert "Начинаете тренировки?" not in text
+
+
+async def test_the_seller_is_told_of_top_while_a_buyer_bargains(h):
+    """«Want more buyers? Raise it to TOP» under a buyer's price: not once it is in TOP or VIP, not once agreed."""
+    from repass.bot.offers import promote, render
+    offer = await h.repo.make_offer(await listing(h), BUYER, 1_500_000)
+    lid = offer["listing_id"]
+    seller, buyer = (Ctx(h.repo, I18n(), h.cfg, {"id": uid, "lang": lang}) for uid, lang in ((SELLER, "uz"), (BUYER, "ru")))
+    row = await h.repo.get_listing(lid)
+    text, markup = render(seller, offer, row, "seller")
+    assert "Кўпроқ харидор керакми?" in text
+    assert [b.callback_data for b in markup.inline_keyboard[-1]] == [f"bs:menu:{lid}:"]
+    assert not promote(buyer, offer, row, "buyer")
+    later = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat(timespec="seconds")
+    for column in ("top_until", "vip_until"):  # already promoted: nothing to sell
+        await h.repo.db.execute(f"UPDATE listings SET {column}=? WHERE id=?", (later, lid))
+        assert not promote(seller, offer, await h.repo.get_listing(lid), "seller")
+        await h.repo.db.execute(f"UPDATE listings SET {column}=NULL WHERE id=?", (lid,))
+    agreed = await h.repo.accept_offer(offer["id"], SELLER)
+    assert not promote(seller, agreed, await h.repo.get_listing(lid), "seller")

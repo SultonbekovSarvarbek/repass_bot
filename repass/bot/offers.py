@@ -14,7 +14,7 @@ from aiogram.types import InlineKeyboardMarkup
 from ..clubs import club_name
 from ..money import fmt_money
 from ..repo import BUYER, OS, SELLER
-from .callbacks import AdmCb, OfferCb, SafeCb
+from .callbacks import AdmCb, BoostCb, OfferCb, SafeCb
 from .context import Ctx
 from .notify import Notifier
 from .ui import app_btn, btn, contacts_block, esc, group_rows, kb, left_text, tg_url
@@ -33,6 +33,15 @@ def state_key(offer: dict[str, Any], side: str) -> str:
     if offer["status"] == OS.AGREED:
         return f"agreed_{side}"
     return offer["status"]  # declined | closed
+
+
+def promote(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], side: str) -> bool:
+    """A buyer is bargaining: the seller is told the listing can be shown to more of them, in TOP — while it is
+    in the catalog and neither in TOP nor in VIP already. The Mini App shows the same plate."""
+    if side != SELLER or offer["status"] != OS.OPEN or not ctx.repo.can_boost(listing):
+        return False
+    state = ctx.repo.boost_state(listing)
+    return not (state["top_until"] or state["vip_until"])
 
 
 def listing_line(ctx: Ctx, listing: dict[str, Any]) -> str:
@@ -101,6 +110,9 @@ def render(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], side: str,
             write = "offer.btn.write_buyer"
         if tg_url(username):
             rows.append([btn(ctx.t(write), url=tg_url(username))])
+    if promote(ctx, offer, listing, side):  # «Want more buyers? Raise it to TOP»
+        lines += ["", f"<b>{ctx.t('offer.promote_ttl')}</b>", ctx.t("offer.promote")]
+        rows.append([btn(ctx.t("offer.btn.promote"), BoostCb(a="menu", id=listing["id"]))])
     if key == "agreed_buyer":
         rows.append([btn(ctx.t("safe.btn.new"), SafeCb(a="new", id=listing["id"]))])  # at the agreed price
     if offer["status"] == OS.AGREED:  # the safe deal goes through the operator: a button to write to them

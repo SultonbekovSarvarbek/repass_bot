@@ -1150,6 +1150,9 @@ function offerView(view, rev) {
                         [[T("app.offer.asking"), money(o.asking) + " " + T("app.sum")],
                          [T("app.offer.offered"), money(o.price) + " " + T("app.sum")]]),
                       act("btn danger", T("app.offer.decline"), T("app.offer.decline_q"), "decline")] : null,
+      // a buyer is bargaining: the seller hears the listing can be shown to more of them
+      o.promote ? h("div", { class: "callout" }, h("div", { class: "ttl" }, T("offer.promote_ttl")), h("div", null, T("offer.promote")),
+        h("button", { class: "btn mt", type: "button", onclick: () => go({ name: "boost", id: l.id, listing: l }) }, T("offer.btn.promote"))) : null,
       o.can.withdraw ? act("btn danger", T("app.offer.withdraw"), T("app.offer.decline_q"), "decline") : null,
       // declined or left unanswered: the buyer names another price right here — a new offer on the same listing
       o.can.again ? priceForm(T("app.offer.again"), T("app.offer.send"), money(o.asking), T("app.offer.bid_hint"),
