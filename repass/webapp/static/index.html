@@ -1136,7 +1136,11 @@ function offerView(view, rev) {
         h("div", null, h("span", { class: "k" }, T("app.offer.asking")), h("span", { class: "v num" }, money(o.asking) + " " + T("app.sum")))),
       // agreed: the commission of that price in sums — a safe deal (the percent), or month by month (a fixed sum at once)
       o.fees && (o.fees.safe || (o.fees.inst && o.fees.inst.fee)) ? [h("h2", null, T("app.offer.fees")), h("div", { class: "card rows" },
-        o.fees.safe ? [
+        o.fees.safe && o.fees.safe.fee ? [  // no percent: a fixed fee the buyer pays on top, the seller gets the price whole
+          h("div", { class: "strong" }, h("span", { class: "k" }, "🛡 " + T("app.offer.fee_safe")), h("span", { class: "v num" }, money(o.fees.safe.total) + " " + T("app.sum"))),
+          h("div", null, h("span", { class: "k" }, T("app.offer.fee_safe_fixed")), h("span", { class: "v num" }, money(o.fees.safe.fee) + " " + T("app.sum"))),
+          h("div", null, h("span", { class: "k" }, T("app.offer.fee_net")), h("span", { class: "v num" }, money(o.fees.safe.net) + " " + T("app.sum")))]
+        : o.fees.safe ? [
           h("div", { class: "strong" }, h("span", { class: "k" }, "🛡 " + T("app.offer.fee_safe")), h("span", { class: "v num" }, money(o.fees.safe.price) + " " + T("app.sum"))),
           h("div", null, h("span", { class: "k" }, T("app.sell.fee_commission", { percent: o.fees.safe.percent })), h("span", { class: "v num" }, money(o.fees.safe.commission) + " " + T("app.sum"))),
           h("div", null, h("span", { class: "k" }, T("app.offer.fee_net")), h("span", { class: "v num" }, money(o.fees.safe.net) + " " + T("app.sum")))] : null,

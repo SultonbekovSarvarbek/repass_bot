@@ -716,7 +716,11 @@ class Repo:
         """The commission of a price two people agreed on, in sums, as ``side`` may read it: ``safe`` — a safe
         deal, paid at once: the percent (``{price, percent, commission, net, on_top}``); ``inst`` — month by
         month, when the listing offers it: the fixed sum at once (see ``installment``). The commission of a
-        listing made before it went on top is the seller's: the buyer of one does not read it."""
+        listing made before it went on top is the seller's: the buyer of one does not read it. No percent but
+        a fixed fee (``safe_fee``): ``safe`` is ``{price, fee, total, net}`` — the buyer pays it on top, both read it."""
+        if not self.percent_for(listing.get("kind")):
+            safe = {"price": price, "fee": self.safe_fee, "total": price + self.safe_fee, "net": price} if self.safe_fee else None
+            return {"safe": safe, "inst": self.installment(listing, price=price)}
         part = self.split(listing, price)
         on_top = bool(listing.get("fee_on_top"))
         safe = {"price": part.price, "percent": part.percent, "commission": part.commission, "net": part.net,

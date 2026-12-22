@@ -376,3 +376,23 @@ async def test_the_seller_is_told_of_top_while_a_buyer_bargains(h):
         await h.repo.db.execute(f"UPDATE listings SET {column}=NULL WHERE id=?", (lid,))
     agreed = await h.repo.accept_offer(offer["id"], SELLER)
     assert not promote(seller, agreed, await h.repo.get_listing(lid), "seller")
+
+
+async def test_an_agreed_price_says_the_fixed_safe_deal_fee(tmp_path):
+    """No percent but a fixed fee for a safe deal: both sides read it under the agreed price — the buyer pays
+    it on top, the seller gets the price whole. In the chat and in the app."""
+    h = await Harness(tmp_path / "fixed.db", commission=0, safe_fee=100_000).start()
+    try:
+        for uid in (SELLER, BUYER, ADMIN):
+            await h.repo.touch_user(uid, f"user{uid}", f"Name{uid}")
+            await h.repo.set_lang(uid, "ru")
+        offer = await h.repo.make_offer(await listing(h), BUYER, 1_500_000)
+        done = texts(await h.click(SELLER, f"of:acc:{offer['id']}"))
+        assert "сбор Repass <b>100\xa0000 сум</b> платит покупатель сверху цены. Вы получите 1\xa0500\xa0000 сум" in done
+        assert "вы платите его сверху цены — всего 1\xa0600\xa0000 сум" in h.to(BUYER)[-1].text
+        app = create_webapp(h.repo, I18n(), h.cfg, h.bot, h.dp["notifier"])
+        async with TestClient(TestServer(app)) as client:
+            _, seen = await Api(client, h.cfg.bot_token).call("GET", f"/api/offers/{offer['id']}", BUYER)
+        assert seen["offer"]["fees"]["safe"] == {"price": 1_500_000, "fee": 100_000, "total": 1_600_000, "net": 1_500_000}
+    finally:
+        await h.stop()

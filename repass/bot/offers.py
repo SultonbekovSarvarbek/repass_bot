@@ -67,7 +67,10 @@ def fee_lines(ctx: Ctx, listing: dict[str, Any], price: int, side: str) -> list[
     fees = ctx.repo.deal_fees(listing, price, side)
     safe, inst = fees["safe"], fees["inst"]
     lines = []
-    if safe:
+    if safe and "fee" in safe:  # no percent: a fixed fee the buyer pays on top, the seller gets the price whole
+        lines.append(ctx.t(f"offer.fee.safe_fee_{side}", price=fmt_money(safe["price"]), fee=fmt_money(safe["fee"]),
+                           total=fmt_money(safe["total"])))
+    elif safe:
         lines.append(ctx.t("offer.fee.safe_top" if safe["on_top"] else "offer.fee.safe_old", price=fmt_money(safe["price"]),
                            percent=safe["percent"], commission=fmt_money(safe["commission"]), net=fmt_money(safe["net"])))
     if inst:
