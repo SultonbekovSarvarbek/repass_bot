@@ -1,9 +1,10 @@
 """«Your membership was looked at N times»: every three days a seller hears how many times buyers opened
-the listing in those days. Nothing is sent about a listing nobody opened."""
+the listing in those days. Nothing is sent about a listing nobody opened, nor to those the three-day mailing goes to:
+it says the same (``bot/mailing.py``)."""
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Collection
 
 from .callbacks import MyCb
 from .context import Ctx
@@ -26,10 +27,12 @@ def render(ctx: Ctx, listing: dict[str, Any]):
     return text, kb([btn(ctx.t("views.open_btn"), MyCb(action="open", id=listing["id"]))])
 
 
-async def announce_views(notifier: Notifier, ctx: Ctx) -> int:
-    """Tell every seller whose listing is due; returns how many messages reached them."""
+async def announce_views(notifier: Notifier, ctx: Ctx, skip: Collection[int] = ()) -> int:
+    """Tell every seller whose listing is due, but those in ``skip``; returns how many messages reached them."""
     sent = 0
     for listing in await ctx.repo.views_due():
+        if listing["seller_id"] in skip:
+            continue
         sent += await notifier.user(ctx, listing["seller_id"], lambda c, listing=listing: render(c, listing))
         await asyncio.sleep(SEND_PAUSE)
     return sent

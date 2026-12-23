@@ -71,6 +71,10 @@ class SafeCb(CallbackData, prefix="sd"):
     id: int = 0
 
 
+class MailCb(CallbackData, prefix="ml"):
+    a: str  # off | on: the three-day mailing; sell: start selling (without the Mini App)
+
+
 class NutrCb(CallbackData, prefix="nu"):
     a: str        # off: turn «Питание»'s auto-renewal off
     id: int = 0   # the order

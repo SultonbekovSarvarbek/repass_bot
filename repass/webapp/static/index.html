@@ -3635,6 +3635,7 @@ async function start() {
   if (deal > 0) { S.tab = "my"; S.stack = [{ name: "deal", id: deal }]; }
   else if (offer > 0) { S.tab = "my"; S.stack = [{ name: "offer", id: offer }]; }
   else if (linked > 0) S.stack = [{ name: "listing", id: linked }];
+  else if (query.get("sell")) S.tab = "sell";  // the mailing's «Sell a membership»
   else if (query.get("alerts")) S.stack = [{ name: "alerts" }];
   else if (query.get("nutrition")) S.stack = [{ name: "nutrition" }];  // a link to the «Питание» section
   else if (query.get("nprog")) S.stack = [{ name: "nutrition" }, { name: "nprog", code: query.get("nprog") }];  // one program (repass.uz)

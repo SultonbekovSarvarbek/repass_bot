@@ -98,7 +98,9 @@ CREATE TABLE IF NOT EXISTS users (
     contact_name  TEXT,
     contact_phone TEXT,
     created_at    TEXT NOT NULL,
-    updated_at    TEXT NOT NULL
+    updated_at    TEXT NOT NULL,
+    mailed_at     TEXT,                          -- the three-day mailing (bot/mailing.py) last went to them
+    mailing_off   INTEGER NOT NULL DEFAULT 0     -- 1: they pressed «Don't send»
 );
 
 -- Who came on which day (Tashkent time), through the bot, the Mini App or the website: one row per person, day and way.
@@ -480,6 +482,11 @@ class Repo:
         """Columns added after the first release: CREATE TABLE IF NOT EXISTS does not add them."""
         async with self.db.execute("PRAGMA table_info(listings)") as cur:
             columns = {r[1] for r in await cur.fetchall()}
+        async with self.db.execute("PRAGMA table_info(users)") as cur:
+            user_columns = {r[1] for r in await cur.fetchall()}
+        for column, kind in (("mailed_at", "TEXT"), ("mailing_off", "INTEGER NOT NULL DEFAULT 0")):
+            if column not in user_columns:
+                await self.db.execute(f"ALTER TABLE users ADD COLUMN {column} {kind}")
         if "price_negotiable" not in columns:
             await self.db.execute("ALTER TABLE listings ADD COLUMN price_negotiable INTEGER NOT NULL DEFAULT 0")
         for column, kind in (("top_until", "TEXT"), ("vip_until", "TEXT"), ("bumps_left", "INTEGER NOT NULL DEFAULT 0"),
@@ -1275,6 +1282,38 @@ class Repo:
                                       (now.isoformat(timespec="seconds"), listing["id"]))
                 if views:
                     out.append({**listing, "views": views})
+        return out
+
+    # ------------------------------------------------------------ the three-day mailing (bot/mailing.py)
+    MAILING_EVERY_DAYS = 3
+
+    async def mailing_users(self, now: datetime | None = None) -> list[dict[str, Any]]:
+        """Everyone who did not turn the mailing off: ``id`` and ``due`` — three days since the last one (since they
+        came, for a new person). The run comes at the same hour every day, hence the hours of slack."""
+        now = now or datetime.now(timezone.utc)
+        due = (now - timedelta(days=self.MAILING_EVERY_DAYS) + timedelta(hours=6)).isoformat(timespec="seconds")
+        return await self._all("SELECT id, COALESCE(mailed_at, created_at) <= ? AS due FROM users"
+                               " WHERE mailing_off=0 ORDER BY id", (due,))
+
+    async def mark_mailed(self, user_id: int) -> None:
+        async with self.tx():
+            await self.db.execute("UPDATE users SET mailed_at=? WHERE id=?", (now_iso(), user_id))
+
+    async def set_mailing_off(self, user_id: int, off: bool) -> None:
+        async with self.tx():
+            await self.db.execute("UPDATE users SET mailing_off=? WHERE id=?", (int(off), user_id))
+
+    async def listings_with_views(self) -> dict[int, list[dict[str, Any]]]:
+        """Seller id -> their listings in the catalog, each with ``views``: how many times buyers opened it in the
+        last three days."""
+        since = (datetime.now(timezone.utc) - timedelta(days=self.VIEWS_EVERY_DAYS)).isoformat(timespec="seconds")
+        views = {r["listing_id"]: r["n"] for r in await self._all(
+            "SELECT listing_id, COUNT(*) AS n FROM contact_events WHERE action='view' AND created_at>?"
+            " GROUP BY listing_id", (since,))}
+        out: dict[int, list[dict[str, Any]]] = {}
+        for row in await self._all("SELECT * FROM listings WHERE status=? AND deleted_at IS NULL ORDER BY id", (LS.APPROVED,)):
+            if self.is_available(row):
+                out.setdefault(row["seller_id"], []).append({**row, "views": views.get(row["id"], 0)})
         return out
 
     # ---------------------------------------------------------- Payme transactions

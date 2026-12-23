@@ -26,6 +26,7 @@ from .bot.alerts import announce_lowered
 from .bot.context import Ctx
 from .bot.offers import announce_swept
 from .bot.safe import announce_swept as announce_swept_deals
+from .bot.mailing import announce_mailing
 from .bot.views import announce_views
 from .bot.nutrition import announce_renew_reminders, announce_trial_followups, run_renewals
 from . import nutrition as nutr
@@ -104,17 +105,20 @@ VIEWS_AT = [(12, 0)]  # at noon in Tashkent: not a message to wake up to
 
 
 async def views_daily(repo: Repo, i18n: I18n, cfg: Config, notifier: Notifier) -> None:
-    """Every three days a seller hears how many times the listing was looked at. Checked once a day, at
-    noon — never right after a restart, which may come at night."""
+    """Every three days everyone gets the mailing (``bot/mailing.py``); a seller it does not go to hears how many times
+    the listing was looked at. Checked once a day, at noon — never right after a restart, which may come at night."""
     from datetime import datetime
     while True:
         at = next_run(datetime.now(TZ), VIEWS_AT)
         await asyncio.sleep(max(60.0, (at - datetime.now(TZ)).total_seconds()))
         try:
-            sent = await announce_views(notifier, Ctx(repo, i18n, cfg, {"id": 0, "lang": "ru"}))
+            system = Ctx(repo, i18n, cfg, {"id": 0, "lang": "ru"})
+            mailed, covered = await announce_mailing(notifier, system)
+            log.info("mailing: %d people written to", mailed)
+            sent = await announce_views(notifier, system, skip=covered)
             log.info("views: %d sellers told", sent)
         except Exception:  # noqa: BLE001 — a failed run must not stop tomorrow's
-            log.exception("views notice failed")
+            log.exception("mailing or views notice failed")
 
 
 TRIAL_AT = [(21, 30)]  # in Tashkent: the trial set's day is over, the evening delivery eaten too
