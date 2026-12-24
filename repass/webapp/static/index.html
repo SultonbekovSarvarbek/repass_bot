@@ -3955,6 +3955,8 @@ function applyTheme() {
 if (IN_TG) {
   try {
     tg.ready(); tg.expand();
+    // Without this, on an iPhone a scroll down the page also pulls the whole app down (Bot API 7.7+).
+    if (tg.isVersionAtLeast && tg.isVersionAtLeast("7.7") && tg.disableVerticalSwipes) tg.disableVerticalSwipes();
     tg.BackButton.onClick(back);
     tg.onEvent("themeChanged", applyTheme);
   } catch (e) { /* older clients */ }
