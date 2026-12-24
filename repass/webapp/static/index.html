@@ -560,10 +560,6 @@ a.btn { text-decoration: none; }
 .po-acts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
 .po-acts .btn { margin: 0; padding-inline: var(--sp-2); }
 .po-acts .btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
-.ps-list { margin: var(--gap-lg) 0; }
-.ps-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--sp-2); }
-.ps-sum .off { font-size: var(--fs-sm); color: var(--hint); }
-.sp-item .badge { align-self: flex-start; margin-top: var(--sp-2); }
 /* one dish a clip, silent and looping while it is on the screen */
 .sp-rail .sp-clip { position: relative; flex: 0 0 200px; margin: 0; overflow: hidden; border-radius: var(--r-lg); background: #000D1F; scroll-snap-align: start; }
 .sp-clip video { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
@@ -1551,7 +1547,7 @@ function catalogView(view, rev) {
   const alertBtn = (ghost) => h("button", { class: ghost ? "btn ghost" : "btn", type: "button",
     onclick: () => go({ name: "alerts", club: c.club, city: c.city }) }, "🔔 " + T("app.alerts.btn"));
   if (!c.items.length) {
-    return [head, nyHi(), filters, nutrTile(), safeTile(), poSales(c.food), h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), alertBtn(), operatorBtn())];
+    return [head, nyHi(), filters, nutrTile(), safeTile(), poSales(c.food, 3), h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), alertBtn(), operatorBtn())];
   }
   const more = c.items.length < c.total
     ? h("button", { class: "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => { await fetchCatalog(false); render(); }) }, T("app.catalog.more"))
@@ -1560,7 +1556,7 @@ function catalogView(view, rev) {
   // The VIP block: paid, above the list whatever the filter.
   const vip = (c.vip || []).length ? h("div", null, h("h2", null, "⭐ " + T("app.catalog.vip")), h("div", { class: "stack mb" },
     c.vip.map((l) => { const row = listingRow(l, () => go({ name: "listing", id: l.id })); row.classList.add("vip"); return row; }))) : null;
-  return [head, nyHi(), filters, nutrTile(), safeTile(), poSales(c.food), vip, h("div", { class: "stack" }, rows, more, alertBtn(true))];
+  return [head, nyHi(), filters, nutrTile(), safeTile(), vip, poSales(c.food, 3), (c.food || []).length ? h("h2", null, T("app.catalog.title")) : null, h("div", { class: "stack" }, rows, more, alertBtn(true))];
 }
 
 /* ---------------------------------------------------------------- catalog filters */
@@ -2121,17 +2117,24 @@ function psellView(view) {
     h("div", { class: "card mt" }, h("ol", { class: "steps" }, [1, 2, 3, 4].map((i) => h("li", null, T("app.ps.sell_step." + i))))),
     h("button", { class: "btn mt", type: "button", onclick: (e) => busy(e.currentTarget, () => poSend(o, "sell", { price: Number(view.price) || 0 }, fields, T("app.ps.sell_done"))) }, T("app.ps.sell_btn"))];
 }
-// The remaining days on sale: a row of cards in «Питание» and in the catalog; the ones this person is buying come first.
-const poSaleSum = (s) => [h("b", { class: "num" }, money(s.total) + " " + T("app.sum")), s.off ? h("span", { class: "off num" }, "−" + s.off + "%") : null];
-function poSales(sales) {
+// The remaining days on sale look like the memberships: the same ticket, the kitchen in the club's place. In «Питание» and
+// in the catalog (there the first few); the ones this person is buying come first.
+const poTag = (s) => h("div", { class: "club-tag" }, s.logo ? h("span", { class: "clogo", "aria-hidden": "true" }, h("img", { src: s.logo, alt: "" })) : null, s.partner_name);
+function poSaleRow(s) {
+  return h("button", { class: "card item", type: "button", onclick: () => go({ name: "psale", id: s.id }) },
+    h("div", { class: "main" }, poTag(s),
+      h("div", { class: "title" }, T("app.ps.left_title", { n: s.days })),
+      h("div", { class: "sub" }, s.program + (s.end ? " · " + T("app.until", { date: dmy(s.end) }) : "")),
+      s.side ? h("span", { class: "badge ptype fixed" }, T(s.side === "buyer" ? "app.ps.buying" : "app.ps.yours")) : null,
+      s.side && s.off ? " " : null,
+      s.off ? h("span", { class: "badge ptype deal" }, T("app.ps.off", { n: s.off })) : null),
+    h("div", { class: "price num" }, money(s.total), h("small", null, T("app.sum"))));
+}
+function poSales(sales, max) {
   if (!sales || !sales.length) return null;
-  const mine = (s) => (s.side === "buyer" ? 0 : 1);
-  return h("section", { class: "ps-list" }, h("h2", null, T("app.ps.title")),
-    h("div", { class: "sp-rail" }, [...sales].sort((a, b) => mine(a) - mine(b)).map((s) =>
-      h("button", { class: "sp-item tap", type: "button", onclick: () => go({ name: "psale", id: s.id }) },
-        s.photo ? h("img", { src: s.photo, alt: "", width: 420, height: 420, loading: "lazy", decoding: "async" }) : null,
-        h("span", { class: "tx" }, h("span", { class: "nm" }, s.program), h("span", { class: "kc" }, s.partner_name + " · " + T("app.ps.days_left", { n: s.days })),
-          h("span", { class: "pr ps-sum" }, poSaleSum(s)), s.side ? h("span", { class: "badge" }, T(s.side === "buyer" ? "app.ps.buying" : "app.ps.yours")) : null)))));
+  const first = (s) => (s.side === "buyer" ? 0 : 1), all = [...sales].sort((a, b) => first(a) - first(b));
+  return h("section", { class: "mb" }, h("h2", null, "🥗 " + T("app.ps.title")), h("div", { class: "stack" }, all.slice(0, max || all.length).map(poSaleRow),
+    max && all.length > max ? h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "nutrition" }) }, T("app.ps.all", { n: all.length })) : null));
 }
 function psaleView(view, rev) {
   if (!view.data) {
@@ -2154,8 +2157,8 @@ function psaleView(view, rev) {
     : s.side === "buyer" ? { asked: [b(" ghost", "app.ps.quit", "quit", T("app.ps.quit_ask"))], agreed: [operatorBtn(), b(" ghost", "app.ps.quit", "quit", T("app.ps.quit_ask"))],
       sold: [h("button", { class: "btn mt", type: "button", onclick: () => go({ name: "porder", id: s.order }) }, T("app.ps.open_order"))] }[s.status]
     : s.status === "open" ? [h("button", { class: "btn mt", type: "button", onclick: () => go({ name: "psbuy", sale: s }) }, T("app.ps.buy", { total: money(s.total) }))] : [];
-  return [h("h1", null, T(s.side === "seller" ? "app.ps.on_sale" : "app.ps.sale_title")),
-    h("div", { class: "card hero" }, h("div", { class: "label" }, s.partner_name + " · " + s.program),
+  return [h("h1", null, T(s.side === "seller" ? "app.ps.on_sale" : "app.ps.sale_title")), poTag(s),
+    h("div", { class: "card hero" }, h("div", { class: "label" }, s.program),
       h("div", { class: "value num" }, money(s.total) + " ", h("small", null, T("app.sum"))),
       h("div", { class: "total" }, T("app.ps.per_day", { n: s.days, price: money(s.price) }))),
     s.side ? h("p", { class: "note mb" }, T("app.ps.st." + s.side + "." + (s.paid_out && s.side === "seller" ? "paid_out" : s.status), { total: money(s.total) })) : null,
