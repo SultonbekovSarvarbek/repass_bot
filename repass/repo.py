@@ -17,6 +17,7 @@ import aiosqlite
 
 from . import boost
 from . import nutrition as nutr
+from . import partners
 from .clubs import CLUBS, FIT, is_fit
 from .money import INSTALLMENT_FEE, Commission, fee_inside, split_price
 from .pricing import DISCOUNT_PERCENT, advise, normalize_prices
@@ -383,8 +384,29 @@ CREATE TABLE IF NOT EXISTS partner_orders (
     cashback_at   TEXT,              -- the partner has given the cashback
     note          TEXT NOT NULL DEFAULT '',  -- the partner's own words, never shown to the person
     closed_at     TEXT,
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    freezes       TEXT NOT NULL DEFAULT '[]',  -- JSON: partners.freezes
+    held_from     TEXT,              -- no deliveries from this day while its sale waits for the money
+    moves         TEXT NOT NULL DEFAULT '[]'   -- JSON: partners.moves, who had it before
 );
+-- The remaining days of a paid order, on sale (partners.SALE_LIVE). ``user`` columns are the buyer's, empty while open.
+CREATE TABLE IF NOT EXISTS partner_sales (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id      INTEGER NOT NULL,
+    seller_id     INTEGER NOT NULL,
+    price_per_day INTEGER NOT NULL,  -- сум, the seller's
+    status        TEXT NOT NULL DEFAULT 'open',  -- open | asked | agreed | sold | ended
+    buyer_id      INTEGER,
+    person        TEXT,              -- JSON: whom and where to deliver to (partners.PERSON)
+    days          INTEGER,           -- fixed when the seller agrees
+    total         INTEGER,           -- сум: what the buyer pays the operator, all of it the seller's
+    until         TEXT,              -- asked, agreed: called off after this
+    sold_at       TEXT,
+    payout_at     TEXT,              -- the seller has the money
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS partner_sales_live ON partner_sales(order_id) WHERE status IN ('open', 'asked', 'agreed');
 CREATE INDEX IF NOT EXISTS partner_orders_partner ON partner_orders(partner_id, status);
 CREATE INDEX IF NOT EXISTS partner_orders_user ON partner_orders(user_id, created_at);
 -- Who signs in to the partners' panel. ``version`` goes up with every new password: older sessions end.
@@ -598,6 +620,11 @@ class Repo:
                 await self.db.execute(f"ALTER TABLE nutrition_leads ADD COLUMN {column} {kind}")
         if "trial" not in nutr_columns:  # the one-day trials, told apart by their days until then
             await self.db.execute("UPDATE nutrition_leads SET trial=1 WHERE days=1 AND status!='new'")
+        async with self.db.execute("PRAGMA table_info(partner_orders)") as cur:
+            partner_columns = {r[1] for r in await cur.fetchall()}
+        for column, kind in (("freezes", "TEXT NOT NULL DEFAULT '[]'"), ("held_from", "TEXT"), ("moves", "TEXT NOT NULL DEFAULT '[]'")):
+            if column not in partner_columns:
+                await self.db.execute(f"ALTER TABLE partner_orders ADD COLUMN {column} {kind}")
         async with self.db.execute("PRAGMA table_info(fee_payments)") as cur:
             fee_columns = {r[1] for r in await cur.fetchall()}
         if "refunded_at" not in fee_columns:
@@ -2480,9 +2507,12 @@ class Repo:
             return await self._partner_pay(order_id, ref, earliest)
 
     async def _partner_refund(self, order_id: int) -> dict[str, Any] | None:
-        """Inside ``tx()``: the money of a paid order went back."""
-        cur = await self.db.execute("UPDATE partner_orders SET status='refunded', closed_at=? WHERE id=? AND status='active'",
-                                    (now_iso(), order_id))
+        """Inside ``tx()``: the money of a paid order went back. Its days are not for sale any more."""
+        cur = await self.db.execute(
+            "UPDATE partner_orders SET status='refunded', closed_at=?, held_from=NULL WHERE id=? AND status='active'", (now_iso(), order_id))
+        if cur.rowcount:
+            await self.db.execute("UPDATE partner_sales SET status='ended', updated_at=? WHERE order_id=? AND status IN ('open', 'asked', 'agreed')",
+                                  (now_iso(), order_id))
         return await self.partner_order(order_id) if cur.rowcount else None
 
     async def partner_refund(self, order_id: int) -> dict[str, Any] | None:
@@ -2505,6 +2535,180 @@ class Repo:
     async def partner_note(self, order_id: int, note: str) -> None:
         async with self.tx():
             await self.db.execute("UPDATE partner_orders SET note=? WHERE id=?", (note, order_id))
+
+    # -------------------------------------------------------------------- a paid order's days: frozen, given away, sold
+    async def _held_order(self, order_id: int, user_id: int) -> dict[str, Any]:
+        order = await self.partner_order(order_id)
+        if not order or order["user_id"] != user_id:
+            raise RepoError("not_found")
+        return order
+
+    async def _set_order(self, order_id: int, **fields: Any) -> dict[str, Any]:
+        """Inside ``tx()``. The kitchen has to look at the order again: it is among its new ones until accepted."""
+        fields["accepted_at"] = None
+        await self.db.execute(f"UPDATE partner_orders SET {', '.join(f'{k}=?' for k in fields)} WHERE id=?", (*fields.values(), order_id))
+        return await self.partner_order(order_id)
+
+    async def partner_freeze(self, order_id: int, user_id: int, start: date, days: int, now: datetime | None = None) -> dict[str, Any]:
+        async with self.tx():
+            order = await self._held_order(order_id, user_id)
+            if problem := partners.freeze_problem(order, start, days, now):
+                raise RepoError(problem)
+            return await self._set_order(order_id, freezes=json.dumps(
+                [*partners.freezes(order), {"from": start.isoformat(), "days": days, "kind": "freeze"}]))
+
+    async def partner_unfreeze(self, order_id: int, user_id: int, now: datetime | None = None) -> dict[str, Any]:
+        """The frozen days still ahead are delivered after all."""
+        async with self.tx():
+            order = await self._held_order(order_id, user_id)
+            rest = partners.unfrozen(order, now)
+            if order["status"] != partners.ACTIVE or order["held_from"] or rest is None:
+                raise RepoError("not_now")
+            return await self._set_order(order_id, freezes=json.dumps(rest))
+
+    async def _move(self, order: dict[str, Any], person: dict[str, Any], how: str, now: datetime | None, **fields: Any) -> dict[str, Any]:
+        """Inside ``tx()``: another person gets the food from the first day that may still change."""
+        was = {"until": nutr.earliest_day(now).isoformat(), "how": how, **{k: order[k] for k in partners.PERSON}}
+        return await self._set_order(order["id"], moves=json.dumps([*partners.moves(order), was], ensure_ascii=False),
+                                     **{k: person[k] for k in partners.PERSON}, **fields)
+
+    async def partner_transfer(self, order_id: int, user_id: int, person: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
+        """The food goes to another person; the order stays with the one who runs it here."""
+        async with self.tx():
+            order = await self._held_order(order_id, user_id)
+            if not partners.left(order, now) or await self.partner_sale_of(order_id):
+                raise RepoError("not_now")
+            return await self._move(order, person, "transfer", now)
+
+    async def partner_sale(self, sale_id: int) -> dict[str, Any] | None:
+        return await self._one("SELECT * FROM partner_sales WHERE id=?", (int(sale_id),))
+
+    async def partner_sale_of(self, order_id: int) -> dict[str, Any] | None:
+        """The order's sale that is still going."""
+        return await self._one("SELECT * FROM partner_sales WHERE order_id=? AND status IN ('open', 'asked', 'agreed')", (order_id,))
+
+    async def partner_sales(self, statuses: tuple[str, ...]) -> list[dict[str, Any]]:
+        return await self._all(f"SELECT * FROM partner_sales WHERE status IN ({','.join('?' * len(statuses))}) ORDER BY id DESC", statuses)
+
+    async def _set_sale(self, sale_id: int, status: str, **fields: Any) -> dict[str, Any]:
+        fields = {"status": status, "updated_at": now_iso(), **fields}
+        await self.db.execute(f"UPDATE partner_sales SET {', '.join(f'{k}=?' for k in fields)} WHERE id=?", (*fields.values(), sale_id))
+        return await self.partner_sale(sale_id)
+
+    async def _sale_in(self, sale_id: int, *statuses: str, **who: int) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Inside ``tx()``: the sale and its order; ``who``: whose it must be. Not theirs does not exist."""
+        sale = await self.partner_sale(sale_id)
+        if not sale or any(sale[k] != v for k, v in who.items()):
+            raise RepoError("not_found")
+        if sale["status"] not in statuses:
+            raise RepoError("not_now")
+        return sale, await self.partner_order(sale["order_id"])
+
+    async def _unhold(self, order: dict[str, Any], now: datetime | None) -> dict[str, Any]:
+        """Inside ``tx()``: the deliveries go on; the days they stood still move to the end."""
+        if not order["held_from"]:
+            return order
+        n, off = partners.hold_days(order, now), partners.freezes(order)
+        if n:
+            off.append({"from": order["held_from"], "days": n, "kind": "hold"})
+        return await self._set_order(order["id"], held_from=None, freezes=json.dumps(off))
+
+    async def _reopen(self, sale: dict[str, Any], order: dict[str, Any], now: datetime | None) -> dict[str, Any]:
+        await self._unhold(order, now)
+        return await self._set_sale(sale["id"], partners.OPEN, buyer_id=None, person=None, days=None, total=None, until=None)
+
+    @staticmethod
+    def _until(hours: int, now: datetime | None) -> str:
+        return ((now or datetime.now(timezone.utc)) + timedelta(hours=hours)).isoformat(timespec="seconds")
+
+    async def partner_sell(self, order_id: int, user_id: int, price: int, now: datetime | None = None) -> dict[str, Any]:
+        async with self.tx():
+            order = await self._held_order(order_id, user_id)
+            if order["percent"] or not partners.left(order, now) or await self.partner_sale_of(order_id):
+                raise RepoError("not_now")
+            if not partners.SALE_PRICE_MIN <= price <= order["price_per_day"]:
+                raise RepoError("price")
+            cur = await self.db.execute(
+                "INSERT INTO partner_sales(order_id, seller_id, price_per_day, created_at, updated_at) VALUES (?,?,?,?,?)",
+                (order_id, user_id, price, now_iso(), now_iso()))
+            return await self.partner_sale(cur.lastrowid)
+
+    async def partner_sale_withdraw(self, sale_id: int, user_id: int) -> dict[str, Any]:
+        """By the seller, until they have agreed to a buyer."""
+        async with self.tx():
+            await self._sale_in(sale_id, partners.OPEN, partners.ASKED, seller_id=user_id)
+            return await self._set_sale(sale_id, partners.ENDED, until=None)
+
+    async def partner_sale_ask(self, sale_id: int, user_id: int, person: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
+        """A buyer wants the days; one request at a time from a person."""
+        async with self.tx():
+            sale, order = await self._sale_in(sale_id, partners.OPEN)
+            if sale["seller_id"] == user_id:
+                raise RepoError("own")
+            if not partners.left(order, now):
+                raise RepoError("not_now")
+            if await self._scalar("SELECT 1 FROM partner_sales WHERE buyer_id=? AND status IN ('asked', 'agreed') LIMIT 1", (user_id,)):
+                raise RepoError("one")
+            return await self._set_sale(sale_id, partners.ASKED, buyer_id=user_id, until=self._until(partners.ANSWER_HOURS, now),
+                                        person=json.dumps({k: person[k] for k in partners.PERSON}, ensure_ascii=False))
+
+    async def partner_sale_accept(self, sale_id: int, user_id: int, now: datetime | None = None) -> dict[str, Any]:
+        """The seller agrees: the days left are counted, the deliveries stand still until the money is in."""
+        async with self.tx():
+            sale, order = await self._sale_in(sale_id, partners.ASKED, seller_id=user_id)
+            days = len(partners.left(order, now))
+            if not days:
+                raise RepoError("not_now")
+            await self._set_order(order["id"], held_from=nutr.earliest_day(now).isoformat())
+            return await self._set_sale(sale_id, partners.AGREED, days=days, total=days * sale["price_per_day"],
+                                        until=self._until(partners.PAY_HOURS, now))
+
+    async def partner_sale_decline(self, sale_id: int, user_id: int) -> dict[str, Any]:
+        async with self.tx():
+            sale, order = await self._sale_in(sale_id, partners.ASKED, seller_id=user_id)
+            return await self._reopen(sale, order, None)
+
+    async def partner_sale_quit(self, sale_id: int, user_id: int, now: datetime | None = None) -> dict[str, Any]:
+        """The buyer changes their mind before paying."""
+        async with self.tx():
+            sale, order = await self._sale_in(sale_id, partners.ASKED, partners.AGREED, buyer_id=user_id)
+            return await self._reopen(sale, order, now)
+
+    async def partner_sale_cancel(self, sale_id: int, now: datetime | None = None) -> dict[str, Any]:
+        """By an admin: the buyer does not pay; the days are on sale again."""
+        async with self.tx():
+            sale, order = await self._sale_in(sale_id, partners.ASKED, partners.AGREED)
+            return await self._reopen(sale, order, now)
+
+    async def partner_sale_done(self, sale_id: int, now: datetime | None = None) -> dict[str, Any]:
+        """By an admin: the buyer's money is in. The order is the buyer's at once."""
+        async with self.tx():
+            sale, order = await self._sale_in(sale_id, partners.AGREED)
+            order = await self._unhold(order, now)
+            buyer = await self.get_user(sale["buyer_id"])
+            await self._move(order, json.loads(sale["person"]), "sale", now, user_id=sale["buyer_id"],
+                             lang=buyer["lang"] if buyer and buyer["lang"] else order["lang"])
+            return await self._set_sale(sale_id, partners.SOLD, until=None, sold_at=now_iso())
+
+    async def partner_sale_payout(self, sale_id: int) -> dict[str, Any]:
+        """By an admin: the seller has been paid."""
+        async with self.tx():
+            sale, _ = await self._sale_in(sale_id, partners.SOLD)
+            if sale["payout_at"]:
+                raise RepoError("not_now")
+            return await self._set_sale(sale_id, partners.SOLD, payout_at=now_iso())
+
+    async def sweep_partner_sales(self, now: datetime | None = None) -> list[dict[str, Any]]:
+        """Requests nobody answered and sales nobody paid for in time: on sale again. The rows as they were."""
+        late = self._until(0, now)
+        async with self.tx():
+            rows = await self._all("SELECT * FROM partner_sales WHERE status IN ('asked', 'agreed') AND until<=?", (late,))
+            for sale in rows:
+                await self._reopen(sale, await self.partner_order(sale["order_id"]), now)
+            for sale in await self.partner_sales((partners.OPEN,)):  # the last day is over: nothing left to sell
+                if not partners.left(await self.partner_order(sale["order_id"]), now):
+                    await self._set_sale(sale["id"], partners.ENDED)
+        return rows
 
     # -------------------------------------------------------------------- the partners' panel: accounts
     async def partner_accounts(self) -> list[dict[str, Any]]:

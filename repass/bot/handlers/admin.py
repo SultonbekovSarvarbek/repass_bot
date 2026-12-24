@@ -29,6 +29,8 @@ from ..nutrition import (announce_change_decided, announce_order_paid, announce_
                          leads_csv, order_confirm_kb, order_note, order_state, render_nutrition, render_orders,
                          render_people, render_tomorrow, renew_off)
 from ... import nutrition as nutr
+from ... import partners
+from ..partner_orders import announce_sale, render_sale, sale_vars, sales_todo
 from ..ui import (
     btn, esc, fmt_date, fmt_dt, kb, listing_public, pager, pages_count, status_label, tg_ref,
 )
@@ -96,6 +98,7 @@ async def render_home(ctx: Ctx) -> tuple[str, InlineKeyboardMarkup]:
     return ctx.t("admin.title"), kb(
         [btn(ctx.t("admin.btn.moderation", n=pending), A("lst", extra=LS.PENDING))],
         [btn(ctx.t("admin.btn.safe", n=deals), A("sdl"))],
+        *([[btn(ctx.t("ps.btn.home", n=len(sales)), A("psl"))]] if (sales := await sales_todo(ctx)) else []),
         [btn(ctx.t("admin.btn.listings"), A("st"))],
         [btn(ctx.t("admin.btn.stats"), A("stats")), btn(ctx.t("admin.btn.find"), A("find"))],
         [btn(ctx.t("admin.btn.prices"), FitPriceCb(action="show"))],
@@ -180,6 +183,37 @@ async def _deal_action(call: CallbackQuery, ctx: Ctx, notifier: Notifier, a: str
         await call.answer(ctx.t("admin.safe.ok"))
         await _show(call, *await render_deal(ctx, deal))
         await announce_safe(notifier, ctx, deal, event, admins=False)  # both sides hear; the admin sees the card
+
+
+async def _sale_action(call: CallbackQuery, ctx: Ctx, notifier: Notifier, a: str, sid: int) -> None:
+    """The remaining days of a kitchen's order, sold by one person to another: the operator passes the money on."""
+    repo = ctx.repo
+    if a == "psl":
+        rows = [[btn(ctx.t("ps.item", id=s["id"], status=ctx.t(f"ps.status.{s['status']}")), A("ps", id=s["id"]))]
+                for s in (await sales_todo(ctx))[:40]]
+        await call.answer()
+        await _show(call, ctx.t("ps.list") + ("" if rows else "\n\n" + ctx.t("admin.empty")), kb(*rows, [btn(ctx.t("admin.btn.home"), A("home"))]))
+        return
+    sale = await repo.partner_sale(sid)
+    if not sale:
+        raise RepoError("not_found")
+    if a in ("psok", "pscan", "pspay"):
+        ok = {"psok": sale["status"] == partners.AGREED, "pscan": sale["status"] in (partners.ASKED, partners.AGREED),
+              "pspay": sale["status"] == partners.SOLD and not sale["payout_at"]}[a]
+        if not ok:
+            raise RepoError("bad_status")
+        text = ctx.t(f"ps.confirm.{a}", **sale_vars(sale, await repo.partner_order(sale["order_id"])))
+        await call.answer()
+        await _show(call, text, confirm_kb(ctx, A(a + "!", id=sid), A("ps", id=sid)))
+        return
+    if a != "ps":
+        step, event = {"psok!": (repo.partner_sale_done, "sold"), "pscan!": (repo.partner_sale_cancel, "cancelled"),
+                       "pspay!": (repo.partner_sale_payout, "payout")}[a]
+        now = await step(sid)
+        await announce_sale(notifier, ctx, sale if event == "cancelled" else now, event)
+        sale = now
+    await call.answer(ctx.t("admin.safe.ok") if a != "ps" else None)
+    await _show(call, *await render_sale(ctx, sale))
 
 
 def render_status_menu(ctx: Ctx) -> tuple[str, InlineKeyboardMarkup]:
@@ -550,6 +584,8 @@ async def on_admin(call: CallbackQuery, callback_data: AdmCb, state: FSMContext,
             await _show(call, *await render_deals(ctx, extra == "old", max(0, page)))
         elif a in ("sd", "sdpaid", "sdpaid!", "sddone", "sddone!", "sdcan", "sdcan!"):
             await _deal_action(call, ctx, notifier, a, oid)
+        elif a in ("psl", "ps", "psok", "psok!", "pscan", "pscan!", "pspay", "pspay!"):
+            await _sale_action(call, ctx, notifier, a, oid)
         elif a == "find":
             await call.answer()
             await state.set_state(AdminForm.find)

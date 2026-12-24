@@ -16,9 +16,12 @@ working.
 """
 from __future__ import annotations
 
+import json
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
+
+from . import nutrition as nutr
 
 KEY = "sportpit_partners"
 SPORTFIT_KEY = "sportfit_shown"
@@ -34,6 +37,10 @@ PRICE_MAX = 5_000_000  # сум a day
 COMMENT_MAX = 300
 ADDRESS_MAX = 200
 LEADS_PER_DAY = 5
+# A paid order is held like a gym membership: its days may be frozen, given to another person, or sold.
+FREEZE_DAYS_MAX = 30     # frozen days an order may have in all
+SALE_PRICE_MIN = 1_000   # сум a day; at most what the day cost
+ANSWER_HOURS, PAY_HOURS = 24, 48  # the seller's yes or no; the buyer's money, once the seller agreed
 SHOWN_KEY = "sportpit_shown"  # the codes already put on show by ``seed``: one the admins turned off stays off
 SEEDED_KEY = "sportpit_seeded"  # the codes already added by ``seed``: a partner the admins removed does not come back
 
@@ -63,6 +70,11 @@ BRANDS: dict[str, dict[str, Any]] = {
 
 # An order's life: unpaid → active (paid) → refunded, or unpaid → cancelled. «finished» is not stored: the days are over.
 UNPAID, ACTIVE, FINISHED, CANCELLED, REFUNDED = "unpaid", "active", "finished", "cancelled", "refunded"
+
+# The sale of an order's remaining days: open → asked (a buyer) → agreed (the seller said yes: the deliveries stand still
+# until the operator has the money) → sold (the order is the buyer's); a sale that fell through is open again; ended: over.
+OPEN, ASKED, AGREED, SOLD, ENDED = "open", "asked", "agreed", "sold", "ended"
+SALE_LIVE = (OPEN, ASKED, AGREED)
 
 
 class PartnerError(ValueError):
@@ -203,8 +215,84 @@ def quote(partner: dict[str, Any], price: int, days: int, trial_used: bool) -> d
             "cashback": deal.get("cashback", 0), "gift_days": deal.get("gift", 0)}
 
 
-def last_day(order: dict[str, Any]) -> date:
-    return date.fromisoformat(order["start_date"]) + timedelta(days=order["days"] + order["gift_days"] - 1)
+# ------------------------------------------------------------------ an order's days
+def freezes(order: dict[str, Any]) -> list[dict[str, Any]]:
+    """[{from, days, kind}]: «freeze», asked by the person, or «hold», while the days were being sold."""
+    return json.loads(order.get("freezes") or "[]")
+
+
+def held_from(order: dict[str, Any]) -> date | None:
+    """The deliveries stand still from this day on, for as long as the sale is not settled."""
+    return date.fromisoformat(order["held_from"]) if order.get("held_from") else None
+
+
+def hold_days(order: dict[str, Any], now: datetime | None = None) -> int:
+    """How many days the hold has taken by now: the first delivery after it is never earlier than ``earliest_day``."""
+    return max(0, (nutr.earliest_day(now) - held_from(order)).days) if order.get("held_from") else 0
+
+
+def dates(order: dict[str, Any], now: datetime | None = None) -> list[date]:
+    """Every delivery day, the frozen ones moved to the end."""
+    off = [(date.fromisoformat(f["from"]), f["days"]) for f in freezes(order)]
+    if n := hold_days(order, now):
+        off.append((held_from(order), n))
+    return nutr.schedule(date.fromisoformat(order["start_date"]), order["days"] + order["gift_days"], off)
+
+
+def last_day(order: dict[str, Any], now: datetime | None = None) -> date:
+    return dates(order, now)[-1]
+
+
+def delivers(order: dict[str, Any], day: date, now: datetime | None = None) -> bool:
+    held = held_from(order)
+    return not (held and day >= held) and day in dates(order, now)
+
+
+def left(order: dict[str, Any], now: datetime | None = None) -> list[date]:
+    """The days that may still be frozen, given away or sold."""
+    return nutr.days_left(dates(order, now), nutr.earliest_day(now)) if order["status"] == ACTIVE else []
+
+
+def freeze_left(order: dict[str, Any]) -> int:
+    used = nutr.frozen_dates([(date.fromisoformat(f["from"]), f["days"]) for f in freezes(order) if f["kind"] == "freeze"])
+    return max(0, FREEZE_DAYS_MAX - len(used))
+
+
+def freeze_problem(order: dict[str, Any], start: date, days: int, now: datetime | None = None) -> str | None:
+    """Why these days cannot be frozen: «not_now», «from» or «days»."""
+    if order["percent"] or order.get("held_from") or not left(order, now) or not freeze_left(order):
+        return "not_now"
+    if start not in left(order, now):
+        return "from"
+    return None if 1 <= days <= freeze_left(order) else "days"
+
+
+def unfrozen(order: dict[str, Any], now: datetime | None = None) -> list[dict[str, Any]] | None:
+    """The freezes with every day still ahead taken off; None: there is none ahead."""
+    first, was, out = nutr.earliest_day(now), freezes(order), []
+    for f in was:
+        n = min(f["days"], max(0, (first - date.fromisoformat(f["from"])).days)) if f["kind"] == "freeze" else f["days"]
+        if n:
+            out.append({**f, "days": n})
+    return out if out != was else None
+
+
+PERSON = ("name", "phone", "district", "address", "lat", "lng", "comment")
+
+
+def moves(order: dict[str, Any]) -> list[dict[str, Any]]:
+    """Who had the order before: [{until, how, name, phone, ...}]; «until» is the new person's first day."""
+    return json.loads(order.get("moves") or "[]")
+
+
+def resold(order: dict[str, Any]) -> bool:
+    return any(m["how"] == "sale" for m in moves(order))
+
+
+def person_on(order: dict[str, Any], day: date) -> dict[str, Any]:
+    """The order with the person who gets the food that day: tomorrow's may be cooked for the one before already."""
+    m = next((m for m in moves(order) if day < date.fromisoformat(m["until"])), None)
+    return {**order, **{k: m[k] for k in PERSON}} if m else order
 
 
 def order_status(order: dict[str, Any], today: date) -> str:

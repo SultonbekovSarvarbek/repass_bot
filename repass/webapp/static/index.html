@@ -557,6 +557,13 @@ a.btn { text-decoration: none; }
 .sp-item .kc { margin: 2px 0 var(--sp-2); font-size: var(--fs-sm); color: var(--hint); }
 .sp-item .pr { margin-top: auto; font: 700 var(--fs-lg)/1.2 var(--display); letter-spacing: -0.02em; }
 .sp-item .pr small { display: block; margin-top: 3px; font: 400 var(--fs-xs)/1 var(--body); letter-spacing: 0; color: var(--hint); }
+.po-acts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
+.po-acts .btn { margin: 0; padding-inline: var(--sp-2); }
+.po-acts .btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.ps-list { margin: var(--gap-lg) 0; }
+.ps-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--sp-2); }
+.ps-sum .off { font-size: var(--fs-sm); color: var(--hint); }
+.sp-item .badge { align-self: flex-start; margin-top: var(--sp-2); }
 /* one dish a clip, silent and looping while it is on the screen */
 .sp-rail .sp-clip { position: relative; flex: 0 0 200px; margin: 0; overflow: hidden; border-radius: var(--r-lg); background: #000D1F; scroll-snap-align: start; }
 .sp-clip video { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
@@ -808,6 +815,7 @@ const ICONS = {
   "calendar": '<path d="M8 2v3"/><path d="M16 2v3"/><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/>',
   "chart-column": '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
   "percent": '<line x1="19" x2="5" y1="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/>',
+  "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
   "coins": '<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/>',
   "chevron-right": '<path d="m9 18 6-6-6-6"/>',
   "chevron-down": '<path d="m6 9 6 6 6-6"/>',
@@ -863,6 +871,8 @@ const EMOJI_ICONS = {
   "🥗": "salad",
   "⏳": "hourglass",
   "❄️": "snowflake",
+  "☀️": "sun",
+  "💰": "coins",
   "🔁": "repeat",
   "🚪": "door-open",
   "👀": "eye",
@@ -1525,7 +1535,7 @@ async function fetchCatalog(reset) {
   const offset = reset ? 0 : c.items.length;
   const data = await api("GET", "catalog?city=" + encodeURIComponent(c.city) + "&club=" + encodeURIComponent(c.club || "") + "&pay=" + encodeURIComponent(c.pay || "") + "&offset=" + offset);
   c.items = reset ? data.items : c.items.concat(data.items);
-  if (reset) c.vip = data.vip || [];
+  if (reset) { c.vip = data.vip || []; c.food = data.food || []; }
   c.total = data.total; c.cities = data.cities; c.city = data.city; c.clubs = data.clubs || []; c.club = data.club || ""; c.pay = data.pay || ""; c.loaded = true;
 }
 
@@ -1541,7 +1551,7 @@ function catalogView(view, rev) {
   const alertBtn = (ghost) => h("button", { class: ghost ? "btn ghost" : "btn", type: "button",
     onclick: () => go({ name: "alerts", club: c.club, city: c.city }) }, "🔔 " + T("app.alerts.btn"));
   if (!c.items.length) {
-    return [head, nyHi(), filters, nutrTile(), safeTile(), h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), alertBtn(), operatorBtn())];
+    return [head, nyHi(), filters, nutrTile(), safeTile(), poSales(c.food), h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), alertBtn(), operatorBtn())];
   }
   const more = c.items.length < c.total
     ? h("button", { class: "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => { await fetchCatalog(false); render(); }) }, T("app.catalog.more"))
@@ -1550,7 +1560,7 @@ function catalogView(view, rev) {
   // The VIP block: paid, above the list whatever the filter.
   const vip = (c.vip || []).length ? h("div", null, h("h2", null, "⭐ " + T("app.catalog.vip")), h("div", { class: "stack mb" },
     c.vip.map((l) => { const row = listingRow(l, () => go({ name: "listing", id: l.id })); row.classList.add("vip"); return row; }))) : null;
-  return [head, nyHi(), filters, nutrTile(), safeTile(), vip, h("div", { class: "stack" }, rows, more, alertBtn(true))];
+  return [head, nyHi(), filters, nutrTile(), safeTile(), poSales(c.food), vip, h("div", { class: "stack" }, rows, more, alertBtn(true))];
 }
 
 /* ---------------------------------------------------------------- catalog filters */
@@ -1788,11 +1798,11 @@ function nutritionView(view, rev) {
   }
   if (view.sp.sportfit) {
     const own = sportfitView(view, rev);
-    return view.data ? [...own, h("h2", null, T("app.sp.title")), spList(view.sp), poMine(view.sp.partner_orders)] : own;
+    return view.data ? [...own, h("h2", null, T("app.sp.title")), spList(view.sp), poSales(view.sp.sales), poMine(view.sp.partner_orders)] : own;
   }
   const mine = view.sp.orders ? h("button", { class: "btn ghost mb", type: "button", onclick: () => go({ name: "norders" }) },
     T("app.nutr.my_orders", { n: view.sp.orders })) : null;
-  return [spHero(), spList(view.sp), h("div", { class: "mt-lg" }, poMine(view.sp.partner_orders), mine, nutrAdminBtns())];
+  return [spHero(), spList(view.sp), poSales(view.sp.sales), h("div", { class: "mt-lg" }, poMine(view.sp.partner_orders), mine, nutrAdminBtns())];
 }
 function nutrAdminBtns() {
   return B.is_admin ? h("div", { class: "sf-admin" },
@@ -2018,11 +2028,12 @@ function porderView(view, rev) {
   return [h("h1", null, T("app.po.order_n", { id: o.id })),
     h("div", { class: "card hero" }, h("div", { class: "label" }, o.partner_name + " · " + o.program),
       h("div", { class: "value num" }, money(o.total) + " ", h("small", null, T("app.sum"))), h("div", { class: "total" }, poDates(o)), ostBadge(o.status)),
-    h("p", { class: "note mb" }, T("app.po.st." + (o.status === "unpaid" && !o.pay_url ? "manual" : o.status))),
+    h("p", { class: "note mb" }, T(o.held ? "app.ps.held" : "app.po.st." + (o.status === "unpaid" && !o.pay_url ? "manual" : o.status))),
     o.pay_url ? h("button", { class: "btn mb", type: "button", onclick: () => payInvoice(o.pay_url) }, T("app.po.pay", { total: money(o.total) })) : null,
+    poHeld(o, view),
     h("div", { class: "card ord-lines" },
       line(T("app.po.l.program"), o.program), o.kcal ? line(T("app.po.l.kcal"), o.kcal + " " + T("app.sf.kcal")) : null,
-      line(T("app.po.l.dates"), poDates(o)),
+      line(T("app.po.l.dates"), poDates(o)), o.status === "active" && o.left.length ? line(T("app.ps.l.days"), String(o.left.length)) : null,
       o.percent ? line(T("app.po.sum_discount", { percent: o.percent }), "✓") : null,
       o.gift_days ? line(T("app.po.sum_gift"), T("app.po.sum_gift_v", { days: o.gift_days })) : null,
       line(T("app.nutr.f.name"), o.name), line(T("app.nutr.f.phone"), o.phone),
@@ -2031,6 +2042,145 @@ function porderView(view, rev) {
     o.cashback && ["unpaid", "active"].includes(o.status) ? h("p", { class: "note mt" }, T("app.po.cashback_note", { sum: money(o.cashback), partner: o.partner_name })) : null,
     o.partner_phone || o.partner_instagram ? [h("h2", null, T("app.po.contact")), spLinks(o.partner_phone, o.partner_instagram)] : null,
     o.status === "unpaid" ? h("button", { class: "btn danger mt", type: "button", onclick: cancel }, T("app.po.cancel")) : null];
+}
+// A paid order is held like a membership: frozen, given to another person, or its remaining days sold. Done at once; the
+// kitchen hears. The server says what may be done now (``can_*``).
+function poHeld(o, view) {
+  if (o.status !== "active") return null;
+  const unfreeze = (e) => busy(e.currentTarget, async () => {
+    if (!(await ask(T("app.ps.unfreeze_ask", { date: nDay(o.changes_from, true) })))) return;
+    poChanged((await api("POST", "sportpit/orders/" + o.id + "/unfreeze", {})).order, view); toast(T("app.ps.unfrozen")); render();
+  });
+  const btns = [
+    o.can_freeze ? h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "pfreeze", order: o }) }, "❄️ " + T("app.nutr.freeze")) : null,
+    o.can_unfreeze ? h("button", { class: "btn ghost", type: "button", onclick: unfreeze }, "☀️ " + T("app.ps.unfreeze")) : null,
+    o.can_transfer ? h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "ptransfer", order: o }) }, "🔁 " + T("app.ps.transfer")) : null,
+    o.can_sell ? h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "psell", order: o }) }, "💰 " + T("app.ps.sell")) : null].filter(Boolean);
+  return [
+    o.sale ? h("button", { class: "card pad tap mb", type: "button", onclick: () => go({ name: "psale", id: o.sale.id }) },
+      h("div", { class: "ord-head" }, h("span", { class: "title" }, T("app.ps.on_sale")), h("span", { class: "go", "aria-hidden": "true" }, "›")),
+      h("div", { class: "note under" }, T("app.ps.st.seller." + o.sale.status, { total: money(o.sale.total) }))) : null,
+    o.freezes.length ? h("p", { class: "note mb" }, "❄️ " + T("app.nutr.frozen") + ": " + o.freezes.map(([a, b]) => a === b ? nDay(a) : nDay(a) + " – " + nDay(b)).join(", ")) : null,
+    btns.length ? h("div", { class: "po-acts mb" }, btns) : null,
+    o.percent ? h("p", { class: "note mb" }, T("app.ps.trial")) : null];
+}
+function poChanged(order, view) {  // the order's own screen, under this one, shows the new state
+  const top = view || S.stack.find((v) => v.name === "porder" && v.id === order.id);
+  if (top) top.data = order;
+  const list = S.stack.find((v) => v.name === "porders");
+  if (list) list.data = null;
+  S.my = null; S.sp = null; S.cat.loaded = false;
+}
+async function poSend(o, action, body, fields, done) {  // a form of an order: its errors under the fields, then back to it
+  let r;
+  try { r = (await api("POST", "sportpit/orders/" + o.id + "/" + action, body)).order; } catch (err) {
+    if (err.field && fields[err.field]) { showFieldError(fields, err); return; }
+    throw err;
+  }
+  haptic("success"); back(); poChanged(r); toast(done, 4000); render();
+}
+function pfreezeView(view) {
+  const o = view.order;
+  view.from = view.from || o.left[0]; view.days = view.days || Math.min(7, o.freeze_left);
+  const from = h("select", null, o.left.map((d) => h("option", { value: d }, nDay(d, true))));
+  const days = h("select", null, Array.from({ length: o.freeze_left }, (_, i) => h("option", { value: i + 1 }, T("app.nutr.days", { days: i + 1 }))));
+  from.value = view.from; days.value = String(view.days);
+  from.addEventListener("change", () => { view.from = from.value; }); days.addEventListener("change", () => { view.days = Number(days.value); });
+  const fields = { from: field(T("app.nutr.freeze_from"), from, { hint: T("app.ps.cutoff") }),
+    days: field(T("app.nutr.freeze_days"), days, { hint: T("app.ps.freeze_left", { n: o.freeze_left }) }) };
+  return [h("h1", null, "❄️ " + T("app.nutr.freeze")), h("p", { class: "note lead" }, T("app.ps.freeze_intro")),
+    h("div", { class: "card" }, Object.values(fields)),
+    h("button", { class: "btn mt-lg", type: "button", onclick: (e) => busy(e.currentTarget, () => poSend(o, "freeze", { from: view.from, days: view.days }, fields, T("app.ps.frozen_done"))) }, T("app.nutr.freeze"))];
+}
+function poPerson(view, src, me) {  // who gets the food: the person's fields and their word to the kitchen
+  const f = view.f = view.f || { name: me ? B.user.name || "" : "", phone: me ? B.user.phone || "" : "", district: "", address: "", location: null, comment: "" };
+  const { bind, fields } = nPersonFields(f, src);
+  fields.comment = field(T("app.po.comment"), bind(h("textarea", { maxLength: src.comment_max || 300, value: f.comment }), "comment"), { hint: T("app.po.comment_hint") });
+  return { f, fields };
+}
+function ptransferView(view) {
+  const o = view.order, { f, fields } = poPerson(view, o);
+  return [h("h1", null, "🔁 " + T("app.ps.transfer")), h("p", { class: "note lead" }, T("app.ps.transfer_intro", { n: o.left.length, date: nDay(o.changes_from, true) })),
+    h("div", { class: "card" }, Object.values(fields)),
+    h("button", { class: "btn mt-lg", type: "button", onclick: (e) => busy(e.currentTarget, () => poSend(o, "transfer", f, fields, T("app.ps.transfer_done"))) }, T("app.ps.transfer"))];
+}
+function psellView(view) {
+  const o = view.order, n = o.left.length;
+  if (view.price == null) view.price = String(Math.floor(o.price_per_day * 0.8 / 1000) * 1000);
+  const total = h("div", { class: "card pad mt" });
+  const draw = () => {
+    const p = Number(view.price) || 0;
+    total.replaceChildren(h("div", { class: "ord-head" }, h("span", null, T("app.ps.sell_total", { n })), h("b", { class: "num" }, money(p * n) + " " + T("app.sum"))));
+  };
+  const input = h("input", { type: "text", inputMode: "numeric", value: money(view.price), oninput: () => {
+    view.price = input.value.replace(/\D/g, "").slice(0, 8); input.value = view.price ? money(view.price) : ""; draw(); } });
+  const fields = { price: field(T("app.ps.sell_price"), input, { hint: T("app.ps.sell_hint", { max: money(o.price_per_day) }) }) };
+  draw();
+  return [h("h1", null, "💰 " + T("app.ps.sell")), h("p", { class: "note lead" }, T("app.ps.sell_intro", { partner: o.partner_name, program: o.program, n })),
+    h("div", { class: "card" }, fields.price), total,
+    h("div", { class: "card mt" }, h("ol", { class: "steps" }, [1, 2, 3, 4].map((i) => h("li", null, T("app.ps.sell_step." + i))))),
+    h("button", { class: "btn mt", type: "button", onclick: (e) => busy(e.currentTarget, () => poSend(o, "sell", { price: Number(view.price) || 0 }, fields, T("app.ps.sell_done"))) }, T("app.ps.sell_btn"))];
+}
+// The remaining days on sale: a row of cards in «Питание» and in the catalog; the ones this person is buying come first.
+const poSaleSum = (s) => [h("b", { class: "num" }, money(s.total) + " " + T("app.sum")), s.off ? h("span", { class: "off num" }, "−" + s.off + "%") : null];
+function poSales(sales) {
+  if (!sales || !sales.length) return null;
+  const mine = (s) => (s.side === "buyer" ? 0 : 1);
+  return h("section", { class: "ps-list" }, h("h2", null, T("app.ps.title")),
+    h("div", { class: "sp-rail" }, [...sales].sort((a, b) => mine(a) - mine(b)).map((s) =>
+      h("button", { class: "sp-item tap", type: "button", onclick: () => go({ name: "psale", id: s.id }) },
+        s.photo ? h("img", { src: s.photo, alt: "", width: 420, height: 420, loading: "lazy", decoding: "async" }) : null,
+        h("span", { class: "tx" }, h("span", { class: "nm" }, s.program), h("span", { class: "kc" }, s.partner_name + " · " + T("app.ps.days_left", { n: s.days })),
+          h("span", { class: "pr ps-sum" }, poSaleSum(s)), s.side ? h("span", { class: "badge" }, T(s.side === "buyer" ? "app.ps.buying" : "app.ps.yours")) : null)))));
+}
+function psaleView(view, rev) {
+  if (!view.data) {
+    load(rev, api("GET", "sportpit/sales/" + view.id), (r) => { view.data = r.sale; render(); });
+    return [skeletonRows(2)];
+  }
+  const s = view.data, line = (a, b) => h("div", { class: "ln" }, h("span", null, a), h("span", null, b));
+  const act = (action, question) => (e) => busy(e.currentTarget, async () => {
+    if (question && !(await ask(question))) return;
+    const r = (await api("POST", "sportpit/sales/" + s.id + "/" + action, {})).sale;
+    const po = S.stack.find((v) => v.name === "porder"); if (po) po.data = null;
+    S.sp = null; S.my = null; S.cat.loaded = false; haptic("success");
+    view.data = r; render();
+  });
+  const b = (cls, key, action, question) => h("button", { class: "btn mt" + cls, type: "button", onclick: act(action, question) }, T(key));
+  const btns = s.side === "seller" ? {
+    open: [b(" danger", "app.ps.withdraw", "withdraw", T("app.ps.withdraw_ask"))],
+    asked: [b("", "app.ps.accept", "accept", T("app.ps.accept_ask", { n: s.days, total: money(s.total) })), b(" ghost", "app.ps.decline", "decline", T("app.ps.decline_ask"))],
+    agreed: [operatorBtn()], sold: s.paid_out ? [] : [operatorBtn()] }[s.status]
+    : s.side === "buyer" ? { asked: [b(" ghost", "app.ps.quit", "quit", T("app.ps.quit_ask"))], agreed: [operatorBtn(), b(" ghost", "app.ps.quit", "quit", T("app.ps.quit_ask"))],
+      sold: [h("button", { class: "btn mt", type: "button", onclick: () => go({ name: "porder", id: s.order }) }, T("app.ps.open_order"))] }[s.status]
+    : s.status === "open" ? [h("button", { class: "btn mt", type: "button", onclick: () => go({ name: "psbuy", sale: s }) }, T("app.ps.buy", { total: money(s.total) }))] : [];
+  return [h("h1", null, T(s.side === "seller" ? "app.ps.on_sale" : "app.ps.sale_title")),
+    h("div", { class: "card hero" }, h("div", { class: "label" }, s.partner_name + " · " + s.program),
+      h("div", { class: "value num" }, money(s.total) + " ", h("small", null, T("app.sum"))),
+      h("div", { class: "total" }, T("app.ps.per_day", { n: s.days, price: money(s.price) }))),
+    s.side ? h("p", { class: "note mb" }, T("app.ps.st." + s.side + "." + (s.paid_out && s.side === "seller" ? "paid_out" : s.status), { total: money(s.total) })) : null,
+    h("div", { class: "card ord-lines mt" }, line(T("app.po.l.program"), s.program), s.kcal ? line(T("app.po.l.kcal"), s.kcal + " " + T("app.sf.kcal")) : null,
+      line(T("app.ps.l.days"), String(s.days)), s.first && ["open", "asked"].includes(s.status) ? line(T("app.po.l.dates"), nDay(s.first) + " – " + nDay(s.end)) : null,
+      s.off ? line(T("app.ps.l.full"), money(s.full) + " " + T("app.sum") + ", −" + s.off + "%") : null, line(T("app.po.sum_delivery"), T("app.po.sum_free"))),
+    !s.side ? [h("div", { class: "callout mt" }, h("div", { class: "ttl" }, "🛡 " + T("app.safe.promise_t")), h("div", null, T("app.ps.promise"))),
+      h("p", { class: "note mt" }, T("app.ps.days_note"))] : null,
+    h("div", { class: "mt" }, btns)];
+}
+function psbuyView(view) {
+  const s = view.sale, { f, fields } = poPerson(view, s, true);
+  const send = (e) => busy(e.currentTarget, async () => {
+    let r;
+    try { r = (await api("POST", "sportpit/sales/" + s.id + "/ask", f)).sale; } catch (err) {
+      if (err.field && fields[err.field]) { showFieldError(fields, err); return; }
+      throw err;
+    }
+    haptic("success"); S.sp = null; S.cat.loaded = false; back();
+    const top = current(); if (top.name === "psale") top.data = r;
+    toast(T("app.ps.asked"), 4000); render();
+  });
+  return [h("h1", null, T("app.ps.buy_title")), h("p", { class: "note lead" }, s.partner_name + " · " + s.program + " · " + T("app.ps.days_left", { n: s.days }) + " · " + money(s.total) + " " + T("app.sum")),
+    h("div", { class: "card" }, Object.values(fields)), h("p", { class: "note mt" }, T("app.ps.buy_note")),
+    h("button", { class: "btn mt", type: "button", onclick: send }, T("app.ps.buy_send"))];
 }
 // Back from Payme's page: the order on the screen is read again.
 document.addEventListener("visibilitychange", async () => {
@@ -3785,7 +3935,7 @@ function logout() { setSession(null); S.my = null; S.offers = null; S.deals = nu
 const VIEWS = { safeinfo: safeinfoView, ncard: ncardView, deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, boost: boostView, pay: payView, more: moreView, alerts: alertsView,
   nutrition: nutritionView, nprog: nprogView, nlead: nleadView, norders: nordersView, norder: norderView, nfreeze: nfreezeView,
   ntransfer: ntransferView, nstats: nstatsView, nmenu: nmenuView, nfit: nfitView, nfitres: nfitresView, nadmin: nadminView, ndish: ndishView,
-  sppartner: sppartnerView, splead: spleadView, poform: poformView, porders: pordersView, porder: porderView, spadmin: spadminView };
+  sppartner: sppartnerView, splead: spleadView, poform: poformView, pfreeze: pfreezeView, ptransfer: ptransferView, psell: psellView, psale: psaleView, psbuy: psbuyView, porders: pordersView, porder: porderView, spadmin: spadminView };
 
 /* ---------------------------------------------------------------- start */
 function gate(lines, retry) {
@@ -3947,6 +4097,7 @@ async function start() {
   else if (query.get("nprog")) S.stack = [{ name: "nutrition" }, { name: "nprog", code: query.get("nprog") }];  // one program (repass.uz)
   else if (Number(query.get("norder")) > 0) S.stack = [{ name: "norder", id: Number(query.get("norder")) }];  // the bot: an order
   else if (Number(query.get("porder")) > 0) S.stack = [{ name: "porder", id: Number(query.get("porder")) }];  // ... at a partner kitchen
+  else if (Number(query.get("psale")) > 0) S.stack = [{ name: "psale", id: Number(query.get("psale")) }];  // ... its remaining days on sale
   else if (query.get("nstats") && B.is_admin) S.stack = [{ name: "nstats" }];  // the bot's «Open the statistics»
   render();
 }

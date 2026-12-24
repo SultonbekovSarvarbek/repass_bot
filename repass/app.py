@@ -25,6 +25,7 @@ from .storage import SQLiteStorage
 from .bot.alerts import announce_lowered
 from .bot.context import Ctx
 from .bot.offers import announce_swept
+from .bot.partner_orders import announce_swept as announce_swept_sales
 from .bot.safe import announce_swept as announce_swept_deals
 from .bot.mailing import announce_mailing
 from .bot.views import announce_views
@@ -168,7 +169,8 @@ async def sweep_offers(repo: Repo, i18n: I18n, cfg: Config, notifier: Notifier) 
     while True:
         try:
             system = Ctx(repo, i18n, cfg, {"id": 0, "lang": "ru"})
-            closed = await announce_swept(notifier, system) + await announce_swept_deals(notifier, system)
+            closed = (await announce_swept(notifier, system) + await announce_swept_deals(notifier, system)
+                      + await announce_swept_sales(notifier, system))
             if closed:
                 log.info("closed %d stale offers and deal requests", closed)
             raised = await repo.bump_due()  # paid raises: a listing goes up once a day

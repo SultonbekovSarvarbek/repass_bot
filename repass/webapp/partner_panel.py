@@ -188,7 +188,11 @@ class PartnerPanel:
         view.update(status=partners.order_status(o, today_local()), start=o["start_date"],
                     end=partners.last_day(o).isoformat(), district=self.system.t(f"nutr.district.{o['district']}"),
                     map=nutr.map_url(o["lat"], o["lng"]) if o["lat"] is not None else None,
-                    manual=o["paid_ref"] == "manual")
+                    manual=o["paid_ref"] == "manual", held_from=o["held_from"], resold=partners.resold(o),
+                    freezes=[[f["from"], (date.fromisoformat(f["from"]) + timedelta(days=f["days"] - 1)).isoformat()]
+                             for f in partners.freezes(o)],
+                    # who had it before, the first of them paid the kitchen: the cashback is theirs
+                    before=[{k: m[k] for k in ("until", "how", "name", "phone")} for m in partners.moves(o)])
         return view
 
     async def me(self, request: web.Request) -> web.Response:
@@ -206,7 +210,7 @@ class PartnerPanel:
             return nutr.local_now(datetime.fromisoformat(o["paid_at"])).strftime("%Y-%m")
 
         def eats(d: date) -> int:
-            return sum(date.fromisoformat(o["start_date"]) <= d <= partners.last_day(o) for o in paid)
+            return sum(partners.delivers(o, d) for o in paid)
         return web.json_response({
             "login": account["login"], "partner": partner["name"], "logo": partners.media(partner)["logo"],
             "shown": bool(partner["active"]), "payme": partner_desk(self.cfg, partner.get("code")) is not None,
@@ -253,12 +257,12 @@ class PartnerPanel:
             d = date.fromisoformat(request.query.get("date", ""))
         except ValueError:
             return fail(400, "bad_date", "Выберите день.")
-        rows = [o for o in await self.repo.partner_orders_all(who[1]["id"]) if o["status"] == partners.ACTIVE
-                and date.fromisoformat(o["start_date"]) <= d <= partners.last_day(o)]
+        rows = [partners.person_on(o, d) for o in await self.repo.partner_orders_all(who[1]["id"])
+                if o["status"] == partners.ACTIVE and partners.delivers(o, d)]
         cook: dict[str, int] = {}
         for o in rows:
             cook[o["program"]] = cook.get(o["program"], 0) + 1
-        items = [{**self._view(o), "nth": (d - date.fromisoformat(o["start_date"])).days + 1} for o in rows]
+        items = [{**self._view(o), "nth": partners.dates(o).index(d) + 1} for o in rows]
         return web.json_response({"date": d.isoformat(), "items": sorted(items, key=lambda o: (o["district"], o["id"])),
                                   "cook": sorted(cook.items())}, headers={"Cache-Control": "no-store"})
 
@@ -294,6 +298,8 @@ class PartnerPanel:
         elif action == "refund":
             if order["paid_ref"] != "manual":
                 return fail(409, "payme", "Оплату через Payme верните в кабинете Payme: статус изменится сам.")
+            if partners.resold(order):
+                return fail(409, "resold", "Заказ перепродан другому клиенту. Напишите в Repass, чтобы вернуть деньги.")
             done = await self.repo.partner_refund(oid)
             if not done:
                 return late

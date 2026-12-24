@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import html
+import json
 import logging
 import re
 import secrets
@@ -30,6 +31,7 @@ from ..repo import DS, LS, Repo, RepoError, today_local
 from ..validators import clean_text
 from ..bot import moderation
 from ..bot import nutrition as food
+from ..bot import partner_orders as partner_msgs
 from ..bot import safe as safe_msgs
 from ..bot.boosts import state_lines
 from ..bot.context import Ctx
@@ -119,6 +121,8 @@ class AdminPanel:
         r.add_post(at + r"/food/orders/{id:\d{1,9}}/{action:paid|cancel|renew_off}", g(self.food_action))
         r.add_post(at + r"/food/changes/{id:\d{1,9}}/{action:approve|reject}", g(self.food_change))
         r.add_get(at + "/partner-orders", g(self.partner_orders))
+        r.add_get(at + "/food-sales", g(self.food_sales))
+        r.add_post(at + r"/food-sales/{id:\d{1,9}}/{action:sold|cancel|payout}", g(self.food_sale_action))
         r.add_get(at + "/prices", g(self.fit_prices))
         r.add_post(at + "/prices/{action:check|apply|ignore}", g(self.fit_prices_action))
 
@@ -212,7 +216,8 @@ class AdminPanel:
         _, deals = await self.repo.deals_by_status(DEALS_LIVE, 0, 0)
         _, food_open = await self.repo.nutrition_orders(food.ORDER_LISTS["open"], 0, 0)
         return ok({"id": ctx.user_id, "name": ctx.user.get("tg_name") or str(ctx.user_id),
-                   "waiting": {"listings": await self.repo.count_status(LS.PENDING), "deals": deals,
+                   "waiting": {"listings": await self.repo.count_status(LS.PENDING),
+                               "deals": deals + len(await partner_msgs.sales_todo(ctx)),
                                "food": food_open + len(await self.repo.nutrition_changes_pending()),
                                "prices": int(bool(await self.repo.get_setting(PENDING_KEY)))}})
 
@@ -439,6 +444,46 @@ class AdminPanel:
                           "start": o["start_date"], "end": partners.last_day(o).isoformat(), "manual": o["paid_ref"] == "manual"})
         at = offset_of(request)
         return ok({"items": items[at:at + PAGE], "total": len(items)})
+
+    # ------------------------------------------------------------------ the remaining days of a kitchen's order, sold on
+    async def _food_sale(self, ctx: Ctx, s: dict[str, Any]) -> dict[str, Any]:
+        o = await self.repo.partner_order(s["order_id"])
+        sold = s["status"] == partners.SOLD
+        was = next((m for m in reversed(partners.moves(o)) if m["how"] == "sale"), o) if sold else o
+        to = json.loads(s["person"]) if s["person"] else {}
+        days = s["days"] or len(partners.left(o))
+        can = {partners.AGREED: ["sold", "cancel"], partners.ASKED: ["cancel"]}.get(s["status"], ["payout"] if sold and not s["payout_at"] else [])
+        return {"id": s["id"], "status": s["status"], "label": plain(ctx.t(f"ps.status.{'paid_out' if s['payout_at'] else s['status']}")),
+                "order": o["id"], "partner": o["partner_name"], "program": o["program"], "days": days, "price": s["price_per_day"],
+                "total": s["total"] or days * s["price_per_day"], "until": s["until"], "created_at": s["created_at"],
+                "sold_at": s["sold_at"], "payout_at": s["payout_at"], "can": can,
+                "seller": person(await self.repo.get_user(s["seller_id"]), s["seller_id"], was["name"], was["phone"]),
+                "buyer": person(await self.repo.get_user(s["buyer_id"]), s["buyer_id"], to.get("name", ""), to.get("phone", "")) if s["buyer_id"] else None}
+
+    async def food_sales(self, request: web.Request, ctx: Ctx) -> web.Response:
+        rows = await partner_msgs.sales_todo(ctx)
+        have = {s["id"] for s in rows}  # what waits for the operator first, then the rest
+        rows += [s for s in await self.repo.partner_sales((partners.OPEN, partners.SOLD, partners.ENDED)) if s["id"] not in have]
+        at = offset_of(request)
+        return ok({"items": [await self._food_sale(ctx, s) for s in rows[at:at + PAGE]], "total": len(rows)})
+
+    async def food_sale_action(self, request: web.Request, ctx: Ctx) -> web.Response:
+        """``status``: what the admin saw."""
+        sid, action = int(request.match_info["id"]), request.match_info["action"]
+        was = await self.repo.partner_sale(sid)
+        if not was:
+            raise RepoError("not_found")
+        if (await self._body(request)).get("status") != was["status"]:
+            raise RepoError("stale")
+        step, event = {"sold": (self.repo.partner_sale_done, "sold"), "cancel": (self.repo.partner_sale_cancel, "cancelled"),
+                       "payout": (self.repo.partner_sale_payout, "payout")}[action]
+        try:
+            sale = await step(sid)
+        except RepoError:
+            raise RepoError("stale") from None
+        await partner_msgs.announce_sale(self.notifier, ctx, was if event == "cancelled" else sale, event)
+        log.info("admin %s: %s food sale %s (panel)", ctx.user_id, action, sid)
+        return ok({"sale": await self._food_sale(ctx, sale)})
 
     # ------------------------------------------------------------------ 1Fit's prices
     async def fit_prices(self, request: web.Request, ctx: Ctx, note: str = "") -> web.Response:

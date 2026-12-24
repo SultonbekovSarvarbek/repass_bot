@@ -17,7 +17,7 @@ import json
 import mimetypes
 import logging
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -338,6 +338,9 @@ class WebApp:
         r.add_get("/api/sportpit/orders", self.partner_orders)
         r.add_get(r"/api/sportpit/orders/{id:\d+}", self.partner_order)
         r.add_post(r"/api/sportpit/orders/{id:\d+}/cancel", self.partner_order_cancel)
+        r.add_post(r"/api/sportpit/orders/{id:\d+}/{action:freeze|unfreeze|transfer|sell}", self.partner_order_action)
+        r.add_get(r"/api/sportpit/sales/{id:\d+}", self.partner_sale)
+        r.add_post(r"/api/sportpit/sales/{id:\d+}/{action:ask|quit|accept|decline|withdraw}", self.partner_sale_action)
         r.add_get("/api/admin/sportpit", self.admin_sportpit)
         r.add_post("/api/admin/sportpit/accounts", self.admin_partner_account)  # who signs in to the partners' panel
         r.add_post(r"/api/admin/sportpit/accounts/{id:\d+}/reset", self.admin_partner_account_reset)
@@ -622,6 +625,7 @@ class WebApp:
             "items": [public_view(r, self.repo) for r in rows],
             # the VIP block above the list: whatever the filter, with the first page only
             "vip": [public_view(r, self.repo) for r in await self.repo.catalog_vip()] if offset == 0 else [],
+            "food": await self._partner_sales(request[CTX]) if offset == 0 else [],  # remaining days at a kitchen, on sale
             "total": total,
             "city": city,
             "club": club,
@@ -1079,7 +1083,7 @@ class WebApp:
             await self.repo.nutrition_event(ctx.user_id, nutr.E_OPENED, lang=ctx.lang, source=request[SOURCE],
                                             variant=await self._nutr_variant(request))
         return web.json_response({"partners": [await self._partner_view(ctx, p) for p in partners.on_show(await self._partners())],
-                                  "sportfit": shown,
+                                  "sportfit": shown, "sales": await self._partner_sales(ctx),
                                   "partner_orders": len(await self.repo.partner_orders_of(ctx.user_id)),
                                   "orders": len(await self.repo.nutrition_orders_of(ctx.user_id)),
                                   "comment_max": partners.COMMENT_MAX, "address_max": partners.ADDRESS_MAX})
@@ -1101,10 +1105,27 @@ class WebApp:
         url = None
         if desk and o["status"] == partners.UNPAID:
             url = checkout_url(self.cfg, o["id"], o["total"], ctx.lang, await bot_link(self.bot), desk=desk)
-        return {**{k: o[k] for k in ("id", "partner_name", "program", "kcal", "days", "gift_days", "percent", "total",
-                                     "cashback", "name", "phone", "district", "address", "lat", "lng", "comment")},
-                "status": partners.order_status(o, today_local()), "start": o["start_date"],
+        view = {k: o[k] for k in ("id", "partner_name", "program", "kcal", "days", "gift_days", "percent", "total",
+                                  "cashback", "name", "phone", "district", "address", "lat", "lng", "comment")}
+        if partners.resold(o):  # bought from another person: their price and offers are not this one's
+            bought = next((s for s in await self.repo.partner_sales((partners.SOLD,)) if s["order_id"] == o["id"]), None)
+            first_day = date.fromisoformat(next(m["until"] for m in reversed(partners.moves(o)) if m["how"] == "sale"))
+            mine = nutr.days_left(partners.dates(o), first_day)
+            view.update(cashback=0, gift_days=0, days=len(mine), start=mine[0].isoformat(), total=bought["total"] if bought else 0)
+        left, sale = partners.left(o), await self.repo.partner_sale_of(o["id"])
+        first, held = nutr.earliest_day(), bool(o["held_from"])
+        return {"start": o["start_date"], **view, "status": partners.order_status(o, today_local()),
                 "end": partners.last_day(o).isoformat(), "pay_url": url,
+                # held like a membership: frozen, given to another person, sold
+                "left": [d.isoformat() for d in left], "freeze_left": partners.freeze_left(o), "held": held,
+                "price_per_day": o["price_per_day"], "price_min": partners.SALE_PRICE_MIN,
+                "freezes": [[f["from"], (date.fromisoformat(f["from"]) + timedelta(days=f["days"] - 1)).isoformat()]
+                            for f in partners.freezes(o)],
+                "sale": await self._partner_sale_view(ctx, sale, o) if sale else None,
+                "can_freeze": bool(left) and partners.freeze_problem(o, left[0], 1) is None,
+                "can_unfreeze": o["status"] == partners.ACTIVE and not held and partners.unfrozen(o) is not None,
+                "can_transfer": bool(left) and not sale, "can_sell": bool(left) and not sale and not o["percent"],
+                "changes_from": first.isoformat(), "districts": list(nutr.DISTRICTS), "address_max": nutr.ADDRESS_MAX,
                 "partner_phone": p.get("phone") or "", "partner_instagram": p.get("instagram") or "",
                 "logo": partners.media(p)["logo"]}
 
@@ -1174,6 +1195,102 @@ class WebApp:
         if not partner_desk(self.cfg, order["code"]):  # the kitchen was told of it
             await partner_msgs.tell_kitchen(self.notifier, ctx, order, "po.h.cancelled")
         return web.json_response({"order": await self._partner_order_view(ctx, order)})
+
+    def _sale_error(self, ctx: Ctx, e: RepoError) -> ApiError:
+        if e.code == "not_found":
+            return ApiError(404, e.code, ctx.t("app.ps.err.not_found"))
+        if e.code in ("from", "days", "price"):
+            return ApiError(400, f"bad_{e.code}", ctx.t(f"app.ps.err.{e.code}"), e.code)
+        return ApiError(409, e.code, ctx.t(f"app.ps.err.{e.code}"))
+
+    async def partner_order_action(self, request: web.Request) -> web.Response:
+        """A paid order's days: freeze {from, days}, unfreeze, transfer {name, phone, district, address, comment}, sell
+        {price}: a day's. Done at once, from the first day the kitchen may still change; the kitchen hears."""
+        ctx, body = request[CTX], await self._json(request)
+        order, action = await self._own_partner_order(request), request.match_info["action"]
+        oid = order["id"]
+        try:
+            if action == "freeze":
+                try:
+                    start = date.fromisoformat(str(body.get("from")))
+                except ValueError:
+                    raise RepoError("from") from None
+                days = body.get("days")
+                if isinstance(days, bool) or not isinstance(days, int):
+                    raise RepoError("days")
+                order = await self.repo.partner_freeze(oid, ctx.user_id, start, days)
+            elif action == "unfreeze":
+                order = await self.repo.partner_unfreeze(oid, ctx.user_id)
+            elif action == "transfer":
+                order = await self.repo.partner_transfer(oid, ctx.user_id, self._food_person(ctx, body))
+            else:
+                price = body.get("price")
+                if isinstance(price, bool) or not isinstance(price, int):
+                    raise RepoError("price")
+                await self.repo.partner_sell(oid, ctx.user_id, price)
+        except RepoError as e:
+            raise self._sale_error(ctx, e) from None
+        if action != "sell":
+            await partner_msgs.tell_kitchen(self.notifier, ctx, order, f"po.h.{action}")
+        return web.json_response({"order": await self._partner_order_view(ctx, order)})
+
+    def _food_person(self, ctx: Ctx, body: dict[str, Any]) -> dict[str, Any]:
+        """The new person on an order, with their own word to the kitchen: the allergies are not the old one's."""
+        comment = str(body.get("comment") or "").strip()
+        if len(comment) > partners.COMMENT_MAX:
+            raise ApiError(400, "too_long", ctx.t("app.nutr.err.too_long", max=partners.COMMENT_MAX), "comment")
+        return {**self._nutr_person(ctx, body), "comment": comment}
+
+    async def _partner_sales(self, ctx: Ctx) -> list[dict[str, Any]]:
+        """The remaining days on sale, and the ones this person is buying."""
+        views = []
+        for s in await self.repo.partner_sales(partners.SALE_LIVE):
+            if s["status"] == partners.OPEN or s["buyer_id"] == ctx.user_id:
+                order = await self.repo.partner_order(s["order_id"])
+                if s["status"] != partners.OPEN or partners.left(order):
+                    views.append(await self._partner_sale_view(ctx, s, order))
+        return views[:30]
+
+    async def _partner_sale_view(self, ctx: Ctx, s: dict[str, Any], o: dict[str, Any]) -> dict[str, Any]:
+        """No names and no address: the operator is between the two."""
+        p = next((x for x in await self._partners() if x["id"] == o["partner_id"]), None) or {}
+        left = partners.left(o)
+        days = s["days"] or len(left)
+        media, names = partners.media(p), [x["name"] for x in p.get("programs", [])]
+        dishes = media["dishes"]
+        return {"id": s["id"], "order": o["id"], "status": s["status"], "partner": o["partner_id"], "partner_name": o["partner_name"],
+                "program": o["program"], "kcal": o["kcal"], "days": days, "price": s["price_per_day"], "full_price": o["price_per_day"],
+                "total": s["total"] or days * s["price_per_day"], "full": days * o["price_per_day"],
+                "off": (o["price_per_day"] - s["price_per_day"]) * 100 // o["price_per_day"],
+                "first": left[0].isoformat() if left else None, "end": left[-1].isoformat() if left else None, "until": s["until"],
+                "side": "seller" if s["seller_id"] == ctx.user_id else "buyer" if s["buyer_id"] == ctx.user_id else None,
+                "paid_out": bool(s["payout_at"]), "logo": media["logo"],
+                "photo": dishes[names.index(o["program"]) % len(dishes)] if dishes and o["program"] in names else media["cover"],
+                "districts": list(nutr.DISTRICTS), "address_max": nutr.ADDRESS_MAX, "comment_max": partners.COMMENT_MAX}
+
+    async def _sale_json(self, ctx: Ctx, sale: dict[str, Any]) -> web.Response:
+        return web.json_response({"sale": await self._partner_sale_view(ctx, sale, await self.repo.partner_order(sale["order_id"]))})
+
+    async def partner_sale(self, request: web.Request) -> web.Response:
+        ctx, sale = request[CTX], await self.repo.partner_sale(int(request.match_info["id"]))
+        if not sale or (sale["status"] != partners.OPEN and ctx.user_id not in (sale["seller_id"], sale["buyer_id"])):
+            raise ApiError(404, "not_found", ctx.t("app.ps.err.not_found"))
+        return await self._sale_json(ctx, sale)
+
+    async def partner_sale_action(self, request: web.Request) -> web.Response:
+        """The buyer: ask {the person's fields}, quit. The seller: accept, decline, withdraw."""
+        ctx, sid, action = request[CTX], int(request.match_info["id"]), request.match_info["action"]
+        was = await self.repo.partner_sale(sid)
+        try:
+            if action == "ask":
+                sale = await self.repo.partner_sale_ask(sid, ctx.user_id, self._food_person(ctx, await self._json(request)))
+            else:
+                sale = await getattr(self.repo, f"partner_sale_{action}")(sid, ctx.user_id)
+        except RepoError as e:
+            raise self._sale_error(ctx, e) from None
+        event = {"ask": "asked", "accept": "agreed", "decline": "declined", "quit": "quit", "withdraw": "withdrawn"}[action]
+        await partner_msgs.announce_sale(self.notifier, ctx, sale if action in ("ask", "accept") else was, event)
+        return await self._sale_json(ctx, sale)
 
     # ------------------------------------------------------------------ the partners' panel: accounts, by the admins
     async def _admin_accounts(self, **extra: Any) -> web.Response:
