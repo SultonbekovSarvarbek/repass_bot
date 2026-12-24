@@ -241,13 +241,18 @@ body.locked { position: fixed; left: 0; right: 0; overflow: hidden; }
 /* used share of the membership: «Использовано 8 из 12 мес.» + a bar */
 .rows > div { display: flex; justify-content: space-between; gap: 16px; padding: var(--pad-y) var(--pad-x); }
 .rows > div + div { border-top: 1px solid var(--line); }
-.rows .k { color: var(--hint); flex: none; }
-.rows .v { text-align: right; overflow-wrap: anywhere; }
+/* the value gives way first, the label only when it alone is too long; a sum never breaks inside its number */
+.rows .k { color: var(--hint); flex: 0 1 auto; min-width: 0; }
+.rows .v { flex: 0 1000 auto; text-align: right; overflow-wrap: anywhere; }
+.rows .v.num { flex: none; max-width: 65%; overflow-wrap: break-word; }
 .rows .strong .v { font-weight: 700; }
 .text { padding: var(--pad-y) var(--pad-x); white-space: pre-wrap; overflow-wrap: anywhere; }
 .callout { padding: var(--pad-y) var(--pad-x); border-radius: var(--r-lg); background: var(--tint); font-size: var(--fs-md); line-height: 1.4; }
 .callout.bad { background: var(--bad-tint); }
 .callout > * + * { margin-top: var(--sp-1); }
+.callout ol { margin-bottom: 0; padding-left: 20px; }
+.callout li + li { margin-top: var(--sp-1); }
+.callout li::marker { font-weight: 700; }
 .ttl { font-weight: 600; }  /* the bold first line of a callout */
 /* price offers: the dot on the «My» tab when one waits for an answer */
 .badge.wait { background: var(--green); color: var(--ink); font-weight: 600; }
@@ -1198,7 +1203,11 @@ function offerBox(view) {
 }
 function offerView(view, rev) {
   if (!view.offer) {
-    load(rev, api("GET", "offers/" + view.id), (data) => { view.offer = data.offer; S.waiting = data.waiting; render(); });
+    // opened from the bot's message: the deals are not here yet, and the page shows the one already asked for
+    load(rev, Promise.all([api("GET", "offers/" + view.id), S.deals ? null : api("GET", "offers")]), ([data, all]) => {
+      if (all) { S.offers = all.items; S.deals = all.deals; }
+      view.offer = data.offer; S.waiting = data.waiting; render();
+    });
     return skeletonDetail();
   }
   const o = view.offer, l = o.listing, v = { id: o.id, price: money(o.price) }, agreed = o.status === "agreed";
@@ -1212,15 +1221,21 @@ function offerView(view, rev) {
       if (!(await ask(question))) return;
       update(await post(action));
     }) }, label);
+  // agreed: two short steps, then the safe deal right under the price. Once one is asked for, its own state takes their place
+  const deal = agreed ? (S.deals || []).find((x) => x.listing.id === l.id && x.side === o.side && ["requested", "accepted", "paid", "done"].includes(x.status)) : null;
+  const net = money(o.fees && o.fees.safe ? o.fees.safe.net : o.price);
+  const next = !agreed ? h("div", null, T("offer.state." + o.state, v)) : deal || l.sold ? null
+    : h("ol", null, [1, 2].map((i) => h("li", null, T("app.offer.next." + o.side + "." + i, { net }))));
   return [
     h("h1", null, T("app.offer.title", v)),
     h("div", { class: "stack" },
       h("div", { class: "callout" + (o.status === "declined" || o.status === "closed" ? " bad" : "") },
         h("div", { class: "ttl" }, T("app.offer.role." + o.side) + " · " + T("offer.status." + o.status)),
-        h("div", null, T("offer.state." + o.state, v))),
+        next),
       h("div", { class: "card hero" },
         h("div", { class: "label" }, T(agreed ? "app.offer.agreed_price" : "app.offer.offered")),
         h("div", { class: "value num" }, money(o.price) + " ", h("small", null, T("app.sum")))),
+      deal || (agreed && o.side === "buyer" && !l.sold) ? safeBox(l.id, o.price, deal, null, l.fee_on_top, true) : null,
       h("div", { class: "card rows" },
         h("div", null, h("span", { class: "k" }, T("app.offer.asking")), h("span", { class: "v num" }, money(o.asking) + " " + T("app.sum")))),
       // agreed: the commission of that price in sums — a safe deal (the percent), or month by month (a fixed sum at once)
@@ -1257,14 +1272,13 @@ function offerView(view, rev) {
         [[T("app.offer.asking"), money(o.asking) + " " + T("app.sum")]]) : null,
       // while they bargain and once agreed: the buyer reaches the seller by the same contacts the listing shows
       o.seller ? [h("h2", null, T("app.seller.title")), sellerCard(o.seller, l.id),
-                  !agreed ? null : safeBox(l.id, o.price, (S.deals || []).find((x) => x.listing.id === l.id && x.side === "buyer" && ["requested", "accepted", "paid"].includes(x.status)), null, l.fee_on_top),
                   h("p", { class: "note" }, "🛡 " + T("app.seller.safety"))] : null,
       // ... and the seller reads the buyer's Telegram, so either of them may write first
       o.buyer ? [h("h2", null, T("app.offer.buyer")),
         h("div", { class: "card rows" },
           o.buyer.name ? h("div", null, h("span", { class: "k" }, T("app.offer.buyer")), h("span", { class: "v" }, o.buyer.name)) : null,
           o.buyer.username ? h("div", { onclick: () => openTg(o.buyer.username), role: "link" }, h("span", { class: "k" }, "Telegram"), h("span", { class: "v" }, "@" + o.buyer.username)) : null),
-        o.buyer.username ? h("button", { class: "btn ghost", type: "button", onclick: () => openTg(o.buyer.username) }, T("app.seller.tg"))
+        o.buyer.username ? h("button", { class: agreed && !deal && !l.sold ? "btn" : "btn ghost", type: "button", onclick: () => openTg(o.buyer.username) }, T("app.seller.tg"))
           : h("p", { class: "note" }, T("app.offer.buyer_wait"))] : null,
       h("h2", null, T("app.listing", { id: l.id })),
       clubTag(l), publicRows(l),
@@ -1294,13 +1308,14 @@ function dealRow(d) {
     h("div", { class: "price num" }, money(d.price), h("small", null, T("app.sum"))));
 }
 // The button under a listing (or under an agreed offer): asks first, then sends the request to the seller.
-function safeBox(listingId, price, mine, onDone, onTop) {
+// ``main``: the page's own next step (a price is agreed): the button in full colour, without the long note
+function safeBox(listingId, price, mine, onDone, onTop, main) {
   if (mine) {
     return [h("div", { class: "callout" }, h("div", { class: "ttl" }, "🛡 " + T("app.safe.title", { id: mine.id })),
         h("div", null, T("safe.state." + mine.state, dealVars(mine)))),
-      h("button", { class: "btn ghost", type: "button", onclick: () => go({ name: "deal", id: mine.id, deal: mine }) }, T("app.safe.open"))];
+      h("button", { class: main && mine.status !== "done" ? "btn" : "btn ghost", type: "button", onclick: () => go({ name: "deal", id: mine.id, deal: mine }) }, T("app.safe.open"))];
   }
-  return [h("button", { class: "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => {
+  return [h("button", { class: main ? "btn" : "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => {
     trackContact(listingId, "safe");  // pressed the button: counted even if no request is sent
     if (!price) {  // first a price the seller agrees to: the price field opens, if no offer is waiting yet
       toast(T("app.safe.need_price"));
@@ -1315,7 +1330,7 @@ function safeBox(listingId, price, mine, onDone, onTop) {
     if (onDone) onDone(data.deal);
     go({ name: "deal", id: data.deal.id, deal: data.deal }); toast(T("app.safe.sent"));
   }) }, "🛡 " + T("app.safe.btn")),
-  h("p", { class: "note mt-0" }, T(onTop ? "app.safe.hint_top" : B.vars.safe_fee ? "app.safe.hint_fee" : "app.safe.hint",
+  h("p", { class: main ? "note" : "note mt-0" }, T(main ? "app.offer.safe_note" : onTop ? "app.safe.hint_top" : B.vars.safe_fee ? "app.safe.hint_fee" : "app.safe.hint",
                                                     { fee: money(B.vars.safe_fee || 0) }))];
 }
 function dealView(view, rev) {
