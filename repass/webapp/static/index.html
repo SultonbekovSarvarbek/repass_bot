@@ -1827,19 +1827,27 @@ function spList(sp) {
   }));
 }
 const spPriced = (p) => p.programs.map((x, i) => ({ ...x, dish: p.dishes.length ? p.dishes[i % p.dishes.length] : null })).filter((x) => x.quotes.length);
-// The dishes as short clips: each is loaded and plays only while it is on the screen; a tap stops it and starts it again.
+// The dishes as short clips: each is loaded and plays by itself while it is on the screen, also with «Reduce motion» on
+// (silent, and a tap stops it and starts it again). Where the phone refuses to autoplay (an iPhone in Low Power Mode),
+// the first touch anywhere on the page starts those on the screen.
+const clipsRefused = new Set();
+function playClip(v) {
+  v.autoplay = true;
+  v.play().then(() => clipsRefused.delete(v), (e) => { if (e.name === "NotAllowedError") clipsRefused.add(v); });
+}
+for (const ev of ["touchend", "click"]) document.addEventListener(ev, () => {
+  for (const v of [...clipsRefused]) { clipsRefused.delete(v); if (v.isConnected && v.paused && !v.stopped) playClip(v); }
+}, { capture: true, passive: true });
 const clipSeen = "IntersectionObserver" in window ? new IntersectionObserver((seen) => seen.forEach(({ target: v, isIntersecting }) => {
-  if (!isIntersecting) v.pause();
-  else if (!v.stopped) v.play().catch(() => {});
+  if (!isIntersecting) { v.autoplay = false; clipsRefused.delete(v); v.pause(); }
+  else if (!v.stopped) playClip(v);
 }), { threshold: 0.5 }) : null;
 function spClips(p) {
   if (!p.clips.length) return null;
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   return h("div", { class: "sp-rail" }, p.clips.map((c) => {
     const title = T("sp.video." + p.logo.split("/")[2] + "." + c.name);
-    const v = h("video", { src: c.src, poster: c.poster, muted: true, loop: true, playsInline: true, preload: "none", "aria-label": title,
-      onclick: () => { v.stopped = !v.paused; if (v.paused) v.play().catch(() => {}); else v.pause(); } });
-    v.stopped = still;
+    const v = h("video", { src: c.src, poster: c.poster, defaultMuted: true, muted: true, loop: true, playsInline: true, preload: "none", "aria-label": title,
+      onclick: () => { v.stopped = !v.paused; if (v.paused) playClip(v); else { v.autoplay = false; v.pause(); } } });
     if (clipSeen) clipSeen.observe(v);
     return h("figure", { class: "sp-clip" }, v, h("figcaption", null, title));
   }));
