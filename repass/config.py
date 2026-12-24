@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+from .partners import BRANDS
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -60,6 +62,9 @@ class Config:
     nutrition_payme_ikpu: str = ""
     nutrition_payme_package_code: str = ""
     nutrition_payme_vat_percent: int = 0
+    # The partner kitchens' own Payme cash desks, by the partner's code (``partners.BRANDS``): FRESHBOX_PAYME_MERCHANT_ID,
+    # FRESHBOX_PAYME_KEY, … The money goes straight to the partner. Payme calls POST /payme/partner/<code>.
+    partner_payme: dict[str, dict] = field(default_factory=dict)
     nutrition_subscribe: bool = False  # Payme's Subscribe API is on for «Питание»'s desk: cards are saved and charged
     # Until Payme works: the seller pays the operator by hand, an admin presses «Payment received».
     # Takes over from Payme and Telegram Payments while it is on.
@@ -140,6 +145,20 @@ def _parse_ids(raw: str) -> frozenset[int]:
     return frozenset(ids)
 
 
+def _partner_payme() -> dict[str, dict]:
+    """The desks that are set up: both the merchant id and the key are given."""
+    desks = {}
+    for code in BRANDS:
+        def env(name: str) -> str:
+            return os.getenv(f"{code.upper()}_PAYME_{name}", "").strip()
+        if env("MERCHANT_ID") and env("KEY"):
+            desks[code] = {"merchant_id": env("MERCHANT_ID"), "key": env("KEY"),
+                           "test": env("TEST").lower() in ("1", "true", "yes", "on"),
+                           "account": env("ACCOUNT") or "order_id", "ikpu": env("IKPU"),
+                           "package_code": env("PACKAGE_CODE"), "vat_percent": int(env("VAT_PERCENT") or 0)}
+    return desks
+
+
 def load_config() -> Config:
     load_dotenv(BASE_DIR / ".env")
     db_path = Path(os.getenv("DB_PATH", "data/repass.db"))
@@ -186,6 +205,7 @@ def load_config() -> Config:
         nutrition_payme_ikpu=os.getenv("NUTRITION_PAYME_IKPU", "").strip(),
         nutrition_payme_package_code=os.getenv("NUTRITION_PAYME_PACKAGE_CODE", "").strip(),
         nutrition_payme_vat_percent=int(os.getenv("NUTRITION_PAYME_VAT_PERCENT", "0") or 0),
+        partner_payme=_partner_payme(),
         nutrition_subscribe=os.getenv("NUTRITION_SUBSCRIBE", "").strip().lower() in ("1", "true", "yes", "on"),
         fee_manual=os.getenv("FEE_MANUAL", "").strip().lower() in ("1", "true", "yes", "on"),
         **{f"legal_{k}": os.getenv(f"LEGAL_{k.upper()}", "").strip()

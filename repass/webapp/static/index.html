@@ -508,6 +508,27 @@ a.btn { text-decoration: none; }
 /* «Спортпит»: a partner's program, its day price; the admins' switch with its explanation under it */
 .sp-prog .big { font: 700 var(--fs-xl)/1.2 var(--display); letter-spacing: -0.01em; margin-top: var(--sp-2); }
 .sp-card .s { margin-top: var(--sp-1); font-weight: 600; }
+/* a partner that sells here: its logo, offers, videos, the order's sums */
+.sp-logo { width: 56px; height: 56px; border-radius: 50%; object-fit: cover; flex: none; }
+.sp-card .ord-head .sp-logo { width: 44px; height: 44px; }
+.sp-card .ord-head .title { flex: 1; }
+.sp-top { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--gap); }
+.sp-top h1 { margin: 0; }
+.sp-links { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--gap) 0; }
+.sp-links .btn { flex: 1 1 140px; width: auto; min-height: var(--btn-h-sm); padding: 8px 12px; font-size: var(--fs-md); }
+.sp-offers { margin: 0; padding-left: 18px; }
+.sp-offers li + li { margin-top: var(--sp-1); }
+.sp-videos { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
+.sp-videos figure { margin: 0; min-width: 0; }
+.sp-videos video { display: block; width: 100%; aspect-ratio: 9 / 16; object-fit: cover; border-radius: var(--r-md); background: var(--ink); }
+.sp-videos figcaption { margin-top: var(--sp-1); font-size: var(--fs-sm); color: var(--hint); }
+.po-days button { padding: 8px 4px; }
+.po-days small { display: block; min-height: 1.3em; font-size: var(--fs-2xs); font-weight: 600; opacity: 0.75; }
+.po-total span { font-weight: 700; color: var(--text) !important; }
+.spa-acc { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-2) 0; }
+.spa-acc .grow { flex: 1 1 100%; }
+.spa-acc .btn { flex: 1; width: auto; min-height: var(--btn-h-sm); padding: 8px 10px; font-size: var(--fs-sm); }
+.spa-pass { user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; }
 .sp-switch .check { align-items: flex-start; padding: 0; }
 .sp-switch .check > span { display: flex; flex-direction: column; gap: var(--sp-1); }
 .renew-card.on { box-shadow: inset 0 0 0 2px var(--green); }
@@ -634,7 +655,7 @@ body.pushed #tabs, body.typing #tabs, body.gate #tabs { display: none; }
 
 #toast {
   position: fixed; left: 50%; bottom: calc(var(--tabbar) + var(--safe-b) + 16px); transform: translate(-50%, 12px);
-  max-width: calc(100% - 32px); padding: 11px 18px; border-radius: var(--r-pill); z-index: 10; font-size: var(--fs-md); text-align: center;
+  width: max-content; max-width: min(calc(100% - 32px), 480px); padding: 12px 18px; border-radius: var(--r-xl); z-index: 10; font-size: var(--fs-md); text-align: center;
   background: var(--text); color: var(--page);
   opacity: 0; pointer-events: none; transition: opacity 0.2s, transform 0.2s;
 }
@@ -1700,11 +1721,11 @@ function nutritionView(view, rev) {
   }
   if (view.sp.sportfit) {
     const own = sportfitView(view, rev);
-    return view.data ? [...own, h("h2", null, T("app.sp.title")), spList(view.sp)] : own;
+    return view.data ? [...own, h("h2", null, T("app.sp.title")), poMine(view.sp.partner_orders), spList(view.sp)] : own;
   }
   const mine = view.sp.orders ? h("button", { class: "btn ghost mb", type: "button", onclick: () => go({ name: "norders" }) },
     T("app.nutr.my_orders", { n: view.sp.orders })) : null;
-  return [spHero(), nutrAdminBtns(), mine, spList(view.sp)];
+  return [spHero(), nutrAdminBtns(), mine, poMine(view.sp.partner_orders), spList(view.sp)];
 }
 function nutrAdminBtns() {
   return B.is_admin ? h("div", { class: "sf-admin" },
@@ -1721,7 +1742,7 @@ function spList(sp) {
   return h("div", { class: "stack" }, sp.partners.map((p) => {
     const prices = p.programs.map((x) => x.price).filter(Boolean);
     return h("button", { class: "card pad tap sp-card", type: "button", onclick: () => go({ name: "sppartner", id: p.id }) },
-      h("div", { class: "ord-head" }, h("span", { class: "title" }, p.name), h("span", { class: "go", "aria-hidden": "true" }, "›")),
+      h("div", { class: "ord-head" }, spLogo(p.logo), h("span", { class: "title" }, p.name), h("span", { class: "go", "aria-hidden": "true" }, "›")),
       p.about ? h("p", { class: "note under" }, p.about) : null,
       h("div", { class: "s" }, T("app.sp.programs_n", { n: p.programs.length }) + (prices.length ? " · " + T("app.sp.from", { price: money(Math.min(...prices)) }) : "")));
   }));
@@ -1735,6 +1756,7 @@ function spPartner(id, rev) {  // from the section, or a screen opened anew: the
 function sppartnerView(view, rev) {
   const p = spPartner(view.id, rev);
   if (!p) return S.sp ? [h("div", { class: "empty" }, h("p", null, T("app.sp.err.partner")))] : [skeletonRows(2)];
+  if (p.orders) return poPartner(p);
   return [h("h1", null, p.name), p.about ? h("p", { class: "note lead" }, p.about) : null,
     h("div", { class: "stack" }, p.programs.map((x, i) => h("div", { class: "card pad sp-prog" },
       h("div", { class: "ord-head" }, h("span", { class: "title" }, x.name), x.kcal ? h("span", { class: "badge num" }, money(x.kcal) + " " + T("app.sf.kcal")) : null),
@@ -1776,6 +1798,172 @@ function spleadView(view, rev) {
     h("p", { class: "note mt mb" }, T("app.sp.form_note", { partner: p.name })),
     h("button", { class: "btn", type: "button", onclick: submit }, T("app.sp.send"))];
 }
+// A partner that sells here (its own Payme cash desk): the logo, how to reach it, the offers, the videos, the programs,
+// each ordered right away. The sums come from the server (``quotes``), nothing is worked out in the page.
+const spLogo = (src) => src ? h("img", { class: "sp-logo", src, alt: "", width: 56, height: 56 }) : null;
+const poMine = (n) => n ? h("button", { class: "btn ghost mb", type: "button", onclick: () => go({ name: "porders" }) }, T("app.po.my", { n })) : null;
+const kcalOf = (x) => x.kcal ? money(x.kcal) + (x.kcal_to ? "–" + money(x.kcal_to) : "") + " " + T("app.sf.kcal") : "";
+function spLinks(phone, instagram) {
+  const url = "https://www.instagram.com/" + instagram + "/";
+  const links = [
+    phone ? h("a", { class: "btn ghost", href: "tel:" + phone }, "📞 " + phone) : null,
+    instagram ? h("a", { class: "btn ghost", href: url, onclick: (e) => {
+      e.preventDefault(); try { tg.openLink(url); } catch (x) { window.open(url, "_blank"); } } }, "@" + instagram) : null,
+  ].filter(Boolean);
+  return links.length ? h("div", { class: "sp-links" }, links) : null;
+}
+function poPartner(p) {
+  const priced = p.programs.filter((x) => x.quotes.length);
+  const offers = (priced[0] ? priced[0].quotes : []).map((q) => q.percent ? T("app.po.offer_percent", { percent: q.percent, days: q.days })
+    : q.cashback ? T("app.po.offer_cashback", { sum: money(q.cashback), days: q.days })
+    : q.gift_days ? T("app.po.offer_gift", { gift: q.gift_days, days: q.days }) : null).filter(Boolean);
+  const videos = p.videos.map((v) => h("figure", null,
+    h("video", { src: v.src, poster: v.poster, controls: true, playsInline: true, preload: "none", onplay: (e) => {
+      document.querySelectorAll(".sp-videos video").forEach((x) => { if (x !== e.target) x.pause(); }); } }),
+    h("figcaption", null, T("sp.video." + p.logo.split("/")[2] + "." + v.name))));
+  return [h("div", { class: "sp-top" }, spLogo(p.logo), h("h1", null, p.name)),
+    p.about ? h("p", { class: "note lead" }, p.about) : null,
+    spLinks(p.phone, p.instagram),
+    offers.length ? h("div", { class: "card pad" }, h("b", null, T("app.po.offers")), h("ul", { class: "sp-offers mt" }, offers.map((x) => h("li", null, x)))) : null,
+    h("h2", null, T("app.spa.programs")),
+    h("div", { class: "stack" }, priced.map((x) => h("div", { class: "card pad sp-prog" },
+      h("div", { class: "ord-head" }, h("span", { class: "title" }, x.name), x.kcal ? h("span", { class: "badge num" }, kcalOf(x)) : null),
+      x.about ? h("p", { class: "note under" }, x.about) : null,
+      h("div", { class: "big num" }, spPrice(x.price)),
+      h("button", { class: "btn mt", type: "button", onclick: () => go({ name: "poform", id: p.id, program: x.name }) }, T("app.po.order"))))),
+    h("p", { class: "note mt" }, T("app.po.how")),
+    videos.length ? [h("h2", null, T("app.po.videos")), h("div", { class: "sp-videos" }, videos)] : null];
+}
+function poformView(view, rev) {
+  const p = spPartner(view.id, rev);
+  const x = p && p.orders && p.programs.find((y) => y.name === view.program && y.quotes.length);
+  if (!x) return S.sp ? [h("div", { class: "empty" }, h("p", null, T("app.sp.err.partner")))] : [skeletonRows(1)];
+  const f = view.f = view.f || { name: B.user.name || "", phone: B.user.phone || "", district: "", address: "", location: null,
+    start_date: p.starts[0], comment: "", days: x.quotes[Math.min(1, x.quotes.length - 1)].days };
+  const { bind, fields: person } = nPersonFields(f, { districts: p.districts, address_max: S.sp.address_max });
+  const quote = () => x.quotes.find((q) => q.days === f.days);
+  const line = (a, b, cls) => h("div", { class: "ln" + (cls ? " " + cls : "") }, h("span", null, a), h("span", { class: "num" }, b));
+  const sum = (n) => money(n) + " " + T("app.sum");
+  const sums = h("div", { class: "card ord-lines mt" }), note = h("p", { class: "note mt" }), btn = h("button", { class: "btn", type: "button" });
+  const seg = h("div", { class: "seg slots po-days", role: "group", "aria-label": T("app.po.days") }, x.quotes.map((q) =>
+    h("button", { type: "button", "aria-pressed": "false", onclick: () => { f.days = q.days; draw(); } }, h("b", null, T("app.po.days_n", { days: q.days })),
+      h("small", null, q.percent ? "−" + q.percent + "%" : q.cashback ? T("app.po.b_cashback") : q.gift_days ? "+" + q.gift_days : ""))));
+  const draw = () => {
+    const q = quote();
+    seg.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(x.quotes[i].days === f.days)));
+    sums.replaceChildren(...[line(T("app.po.sum_days", { days: q.days, price: money(x.price) }), sum(q.full)),
+      q.percent ? line(T("app.po.sum_discount", { percent: q.percent }), "−" + sum(q.saved)) : null,
+      q.gift_days ? line(T("app.po.sum_gift"), T("app.po.sum_gift_v", { days: q.gift_days })) : null,
+      line(T("app.po.sum_delivery"), T("app.po.sum_free")), line(T("app.po.sum_total"), sum(q.total), "po-total")].filter(Boolean));
+    note.textContent = (q.cashback ? T("app.po.cashback_note", { sum: money(q.cashback), partner: p.name }) + " " : "")
+      + T(p.payme ? "app.po.pay_note" : "app.po.manual_note", { partner: p.name });
+    btn.textContent = T(p.payme ? "app.po.pay" : "app.po.submit", { total: money(q.total) });
+  };
+  const start = h("select", null, p.starts.map((d) => h("option", { value: d }, nDay(d, true))));
+  start.value = f.start_date;
+  const fields = { ...person,
+    start_date: field(T("app.nutr.f.start"), bind(start, "start_date"), { hint: T("app.nutr.f.start_hint") }),
+    comment: field(T("app.po.comment"), bind(h("textarea", { maxLength: S.sp.comment_max, value: f.comment }), "comment"), { hint: T("app.po.comment_hint") }) };
+  btn.onclick = (e) => busy(e.currentTarget, async () => {
+    let made;
+    try {
+      made = (await api("POST", "sportpit/orders", { ...f, partner: p.id, program: x.name, total: quote().total })).order;
+    } catch (err) {
+      if (err.code === "price_changed" || err.status === 409) { S.sp = null; toast(err.message, 6000); render(); return; }
+      if (err.field && fields[err.field]) { showFieldError(fields, err); return; }
+      throw err;
+    }
+    haptic("success");
+    S.sp = null; S.my = null;  // the counts and the once-only discount are read again
+    replace({ name: "porder", id: made.id, data: made });
+    if (made.pay_url) payInvoice(made.pay_url);
+  });
+  draw();
+  return [h("h1", null, T("app.po.form_title")), h("p", { class: "note lead" }, p.name + " · " + x.name + (x.kcal ? " · " + kcalOf(x) : "")),
+    h("div", { class: "card pad" }, h("b", null, T("app.po.days")), seg), sums,
+    h("div", { class: "card mt" }, Object.values(fields)), note, h("div", { class: "mt" }, btn)];
+}
+const poDates = (o) => nDay(o.start) + " – " + nDay(o.end);
+function pordersView(view, rev) {
+  const head = h("h1", null, T("app.po.my_title"));
+  if (!view.data) { load(rev, api("GET", "sportpit/orders"), (data) => { view.data = data; render(); }); return [head, skeletonRows(2)]; }
+  if (!view.data.items.length) return [head, h("div", { class: "empty" }, h("p", null, T("app.po.none")))];
+  return [head, h("div", { class: "stack" }, view.data.items.map((o) =>
+    h("button", { class: "card pad tap", type: "button", onclick: () => go({ name: "porder", id: o.id }) },
+      h("div", { class: "ord-head" }, h("span", { class: "title" }, o.partner_name + " · " + o.program), ostBadge(o.status)),
+      h("div", { class: "note under" }, "№" + o.id + " · " + money(o.total) + " " + T("app.sum") + " · " + poDates(o)))))];
+}
+function porderView(view, rev) {
+  if (!view.data) {
+    load(rev, api("GET", "sportpit/orders/" + view.id), (r) => { view.data = r.order; render(); });
+    return [skeletonRows(2)];
+  }
+  const o = view.data, line = (a, b) => h("div", { class: "ln" }, h("span", null, a), h("span", null, b));
+  const cancel = (e) => busy(e.currentTarget, async () => {
+    if (!(await ask(T("app.po.cancel_ask")))) return;
+    view.data = (await api("POST", "sportpit/orders/" + o.id + "/cancel")).order; S.sp = null; S.my = null; render();
+  });
+  return [h("h1", null, T("app.po.order_n", { id: o.id })),
+    h("div", { class: "card hero" }, h("div", { class: "label" }, o.partner_name + " · " + o.program),
+      h("div", { class: "value num" }, money(o.total) + " ", h("small", null, T("app.sum"))), h("div", { class: "total" }, poDates(o)), ostBadge(o.status)),
+    h("p", { class: "note mb" }, T("app.po.st." + (o.status === "unpaid" && !o.pay_url ? "manual" : o.status))),
+    o.pay_url ? h("button", { class: "btn mb", type: "button", onclick: () => payInvoice(o.pay_url) }, T("app.po.pay", { total: money(o.total) })) : null,
+    h("div", { class: "card ord-lines" },
+      line(T("app.po.l.program"), o.program), o.kcal ? line(T("app.po.l.kcal"), o.kcal + " " + T("app.sf.kcal")) : null,
+      line(T("app.po.l.dates"), poDates(o)),
+      o.percent ? line(T("app.po.sum_discount", { percent: o.percent }), "✓") : null,
+      o.gift_days ? line(T("app.po.sum_gift"), T("app.po.sum_gift_v", { days: o.gift_days })) : null,
+      line(T("app.nutr.f.name"), o.name), line(T("app.nutr.f.phone"), o.phone),
+      line(T("app.nutr.l.address"), T("nutr.district." + o.district) + (o.address ? ", " + o.address : "")),
+      o.comment ? line(T("app.po.comment"), o.comment) : null),
+    o.cashback && ["unpaid", "active"].includes(o.status) ? h("p", { class: "note mt" }, T("app.po.cashback_note", { sum: money(o.cashback), partner: o.partner_name })) : null,
+    o.partner_phone || o.partner_instagram ? [h("h2", null, T("app.po.contact")), spLinks(o.partner_phone, o.partner_instagram)] : null,
+    o.status === "unpaid" ? h("button", { class: "btn danger mt", type: "button", onclick: cancel }, T("app.po.cancel")) : null];
+}
+// Back from Payme's page: the order on the screen is read again.
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden || !B) return;
+  const v = current();
+  if (v.name !== "porder" || !v.data || v.data.status !== "unpaid") return;
+  try {
+    const o = (await api("GET", "sportpit/orders/" + v.data.id)).order;
+    if (current() === v && o.status !== v.data.status) { v.data = o; if (o.status === "active") haptic("success"); render(); }
+  } catch (e) { /* offline: the bot writes anyway */ }
+});
+// In «My membership»: the live order at a partner.
+function myPartnerTile(orders) {
+  const o = orders.find((x) => x.status === "active") || orders.find((x) => x.status === "unpaid");
+  return o ? h("button", { class: "card nutr-tile mine", type: "button", onclick: () => go(orders.length > 1 ? { name: "porders" } : { name: "porder", id: o.id }) },
+    o.logo ? h("img", { class: "thumb", src: o.logo, alt: "", width: 56, height: 56 }) : null,
+    h("div", { class: "grow" }, h("div", { class: "t" }, o.partner_name + " · " + o.program), h("div", { class: "s" }, ostBadge(o.status), " " + poDates(o))),
+    h("span", { class: "go", "aria-hidden": "true" }, "›")) : null;
+}
+// Who signs in to partner.repass.uz for this kitchen. A new password is shown once, here.
+function spaAccounts(p, view) {
+  if (!p.id || !view.data.partners.some((x) => x.id === p.id)) return h("p", { class: "note mt" }, T("app.spa.save_first"));
+  const call = async (method, path, body) => {
+    const r = await api(method, "admin/sportpit/accounts" + path, body);
+    view.data.accounts = r.accounts;
+    view.made = r.password ? { partner: p.id, login: r.login, password: r.password } : null;
+    render();
+  };
+  const login = h("input", { type: "text", maxLength: 30, autocapitalize: "none", autocomplete: "off", spellcheck: false });
+  const wrap = field(T("app.spa.login"), login, { hint: T("app.spa.login_hint") });
+  const made = view.made && view.made.partner === p.id ? view.made : null;
+  const copy = () => { try { navigator.clipboard.writeText("https://partner.repass.uz\n" + made.login + "\n" + made.password).then(() => toast(T("app.seller.copied"))); } catch (e) { /* no clipboard */ } };
+  return [h("h3", null, T("app.spa.accounts")), h("p", { class: "note" }, T("app.spa.accounts_hint")),
+    made ? h("div", { class: "card" }, h("p", null, T("app.spa.account_new")),
+      h("div", { class: "spa-pass" }, T("app.spa.login") + ": " + made.login), h("div", { class: "spa-pass" }, T("app.spa.password") + ": " + made.password),
+      h("button", { class: "btn ghost mt", type: "button", onclick: copy }, T("app.spa.copy"))) : null,
+    view.data.accounts.filter((a) => a.partner_id === p.id).map((a) => h("div", { class: "spa-acc" },
+      h("div", { class: "grow" }, h("b", null, a.login), " ", h("small", { class: "note" }, a.last_login ? T("app.spa.account_last", { date: nDay(a.last_login.slice(0, 10)) }) : T("app.spa.account_never"))),
+      h("button", { class: "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => {
+        if (await ask(T("app.spa.account_reset_ask", { login: a.login }))) await call("POST", "/" + a.id + "/reset"); }) }, T("app.spa.account_reset")),
+      h("button", { class: "btn danger", type: "button", onclick: (e) => busy(e.currentTarget, async () => {
+        if (await ask(T("app.spa.account_delete_ask", { login: a.login }))) await call("DELETE", "/" + a.id); }) }, T("app.spa.account_delete")))),
+    wrap, h("button", { class: "btn ghost mt", type: "button", onclick: (e) => busy(e.currentTarget, async () => {
+      try { await call("POST", "", { partner: p.id, login: login.value }); } catch (err) { setError(wrap, err.message); } }) }, T("app.spa.account_add"))];
+}
 // The admins' «Партнёры»: our own SportFit shown or not, and the partner kitchens — name, words, the chat the requests
 // go to, on show or not, their programs — saved all at once.
 function spadminView(view, rev) {
@@ -1803,11 +1991,15 @@ function spadminView(view, rev) {
     field(T("app.spa.about"), bindTo(p, "about", h("textarea", { maxLength: 400 }))),
     field(T("app.spa.chat"), bindTo(p, "chat_id", h("input", { type: "text", inputMode: "numeric" })), { hint: T("app.spa.chat_hint") }),
     field(T("app.spa.contact"), bindTo(p, "contact", h("input", { type: "text", maxLength: 60 })), { hint: T("app.spa.contact_hint") }),
+    p.code ? [field(T("app.spa.phone"), bindTo(p, "phone", h("input", { type: "tel", maxLength: 60 }))),
+      field(T("app.spa.instagram"), bindTo(p, "instagram", h("input", { type: "text", maxLength: 200 })), { hint: T("app.spa.instagram_hint") })] : null,
     check(p, "active", T("app.spa.active")),
+    p.code ? [h("p", { class: "note mt" }, T(p.payme ? "app.spa.payme_on" : "app.spa.payme_off")), spaAccounts(p, view)] : null,
     h("h3", null, T("app.spa.programs")),
     p.programs.map((x, k) => h("div", { class: "card pad mt sp-prog" },
       field(T("app.spa.p_name"), bindTo(x, "name", h("input", { type: "text", maxLength: 60 }))),
       field(T("app.spa.p_kcal"), bindTo(x, "kcal", h("input", { type: "text", inputMode: "numeric" }), true)),
+      p.code ? field(T("app.spa.p_kcal_to"), bindTo(x, "kcal_to", h("input", { type: "text", inputMode: "numeric" }), true)) : null,
       field(T("app.spa.p_price"), bindTo(x, "price", h("input", { type: "text", inputMode: "numeric" }), true)),
       field(T("app.spa.p_about"), bindTo(x, "about", h("textarea", { maxLength: 200 }))),
       h("button", { class: "btn ghost", type: "button", onclick: () => { p.programs.splice(k, 1); render(); } }, T("app.spa.p_remove")))),
@@ -2282,17 +2474,18 @@ function locationField(f) {
 // The point on Yandex Maps, as couriers in Tashkent see it.
 const mapUrl = (lat, lng) => "https://yandex.uz/maps/?pt=" + lng + "," + lat + "&z=17&l=map";
 // The person and the address: the order's form and a change of hands share them.
-function nPersonFields(f) {
+function nPersonFields(f, src) {  // src: the districts and the address's length, another section's form
+  src = src || S.nutr;
   const bind = (el, key) => { el.addEventListener("input", () => { f[key] = el.value; }); el.addEventListener("change", () => { f[key] = el.value; }); return el; };
   const district = h("select", { required: true }, h("option", { value: "", disabled: true }, T("app.nutr.f.choose")),
-    S.nutr.districts.map((v) => h("option", { value: v }, T("nutr.district." + v))));
+    src.districts.map((v) => h("option", { value: v }, T("nutr.district." + v))));
   district.value = f.district;
   return { bind, fields: {
     name: field(T("app.nutr.f.name"), bind(h("input", { type: "text", autocomplete: "name", value: f.name }), "name")),
     phone: field(T("app.nutr.f.phone"), bind(h("input", { type: "tel", autocomplete: "tel", inputMode: "tel", placeholder: "+998 90 123 45 67", value: f.phone }), "phone")),
     district: field(T("app.nutr.f.district"), bind(district, "district")),
     location: locationField(f),
-    address: field(T("app.nutr.f.address"), bind(h("input", { type: "text", autocomplete: "street-address", maxLength: S.nutr.address_max, placeholder: T("app.nutr.f.address_ph"), value: f.address }), "address")),
+    address: field(T("app.nutr.f.address"), bind(h("input", { type: "text", autocomplete: "street-address", maxLength: src.address_max, placeholder: T("app.nutr.f.address_ph"), value: f.address }), "address")),
   } };
 }
 function needNutr(rev) {  // a screen opened from a link: the section's choices first
@@ -3281,13 +3474,14 @@ function editView(view) {
 function myView(view, rev) {
   const head = h("h1", null, T("app.my.title"));
   if (!S.my || !S.offers) {
-    load(rev, Promise.all([api("GET", "my"), api("GET", "offers"), api("GET", "nutrition/orders").catch(() => ({ items: [] }))]),
-      ([my, offers, food]) => {
-        S.my = my.items; S.offers = offers.items; S.deals = offers.deals; S.waiting = offers.waiting; S.myFood = food.items || []; render();
+    load(rev, Promise.all([api("GET", "my"), api("GET", "offers"), api("GET", "nutrition/orders").catch(() => ({ items: [] })),
+      api("GET", "sportpit/orders").catch(() => ({ items: [] }))]),
+      ([my, offers, food, kitchen]) => {
+        S.my = my.items; S.offers = offers.items; S.deals = offers.deals; S.waiting = offers.waiting; S.myFood = food.items || []; S.myKitchen = kitchen.items || []; render();
       });
     return [head, skeletonRows(3)];
   }
-  const food = myNutrTile(S.myFood || []);
+  const food = [myNutrTile(S.myFood || []), myPartnerTile(S.myKitchen || [])].filter(Boolean);
   if (!S.my.length && !S.offers.length && !S.deals.length) {
     return [head, food, h("div", { class: "empty" }, h("p", null, T("app.my.empty")),
       h("button", { class: "btn", type: "button", onclick: () => switchTab("sell") }, T("app.sell.title")))];
@@ -3479,7 +3673,7 @@ function logout() { setSession(null); S.my = null; S.offers = null; S.deals = nu
 const VIEWS = { ncard: ncardView, deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, boost: boostView, pay: payView, more: moreView, alerts: alertsView,
   nutrition: nutritionView, nprog: nprogView, nlead: nleadView, norders: nordersView, norder: norderView, nfreeze: nfreezeView,
   ntransfer: ntransferView, nstats: nstatsView, nmenu: nmenuView, nfit: nfitView, nfitres: nfitresView, nadmin: nadminView, ndish: ndishView,
-  sppartner: sppartnerView, splead: spleadView, spadmin: spadminView };
+  sppartner: sppartnerView, splead: spleadView, poform: poformView, porders: pordersView, porder: porderView, spadmin: spadminView };
 
 /* ---------------------------------------------------------------- start */
 function gate(lines, retry) {
@@ -3640,6 +3834,7 @@ async function start() {
   else if (query.get("nutrition")) S.stack = [{ name: "nutrition" }];  // a link to the «Питание» section
   else if (query.get("nprog")) S.stack = [{ name: "nutrition" }, { name: "nprog", code: query.get("nprog") }];  // one program (repass.uz)
   else if (Number(query.get("norder")) > 0) S.stack = [{ name: "norder", id: Number(query.get("norder")) }];  // the bot: an order
+  else if (Number(query.get("porder")) > 0) S.stack = [{ name: "porder", id: Number(query.get("porder")) }];  // ... at a partner kitchen
   else if (query.get("nstats") && B.is_admin) S.stack = [{ name: "nstats" }];  // the bot's «Open the statistics»
   render();
 }

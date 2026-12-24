@@ -38,6 +38,7 @@ from ..bot import offers as offer_msgs
 from ..bot import safe as safe_msgs
 from ..bot.payments import announce_awaiting, announce_paid, announce_refunded, bot_link, fee_invoice_link
 from ..bot import nutrition as nutr_msgs
+from ..bot import partner_orders as partner_msgs
 from ..bot.nutrition import MIN_VIEWS, PEOPLE_PAGE, nutrition_lead_note, parse_filter, since_of
 from ..bot.ui import btn, kb, price_advice
 from ..config import Config
@@ -46,10 +47,12 @@ from .. import partners
 from .. import sportfit
 from ..sportfit_fit import Answers as FitAnswers, FitError, recommend as fit_recommend
 from .. import ocr
-from ..payme import NutritionPayme, Payme, checkout_url, nutrition_desk
+from ..payme import NutritionPayme, PartnerPayme, Payme, checkout_url, nutrition_desk, partner_desk
 from .. import payme_subscribe
 from ..payme_subscribe import API as SUBSCRIBE_API, API_TEST as SUBSCRIBE_API_TEST, SubscribeError
 from ..price_watch import PriceWatcher
+from . import partner_panel
+from .partner_panel import PartnerPanel
 from ..money import add_fee, fmt_money, round_k
 from ..ocr import MAX_SCREENSHOTS
 from ..i18n import CITIES, LANGS, LEGACY_CITIES, I18n
@@ -102,7 +105,7 @@ MY_LIMIT = 100
 PUBLIC_CATALOG_MAX = 60  # the landing page shows at most this many listings
 CATALOG_PAGE_MAX = 50
 # Texts the page needs, by key prefix. Everything else stays on the server.
-CLIENT_TEXT_PREFIXES = ("app.", "city.", "status.", "offer.state.", "offer.status.", "offer.promote", "offer.btn.promote", "safe.state.", "safe.status.", "nutr.")
+CLIENT_TEXT_PREFIXES = ("app.", "city.", "status.", "offer.state.", "offer.status.", "offer.promote", "offer.btn.promote", "safe.state.", "safe.status.", "nutr.", "sp.video.")
 
 # Per-request context. Newer aiohttp wants typed keys; older versions only know strings.
 CTX = web.RequestKey("ctx", Ctx) if hasattr(web, "RequestKey") else "ctx"
@@ -265,6 +268,12 @@ class WebApp:
             on_paid=lambda order: nutr_msgs.announce_order_paid(notifier, system, order),
             on_refunded=lambda order: nutr_msgs.announce_order_refunded(notifier, system, order),
         )
+        self.partner_payme = {  # the partner kitchens' own cash desks
+            code: PartnerPayme(repo, cfg, code, partner_msgs.receipt_title,
+                               on_paid=lambda order: partner_msgs.announce_paid(notifier, system, order),
+                               on_refunded=lambda order: partner_msgs.announce_refunded(notifier, system, order))
+            for code in cfg.partner_payme}
+        self.panel = PartnerPanel(repo, cfg, notifier, system)
 
     # ------------------------------------------------------------------ plumbing
     def build(self) -> web.Application:
@@ -276,6 +285,7 @@ class WebApp:
         r.add_static("/brand", STATIC_DIR / "pay")  # Payme's and Uzum Nasiya's logos
         # the dishes' pictures: not every system knows the type (aiohttp keeps its own table since 3.10)
         getattr(web_fileresponse, "CONTENT_TYPES", mimetypes).add_type("image/webp", ".webp")
+        r.add_static("/partners", STATIC_DIR / "partners")  # the partner kitchens' logos and videos
         r.add_static("/food", STATIC_DIR / "nutrition")  # «Питание»: a photo of each program's day, for illustration
         r.add_get("/offer", self.legal)  # opened in the browser: no Telegram login needed
         r.add_get("/terms", self.legal)
@@ -322,7 +332,14 @@ class WebApp:
         r.add_post("/api/nutrition/fit", self.nutrition_fit)  # «Подобрать питание для меня»: nothing is stored
         r.add_get("/api/sportpit", self.sportpit)  # «Спортпит»: the partner kitchens and their programs
         r.add_post("/api/sportpit/leads", self.sportpit_lead)  # a request, sent to the partner's chat
+        r.add_post("/api/sportpit/orders", self.partner_order_new)  # an order paid to the partner
+        r.add_get("/api/sportpit/orders", self.partner_orders)
+        r.add_get(r"/api/sportpit/orders/{id:\d+}", self.partner_order)
+        r.add_post(r"/api/sportpit/orders/{id:\d+}/cancel", self.partner_order_cancel)
         r.add_get("/api/admin/sportpit", self.admin_sportpit)
+        r.add_post("/api/admin/sportpit/accounts", self.admin_partner_account)  # who signs in to the partners' panel
+        r.add_post(r"/api/admin/sportpit/accounts/{id:\d+}/reset", self.admin_partner_account_reset)
+        r.add_delete(r"/api/admin/sportpit/accounts/{id:\d+}", self.admin_partner_account_delete)
         r.add_post("/api/admin/sportpit", self.admin_sportpit_save)
         r.add_get("/api/admin/nutrition", self.admin_nutrition)  # the admins' statistics page
         r.add_get("/api/admin/sportfit", self.admin_sportfit)    # the programs' prices, on sale, the menu file
@@ -333,6 +350,9 @@ class WebApp:
             r.add_post("/payme", self.payme_rpc)  # Payme's own Basic auth, not initData
         if self.cfg.nutrition_payme_enabled:
             r.add_post("/payme/nutrition", self.nutrition_payme_rpc)
+        if self.partner_payme:
+            r.add_post("/payme/partner/{code}", self.partner_payme_rpc)
+        self.panel.routes(r)  # partner.repass.uz's API
         return app
 
     @web.middleware
@@ -516,6 +536,13 @@ class WebApp:
         """«Питание»'s own Payme cash desk."""
         answer = await self.nutrition_payme.handle(await request.read(), request.headers.get("Authorization"))
         return web.json_response(answer)
+
+    async def partner_payme_rpc(self, request: web.Request) -> web.Response:
+        """A partner kitchen's own Payme cash desk."""
+        desk = self.partner_payme.get(request.match_info["code"])
+        if desk is None:
+            raise web.HTTPNotFound()
+        return web.json_response(await desk.handle(await request.read(), request.headers.get("Authorization")))
 
     # ------------------------------------------------------------------ profile
     async def _bootstrap(self, ctx: Ctx) -> dict[str, Any]:
@@ -1045,10 +1072,148 @@ class WebApp:
         if not shown:  # else the programs' own request counts the visit
             await self.repo.nutrition_event(ctx.user_id, nutr.E_OPENED, lang=ctx.lang, source=request[SOURCE],
                                             variant=await self._nutr_variant(request))
-        return web.json_response({"partners": [partners.public(p) for p in partners.on_show(await self._partners())],
+        return web.json_response({"partners": [await self._partner_view(ctx, p) for p in partners.on_show(await self._partners())],
                                   "sportfit": shown,
+                                  "partner_orders": len(await self.repo.partner_orders_of(ctx.user_id)),
                                   "orders": len(await self.repo.nutrition_orders_of(ctx.user_id)),
                                   "comment_max": partners.COMMENT_MAX, "address_max": partners.ADDRESS_MAX})
+
+    async def _partner_view(self, ctx: Ctx, p: dict[str, Any]) -> dict[str, Any]:
+        """A partner as a person sees it; one that is ordered from here: with the offers and what the form asks."""
+        view = partners.public(p)
+        if view["orders"]:
+            used = await self.repo.partner_trial_used(p["id"], ctx.user_id)
+            for x in view["programs"]:
+                x["quotes"] = [partners.quote(p, x["price"], d, used) for d in partners.brand(p)["deals"]] if x["price"] else []
+            view.update(payme=partner_desk(self.cfg, p["code"]) is not None, districts=list(nutr.DISTRICTS),
+                        starts=[d.isoformat() for d in nutr.start_choices()])
+        return view
+
+    async def _partner_order_view(self, ctx: Ctx, o: dict[str, Any]) -> dict[str, Any]:
+        p = next((x for x in await self._partners() if x["id"] == o["partner_id"]), None) or {}
+        desk = partner_desk(self.cfg, o["code"])
+        url = None
+        if desk and o["status"] == partners.UNPAID:
+            url = checkout_url(self.cfg, o["id"], o["total"], ctx.lang, await bot_link(self.bot), desk=desk)
+        return {**{k: o[k] for k in ("id", "partner_name", "program", "kcal", "days", "gift_days", "percent", "total",
+                                     "cashback", "name", "phone", "district", "address", "lat", "lng", "comment")},
+                "status": partners.order_status(o, today_local()), "start": o["start_date"],
+                "end": partners.last_day(o).isoformat(), "pay_url": url,
+                "partner_phone": p.get("phone") or "", "partner_instagram": p.get("instagram") or "",
+                "logo": partners.media(p)["logo"]}
+
+    async def partner_order_new(self, request: web.Request) -> web.Response:
+        """An order at a partner that sells here. The price is worked out here; the page sends the one the person saw
+        (``total``), and a difference — a new price, the once-only discount taken — is said, never charged silently."""
+        ctx = request[CTX]
+        body = await self._json(request)
+        p = next((x for x in partners.on_show(await self._partners()) if x["id"] == body.get("partner")), None)
+        if p is None or not partners.brand(p):
+            raise ApiError(404, "no_partner", ctx.t("app.sp.err.partner"))
+        program = next((x for x in p["programs"] if x["name"] == body.get("program") and x["price"]), None)
+        if program is None:
+            raise ApiError(400, "bad_program", ctx.t("app.nutr.err.program"), "program")
+        days = body.get("days")
+        if isinstance(days, bool) or not isinstance(days, int) or days not in partners.brand(p)["deals"]:
+            raise ApiError(400, "bad_days", ctx.t("app.po.err.days"), "days")
+        person = self._nutr_person(ctx, body)
+        if body.get("start_date") not in [d.isoformat() for d in nutr.start_choices()]:
+            raise ApiError(400, "bad_start", ctx.t("app.nutr.err.start"), "start_date")
+        comment = str(body.get("comment") or "").strip()
+        if len(comment) > partners.COMMENT_MAX:
+            raise ApiError(400, "too_long", ctx.t("app.nutr.err.too_long", max=partners.COMMENT_MAX), "comment")
+        if await self.repo.partner_orders_today(ctx.user_id) >= partners.LEADS_PER_DAY:
+            raise ApiError(429, "too_many", ctx.t("app.sp.err.too_many"))
+        q = partners.quote(p, program["price"], days, await self.repo.partner_trial_used(p["id"], ctx.user_id))
+        changed = ApiError(409, "price_changed", ctx.t("app.po.err.price"))
+        if body.get("total") != q["total"]:
+            raise changed
+        kcal = str(program["kcal"] or "") + (f"–{program['kcal_to']}" if program.get("kcal_to") else "")
+        order = await self.repo.add_partner_order(ctx.user_id, {
+            **person, "partner_id": p["id"], "partner_name": p["name"], "code": p["code"], "program": program["name"],
+            "kcal": kcal, "price_per_day": program["price"], "days": days, "gift_days": q["gift_days"],
+            "percent": q["percent"], "total": q["total"], "cashback": q["cashback"], "comment": comment,
+            "start_date": body["start_date"], "lang": ctx.lang})
+        if order is None:
+            raise changed
+        await self.repo.nutrition_event(ctx.user_id, nutr.E_LEAD, lang=ctx.lang, source=request[SOURCE],
+                                        variant=await self._nutr_variant(request),
+                                        payload={"partner": p["id"], "partner_order": order["id"]})
+        view = await self._partner_order_view(ctx, order)
+        if not view["pay_url"]:  # no cash desk yet: the kitchen calls and takes the money; else it hears once it is paid
+            await partner_msgs.tell_kitchen(self.notifier, ctx, order, "po.h.new")
+        return web.json_response({"order": view}, status=201)
+
+    async def _own_partner_order(self, request: web.Request) -> dict[str, Any]:
+        ctx = request[CTX]
+        order = await self.repo.partner_order(int(request.match_info["id"]))
+        if not order or order["user_id"] != ctx.user_id:
+            raise ApiError(404, "not_found", ctx.t("app.po.err.no_order"))
+        return order
+
+    async def partner_orders(self, request: web.Request) -> web.Response:
+        ctx = request[CTX]
+        return web.json_response({"items": [await self._partner_order_view(ctx, o)
+                                            for o in await self.repo.partner_orders_of(ctx.user_id)]})
+
+    async def partner_order(self, request: web.Request) -> web.Response:
+        return web.json_response({"order": await self._partner_order_view(request[CTX], await self._own_partner_order(request))})
+
+    async def partner_order_cancel(self, request: web.Request) -> web.Response:
+        """By the person, while it is not paid."""
+        ctx = request[CTX]
+        order = await self.repo.partner_cancel((await self._own_partner_order(request))["id"])
+        if order is None:
+            raise ApiError(409, "not_now", ctx.t("app.nutr.err.not_now"))
+        if not partner_desk(self.cfg, order["code"]):  # the kitchen was told of it
+            await partner_msgs.tell_kitchen(self.notifier, ctx, order, "po.h.cancelled")
+        return web.json_response({"order": await self._partner_order_view(ctx, order)})
+
+    # ------------------------------------------------------------------ the partners' panel: accounts, by the admins
+    async def _admin_accounts(self, **extra: Any) -> web.Response:
+        return web.json_response({"accounts": await self._accounts_view(), **extra}, headers={"Cache-Control": "no-store"})
+
+    async def _accounts_view(self) -> list[dict[str, Any]]:
+        return [{k: a[k] for k in ("id", "partner_id", "login", "last_login")} for a in await self.repo.partner_accounts()]
+
+    async def admin_partner_account(self, request: web.Request) -> web.Response:
+        """{partner, login}: a new account; its password is made here and shown this once."""
+        ctx = request[CTX]
+        self._admin(ctx)
+        body = await self._json(request)
+        login = str(body.get("login") or "").strip().lower()
+        if not partner_panel.LOGIN_RE.fullmatch(login):
+            raise ApiError(400, "bad_login", ctx.t("app.spa.err.bad_login"))
+        if not any(p["id"] == body.get("partner") for p in await self._partners()):
+            raise ApiError(404, "no_partner", ctx.t("app.spa.err.save_first"))
+        password = partner_panel.new_password()
+        account = await self.repo.add_partner_account(body["partner"], login, await partner_panel.hash_password(password))
+        if account is None:
+            raise ApiError(409, "login_taken", ctx.t("app.spa.err.login_taken"))
+        log.info("admin %s made partner account %s for partner %s", ctx.user_id, account["id"], body["partner"])
+        return await self._admin_accounts(login=login, password=password)
+
+    async def _admin_account(self, request: web.Request) -> dict[str, Any]:
+        ctx = request[CTX]
+        self._admin(ctx)
+        account = await self.repo.partner_account(int(request.match_info["id"]))
+        if account is None:
+            raise ApiError(404, "not_found", ctx.t("app.spa.err.no_account"))
+        return account
+
+    async def admin_partner_account_reset(self, request: web.Request) -> web.Response:
+        """A new password; whoever is signed in with the old one is signed out."""
+        account = await self._admin_account(request)
+        password = partner_panel.new_password()
+        await self.repo.set_partner_password(account["id"], await partner_panel.hash_password(password))
+        log.info("admin %s reset partner account %s", request[CTX].user_id, account["id"])
+        return await self._admin_accounts(login=account["login"], password=password)
+
+    async def admin_partner_account_delete(self, request: web.Request) -> web.Response:
+        account = await self._admin_account(request)
+        await self.repo.delete_partner_account(account["id"])
+        log.info("admin %s removed partner account %s", request[CTX].user_id, account["id"])
+        return await self._admin_accounts()
 
     async def sportpit_lead(self, request: web.Request) -> web.Response:
         """A request for a partner's program: stored, sent to the partner's chat and to the admins. No money here: the
@@ -1056,7 +1221,7 @@ class WebApp:
         ctx = request[CTX]
         body = await self._json(request)
         partner = next((p for p in partners.on_show(await self._partners()) if p["id"] == body.get("partner")), None)
-        if partner is None:
+        if partner is None or partners.brand(partner):  # those take orders, not requests
             raise ApiError(404, "no_partner", ctx.t("app.sp.err.partner"))
         index = body.get("program")
         if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(partner["programs"]):
@@ -1109,8 +1274,11 @@ class WebApp:
 
     async def admin_sportpit(self, request: web.Request) -> web.Response:
         self._admin(request[CTX])
-        return web.json_response(self._sportpit_state(await self._partners(), await self.repo.partner_lead_counts(),
-                                                      await self._sportfit_shown()))
+        state = self._sportpit_state(await self._partners(), await self.repo.partner_lead_counts(), await self._sportfit_shown())
+        for p in state["partners"]:
+            if partners.brand(p):
+                p["payme"] = partner_desk(self.cfg, p["code"]) is not None
+        return web.json_response({**state, "accounts": await self._accounts_view()})
 
     async def admin_sportpit_save(self, request: web.Request) -> web.Response:
         """The whole list of partners as the admins left it, and whether our own SportFit programs are shown."""
@@ -1119,10 +1287,11 @@ class WebApp:
         body = await self._json(request)
         if "partners" in body:
             try:
-                items = partners.clean(body["partners"])
+                items = partners.clean(body["partners"], await self.repo.partner_last_id())
             except partners.PartnerError as e:
                 raise ApiError(400, e.code, ctx.t(f"app.spa.err.{e.code}", where=e.where or "—")) from None
             await self.repo.set_setting(partners.KEY, items)
+            await self.repo.drop_partner_accounts([p["id"] for p in items])
             log.info("admin %s saved %d partners", ctx.user_id, len(items))
         if "sportfit" in body:
             if not isinstance(body["sportfit"], bool):

@@ -1,7 +1,14 @@
 """«Спортпит»: kitchens that cook and deliver their own meal programs, listed in the «Питание» section.
 
-Repass takes no money and no commission for now: a person picks a partner's program and leaves a request, and the bot
-sends it to the partner's Telegram chat (and to the admins). The partner calls back, takes the payment and delivers.
+Repass takes no money and no commission for now. Two kinds of partners:
+
+* an ordinary one: a person picks a program and leaves a request, the bot sends it to the partner's Telegram chat (and
+  to the admins); the partner calls back, takes the payment and delivers;
+* one with a ``code`` (``BRANDS``: its logo, videos and offers are in the code): a person orders here — the program, the
+  days, the address — and pays through the partner's own Payme cash desk (``<CODE>_PAYME_*`` in .env), so the money
+  goes straight to the partner. Without the desk the partner takes the money and marks the order paid. The partner sees
+  the orders in its own panel (``webapp/partner_panel.py``, partner.repass.uz); the admins make its accounts.
+
 The admins keep the partners and their programs in the Mini App; they are stored in ``settings`` (``KEY``).
 
 Our own SportFit programs stay in the code, hidden while ``SPORTFIT_KEY`` is not true; orders already placed keep
@@ -9,6 +16,8 @@ working.
 """
 from __future__ import annotations
 
+import re
+from datetime import date, timedelta
 from typing import Any
 
 KEY = "sportpit_partners"
@@ -25,6 +34,29 @@ PRICE_MAX = 5_000_000  # сум a day
 COMMENT_MAX = 300
 ADDRESS_MAX = 200
 LEADS_PER_DAY = 5
+SEEDED_KEY = "sportpit_seeded"  # the codes already added by ``seed``: a partner the admins removed does not come back
+
+# A partner's offers by the number of days: ``percent`` off (``once`` a person), ``cashback`` in сум (the partner
+# gives it back itself, nothing is taken off here), ``gift`` more days of delivery for free.
+BRANDS: dict[str, dict[str, Any]] = {
+    "freshbox": {
+        "logo": "logo.jpg",
+        "videos": ("balance", "kitchen"),  # static/partners/<code>/<name>.mp4 and .jpg; titles: sp.video.<code>.<name>
+        "deals": {2: {"percent": 10, "once": True}, 10: {"cashback": 50_000}, 15: {}, 20: {"gift": 1}},
+        "start": {
+            "name": "Fresh Box", "phone": "+998200300202", "instagram": "freshbox_tashkent",
+            "about": "Готовые рационы с доставкой по Ташкенту: 5 приёмов пищи в день, рассчитанный КБЖУ. "
+                     "Для снижения веса, набора массы, формы и энергии.",
+            "programs": [{"name": f"Fresh Balance {name}", "kcal": lo, "kcal_to": hi, "price": price, "about": ""}
+                         for name, lo, hi, price in (("Light", 800, 0, 115_000), ("Balance", 900, 1000, 140_000),
+                                                     ("Comfort", 1100, 1200, 150_000), ("Daily", 1500, 1600, 170_000),
+                                                     ("Energy+", 1800, 2000, 190_000), ("Fit Pro", 2500, 2600, 220_000))],
+        },
+    },
+}
+
+# An order's life: unpaid → active (paid) → refunded, or unpaid → cancelled. «finished» is not stored: the days are over.
+UNPAID, ACTIVE, FINISHED, CANCELLED, REFUNDED = "unpaid", "active", "finished", "cancelled", "refunded"
 
 
 class PartnerError(ValueError):
@@ -69,14 +101,25 @@ def _chat(value: Any, where: str) -> int | None:
     return value
 
 
-def clean(items: Any) -> list[dict[str, Any]]:
-    """The admins' list, checked and tidied as it will be stored; a new partner (no id) gets the next free one."""
+def _instagram(value: Any, where: str) -> str:
+    """The name alone, whatever was pasted: «@name» or a link to the profile."""
+    value = _text(value, 0, 200, "bad_instagram", where)
+    value = re.sub(r"^(https?://)?(www\.)?instagram\.com/", "", value).lstrip("@").split("?")[0].strip("/")
+    if value and not re.fullmatch(r"[A-Za-z0-9._]{1,30}", value):
+        raise PartnerError("bad_instagram", where)
+    return value
+
+
+def clean(items: Any, last_id: int = 0) -> list[dict[str, Any]]:
+    """The admins' list, checked and tidied as it will be stored; a new partner (no id) gets the next free one, never
+    one used before (``last_id``): the orders and accounts of a removed partner must not go to a new one."""
     if not isinstance(items, list) or len(items) > PARTNERS_MAX:
         raise PartnerError("bad_request")
     taken = {x.get("id") for x in items if isinstance(x, dict) and isinstance(x.get("id"), int)}
-    next_id = max([i for i in taken if not isinstance(i, bool)] or [0]) + 1
+    next_id = max([i for i in taken if not isinstance(i, bool)] + [last_id]) + 1
     out: list[dict[str, Any]] = []
     seen: set[int] = set()
+    codes: set[str] = set()
     for n, raw in enumerate(items, 1):
         where = str(n)
         if not isinstance(raw, dict):
@@ -96,14 +139,21 @@ def clean(items: Any) -> list[dict[str, Any]]:
             progs.append({
                 "name": _text(p.get("name"), NAME_MIN, NAME_MAX, "bad_program_name", pw),
                 "kcal": _number(p.get("kcal"), KCAL_MAX, "bad_kcal", pw),
+                "kcal_to": _number(p.get("kcal_to"), KCAL_MAX, "bad_kcal", pw),
                 "price": _number(p.get("price"), PRICE_MAX, "bad_price", pw),
                 "about": _text(p.get("about"), 0, PROGRAM_ABOUT_MAX, "too_long", pw),
             })
         active = raw.get("active", True)
         if not isinstance(active, bool):
             raise PartnerError("bad_request", where)
+        code = raw.get("code")
+        code = code if isinstance(code, str) and code in BRANDS and code not in codes else ""
+        codes.add(code)
         out.append({
             "id": pid,
+            "code": code,
+            "phone": _text(raw.get("phone"), 0, CONTACT_MAX, "too_long", where),
+            "instagram": _instagram(raw.get("instagram"), where),
             "name": _text(raw.get("name"), NAME_MIN, NAME_MAX, "bad_name", where),
             "about": _text(raw.get("about"), 0, ABOUT_MAX, "too_long", where),
             "contact": _text(raw.get("contact"), 0, CONTACT_MAX, "too_long", where),
@@ -116,7 +166,56 @@ def clean(items: Any) -> list[dict[str, Any]]:
 
 def public(partner: dict[str, Any]) -> dict[str, Any]:
     """What a person sees: never the chat the requests go to."""
-    return {k: partner[k] for k in ("id", "name", "about", "programs")}
+    view = {k: partner[k] for k in ("id", "name", "about", "programs")}
+    view.update(phone=partner.get("phone") or "", instagram=partner.get("instagram") or "", **media(partner))
+    view["orders"] = bool(brand(partner))  # ordered and paid here, not a request
+    return view
+
+
+def brand(partner: dict[str, Any]) -> dict[str, Any] | None:
+    return BRANDS.get(partner.get("code") or "")
+
+
+def media(partner: dict[str, Any]) -> dict[str, Any]:
+    """The logo and the videos, as paths on the server."""
+    b = brand(partner)
+    if not b:
+        return {"logo": None, "videos": []}
+    base = f"/partners/{partner['code']}/"
+    return {"logo": base + b["logo"],
+            "videos": [{"name": v, "src": f"{base}{v}.mp4", "poster": f"{base}{v}.jpg"} for v in b["videos"]]}
+
+
+def quote(partner: dict[str, Any], price: int, days: int, trial_used: bool) -> dict[str, int]:
+    """What ``days`` cost, with the partner's offer for them. Prices are whole сум, nothing is rounded up."""
+    deal = brand(partner)["deals"][days]
+    full = price * days
+    percent = 0 if deal.get("once") and trial_used else deal.get("percent", 0)
+    total = full * (100 - percent) // 100
+    return {"days": days, "full": full, "percent": percent, "total": total, "saved": full - total,
+            "cashback": deal.get("cashback", 0), "gift_days": deal.get("gift", 0)}
+
+
+def last_day(order: dict[str, Any]) -> date:
+    return date.fromisoformat(order["start_date"]) + timedelta(days=order["days"] + order["gift_days"] - 1)
+
+
+def order_status(order: dict[str, Any], today: date) -> str:
+    return FINISHED if order["status"] == ACTIVE and last_day(order) < today else order["status"]
+
+
+async def seed(repo: Any) -> None:
+    """The partners made in the code are added once, turned off: the admins look, then show them."""
+    done = await repo.get_setting(SEEDED_KEY) or []
+    items = await repo.get_setting(KEY) or []
+    for code, b in BRANDS.items():
+        if code in done:
+            continue
+        if not any(p.get("code") == code for p in items):
+            items = clean([*items, {**b["start"], "code": code, "active": False}], await repo.partner_last_id())
+            await repo.set_setting(KEY, items)
+        done = [*done, code]
+        await repo.set_setting(SEEDED_KEY, done)
 
 
 def on_show(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]:

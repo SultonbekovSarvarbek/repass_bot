@@ -20,6 +20,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, Awaitable, Callable
 
 from .config import Config
@@ -66,7 +67,7 @@ MESSAGES = {
 @dataclass(frozen=True)
 class Desk:
     """One Payme cash desk: Repass's own (the listings' fees and promotion) or «Питание»'s."""
-    name: str          # main | nutrition: which transactions are this desk's
+    name: str          # main | nutrition | partner:<code>: which transactions are this desk's
     merchant_id: str
     key: str
     test: bool
@@ -85,6 +86,12 @@ def nutrition_desk(cfg: Config) -> Desk:
     return Desk("nutrition", cfg.nutrition_payme_merchant_id, cfg.nutrition_payme_key, cfg.nutrition_payme_test,
                 cfg.nutrition_payme_account, cfg.nutrition_payme_ikpu, cfg.nutrition_payme_package_code,
                 cfg.nutrition_payme_vat_percent)
+
+
+def partner_desk(cfg: Config, code: str) -> Desk | None:
+    """A partner kitchen's own desk; None until its keys are in .env."""
+    d = cfg.partner_payme.get(code or "")
+    return Desk(f"partner:{code}", **d) if d else None
 
 
 class PaymeError(Exception):
@@ -430,9 +437,20 @@ class NutritionPayme(Payme):
                                 "Order is already paid or cancelled")}
 
     def __init__(self, repo: Repo, cfg: Config, receipt_title: Callable[[dict[str, Any]], str],
-                 on_paid: NutritionPaid | None = None, on_refunded: NutritionPaid | None = None):
-        super().__init__(repo, cfg, lambda _: "", desk=nutrition_desk(cfg))
+                 on_paid: NutritionPaid | None = None, on_refunded: NutritionPaid | None = None,
+                 desk: Desk | None = None):
+        super().__init__(repo, cfg, lambda _: "", desk=desk or nutrition_desk(cfg))
         self.order_title, self.on_order_paid, self.on_order_refunded = receipt_title, on_paid, on_refunded
+
+    # which orders this desk is for: a partner's desk has its own
+    async def _order(self, order_id: int) -> dict[str, Any] | None:
+        return await self.repo.nutrition_order(order_id)
+
+    async def _pay_order(self, order_id: int, ref: str, earliest: date) -> dict[str, Any] | None:
+        return await self.repo._nutrition_pay(order_id, ref, earliest)
+
+    async def _refund_order(self, order_id: int) -> dict[str, Any] | None:
+        return await self.repo._nutrition_refund(order_id)
 
     async def _payable(self, params: dict[str, Any]) -> dict[str, Any]:
         from . import nutrition as nutr
@@ -444,7 +462,7 @@ class NutritionPayme(Payme):
             order_id = int(str(raw).strip())
         except ValueError:
             raise PaymeError(E_NO_ORDER, field) from None
-        order = await self.repo.nutrition_order(order_id)
+        order = await self._order(order_id)
         if not order or order["status"] == "new":  # the demand test's requests are not orders
             raise PaymeError(E_NO_ORDER, field)
         if amount != order["total"] * SUBUNITS:
@@ -455,7 +473,7 @@ class NutritionPayme(Payme):
 
     async def _fulfil(self, tx: dict[str, Any]):
         from . import nutrition as nutr
-        order = await self.repo._nutrition_pay(tx["listing_id"], f"payme:{tx['payme_id']}", nutr.earliest_day())
+        order = await self._pay_order(tx["listing_id"], f"payme:{tx['payme_id']}", nutr.earliest_day())
         if order is None:  # cancelled meanwhile, or paid by another attempt
             await self._fail(tx)
             return None, None
@@ -463,5 +481,25 @@ class NutritionPayme(Payme):
         return tx, ((lambda: self.on_order_paid(order)) if self.on_order_paid else None)
 
     async def _refund(self, tx: dict[str, Any]):
-        order = await self.repo._nutrition_refund(tx["listing_id"])
+        order = await self._refund_order(tx["listing_id"])
         return (lambda: self.on_order_refunded(order)) if self.on_order_refunded and order else None
+
+
+class PartnerPayme(NutritionPayme):
+    """A partner kitchen's own cash desk (POST /payme/partner/<code>): its orders only (``partner_orders``), and the
+    money is the partner's."""
+
+    def __init__(self, repo: Repo, cfg: Config, code: str, receipt_title: Callable[[dict[str, Any]], str],
+                 on_paid: NutritionPaid | None = None, on_refunded: NutritionPaid | None = None):
+        super().__init__(repo, cfg, receipt_title, on_paid, on_refunded, desk=partner_desk(cfg, code))
+        self.code = code
+
+    async def _order(self, order_id: int) -> dict[str, Any] | None:
+        order = await self.repo.partner_order(order_id)
+        return order if order and order["code"] == self.code else None
+
+    async def _pay_order(self, order_id: int, ref: str, earliest: date) -> dict[str, Any] | None:
+        return await self.repo._partner_pay(order_id, ref, earliest)
+
+    async def _refund_order(self, order_id: int) -> dict[str, Any] | None:
+        return await self.repo._partner_refund(order_id)

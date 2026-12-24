@@ -350,6 +350,52 @@ CREATE TABLE IF NOT EXISTS partner_leads (
     created_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS partner_leads_user ON partner_leads(user_id, created_at);
+-- Orders of a partner kitchen's programs, paid to the partner (repass/partners.py). ``price_per_day``, ``percent``,
+-- ``cashback`` and ``gift_days`` are the offer as it was when ordered.
+CREATE TABLE IF NOT EXISTS partner_orders (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    partner_id    INTEGER NOT NULL,
+    partner_name  TEXT NOT NULL,
+    code          TEXT NOT NULL,     -- partners.BRANDS: whose cash desk
+    user_id       INTEGER NOT NULL,
+    program       TEXT NOT NULL,
+    kcal          TEXT NOT NULL DEFAULT '',
+    price_per_day INTEGER NOT NULL,  -- сум
+    days          INTEGER NOT NULL,  -- paid for
+    gift_days     INTEGER NOT NULL DEFAULT 0,
+    percent       INTEGER NOT NULL DEFAULT 0,
+    total         INTEGER NOT NULL,  -- сум to pay
+    cashback      INTEGER NOT NULL DEFAULT 0,  -- сум the partner gives back itself
+    name          TEXT NOT NULL,
+    phone         TEXT NOT NULL,
+    district      TEXT NOT NULL,
+    address       TEXT NOT NULL DEFAULT '',
+    lat           REAL,
+    lng           REAL,
+    comment       TEXT NOT NULL DEFAULT '',
+    start_date    TEXT NOT NULL,
+    lang          TEXT NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'unpaid',  -- unpaid | active | cancelled | refunded
+    paid_at       TEXT,
+    paid_ref      TEXT,              -- payme:<id> | manual
+    accepted_at   TEXT,              -- the partner has seen it
+    cashback_at   TEXT,              -- the partner has given the cashback
+    note          TEXT NOT NULL DEFAULT '',  -- the partner's own words, never shown to the person
+    closed_at     TEXT,
+    created_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS partner_orders_partner ON partner_orders(partner_id, status);
+CREATE INDEX IF NOT EXISTS partner_orders_user ON partner_orders(user_id, created_at);
+-- Who signs in to the partners' panel. ``version`` goes up with every new password: older sessions end.
+CREATE TABLE IF NOT EXISTS partner_accounts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    partner_id INTEGER NOT NULL,
+    login      TEXT NOT NULL UNIQUE,
+    password   TEXT NOT NULL,        -- scrypt: salt$hash
+    version    INTEGER NOT NULL DEFAULT 1,
+    last_login TEXT,
+    created_at TEXT NOT NULL
+);
 
 -- «Tell me when one appears»: a buyer's club and city (or any) and top price (or any); one per buyer, club and city.
 CREATE TABLE IF NOT EXISTS alerts (
@@ -2346,6 +2392,124 @@ class Repo:
             "SELECT partner_id, COUNT(*) AS total, SUM(created_at>=?) AS month FROM partner_leads GROUP BY partner_id",
             (since,))
         return {r["partner_id"]: {"total": r["total"], "month": r["month"] or 0} for r in rows}
+
+    # -------------------------------------------------------------------- partners' orders, paid to the partner
+    async def partner_last_id(self) -> int:
+        """The highest partner id ever used by a request, an order or an account."""
+        return await self._scalar(
+            "SELECT MAX(COALESCE((SELECT MAX(partner_id) FROM partner_leads), 0), "
+            "COALESCE((SELECT MAX(partner_id) FROM partner_orders), 0), "
+            "COALESCE((SELECT MAX(partner_id) FROM partner_accounts), 0))")
+
+    async def partner_order(self, order_id: int) -> dict[str, Any] | None:
+        return await self._one("SELECT * FROM partner_orders WHERE id=?", (int(order_id),))
+
+    async def partner_orders_today(self, user_id: int) -> int:
+        since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
+        return await self._scalar("SELECT COUNT(*) FROM partner_orders WHERE user_id=? AND created_at>=?", (user_id, since))
+
+    async def partner_trial_used(self, partner_id: int, user_id: int) -> bool:
+        """Has the person taken the once-only discount here (an order paid, or still waiting for the money)?"""
+        return bool(await self._scalar(
+            "SELECT 1 FROM partner_orders WHERE partner_id=? AND user_id=? AND percent>0 "
+            "AND status IN ('unpaid', 'active') LIMIT 1", (partner_id, user_id)))
+
+    async def add_partner_order(self, user_id: int, order: dict[str, Any]) -> dict[str, Any] | None:
+        """None: the once-only discount was taken meanwhile by another order."""
+        cols = ("partner_id", "partner_name", "code", "program", "kcal", "price_per_day", "days", "gift_days", "percent",
+                "total", "cashback", "name", "phone", "district", "address", "lat", "lng", "comment", "start_date", "lang")
+        async with self.tx():
+            if order["percent"] and await self.partner_trial_used(order["partner_id"], user_id):
+                return None
+            cur = await self.db.execute(
+                f"INSERT INTO partner_orders(user_id, {', '.join(cols)}, created_at) VALUES ({', '.join('?' * (len(cols) + 2))})",
+                (user_id, *(order[c] for c in cols), now_iso()))
+            return await self.partner_order(cur.lastrowid)
+
+    async def partner_orders_of(self, user_id: int) -> list[dict[str, Any]]:
+        return await self._all("SELECT * FROM partner_orders WHERE user_id=? ORDER BY id DESC", (user_id,))
+
+    async def partner_orders_all(self, partner_id: int) -> list[dict[str, Any]]:
+        """Every order of the partner, newest first."""
+        return await self._all("SELECT * FROM partner_orders WHERE partner_id=? ORDER BY id DESC", (partner_id,))
+
+    async def _partner_pay(self, order_id: int, ref: str, earliest: date) -> dict[str, Any] | None:
+        """Inside ``tx()``: the money is in. A start that is already too close moves to ``earliest``. None: not
+        waiting for money any more."""
+        order = await self.partner_order(order_id)
+        if not order or order["status"] != "unpaid":
+            return None
+        start = max(order["start_date"], earliest.isoformat())
+        await self.db.execute("UPDATE partner_orders SET status='active', paid_at=?, paid_ref=?, start_date=? WHERE id=?",
+                              (now_iso(), ref, start, order_id))
+        return await self.partner_order(order_id)
+
+    async def partner_pay(self, order_id: int, ref: str, earliest: date) -> dict[str, Any] | None:
+        async with self.tx():
+            return await self._partner_pay(order_id, ref, earliest)
+
+    async def _partner_refund(self, order_id: int) -> dict[str, Any] | None:
+        """Inside ``tx()``: the money of a paid order went back."""
+        cur = await self.db.execute("UPDATE partner_orders SET status='refunded', closed_at=? WHERE id=? AND status='active'",
+                                    (now_iso(), order_id))
+        return await self.partner_order(order_id) if cur.rowcount else None
+
+    async def partner_refund(self, order_id: int) -> dict[str, Any] | None:
+        async with self.tx():
+            return await self._partner_refund(order_id)
+
+    async def partner_cancel(self, order_id: int) -> dict[str, Any] | None:
+        """An order not paid yet is cancelled. None: it was not waiting any more."""
+        async with self.tx():
+            cur = await self.db.execute("UPDATE partner_orders SET status='cancelled', closed_at=? WHERE id=? AND status='unpaid'",
+                                        (now_iso(), order_id))
+            return await self.partner_order(order_id) if cur.rowcount else None
+
+    async def partner_mark(self, order_id: int, column: str) -> None:
+        """The partner's own ticks: the order seen, the cashback given (the first time stays)."""
+        assert column in ("accepted_at", "cashback_at")
+        async with self.tx():
+            await self.db.execute(f"UPDATE partner_orders SET {column}=COALESCE({column}, ?) WHERE id=?", (now_iso(), order_id))
+
+    async def partner_note(self, order_id: int, note: str) -> None:
+        async with self.tx():
+            await self.db.execute("UPDATE partner_orders SET note=? WHERE id=?", (note, order_id))
+
+    # -------------------------------------------------------------------- the partners' panel: accounts
+    async def partner_accounts(self) -> list[dict[str, Any]]:
+        return await self._all("SELECT * FROM partner_accounts ORDER BY id")
+
+    async def partner_account(self, account_id: int) -> dict[str, Any] | None:
+        return await self._one("SELECT * FROM partner_accounts WHERE id=?", (account_id,))
+
+    async def partner_account_by_login(self, login: str) -> dict[str, Any] | None:
+        return await self._one("SELECT * FROM partner_accounts WHERE login=?", (login,))
+
+    async def add_partner_account(self, partner_id: int, login: str, password: str) -> dict[str, Any] | None:
+        """None: the login is taken."""
+        async with self.tx():
+            cur = await self.db.execute(
+                "INSERT OR IGNORE INTO partner_accounts(partner_id, login, password, created_at) VALUES (?,?,?,?)",
+                (partner_id, login, password, now_iso()))
+            return await self.partner_account(cur.lastrowid) if cur.rowcount else None
+
+    async def set_partner_password(self, account_id: int, password: str) -> dict[str, Any] | None:
+        async with self.tx():
+            await self.db.execute("UPDATE partner_accounts SET password=?, version=version+1 WHERE id=?", (password, account_id))
+            return await self.partner_account(account_id)
+
+    async def partner_signed_in(self, account_id: int) -> None:
+        async with self.tx():
+            await self.db.execute("UPDATE partner_accounts SET last_login=? WHERE id=?", (now_iso(), account_id))
+
+    async def delete_partner_account(self, account_id: int) -> None:
+        async with self.tx():
+            await self.db.execute("DELETE FROM partner_accounts WHERE id=?", (account_id,))
+
+    async def drop_partner_accounts(self, keep: list[int]) -> None:
+        """The accounts of partners no longer on the list."""
+        async with self.tx():
+            await self.db.execute(f"DELETE FROM partner_accounts WHERE partner_id NOT IN ({','.join('?' * len(keep))})", keep)
 
     async def reprice(self, today: date | None = None) -> int:
         """Every day: the automatic price lowered to what the days still left are worth. Listings in a deal

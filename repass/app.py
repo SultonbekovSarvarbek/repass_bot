@@ -30,7 +30,7 @@ from .bot.mailing import announce_mailing
 from .bot.views import announce_views
 from .bot.nutrition import announce_renew_reminders, announce_trial_followups, run_renewals
 from . import nutrition as nutr
-from . import sportfit
+from . import partners, sportfit
 from .bot.handlers import build_router
 from .bot.middlewares import ContextMiddleware
 from .bot.notify import Notifier
@@ -197,12 +197,13 @@ async def run() -> None:
                 listings_max=cfg.listings_max, free_placement=cfg.listing_fee == 0)
     await repo.connect()
     await sportfit.load(repo)  # SportFit: the prices and on-sale switches an admin set, an uploaded menu
+    await partners.seed(repo)  # the partner kitchens made in the code, turned off until the admins show them
     i18n = I18n()
     bot = Bot(cfg.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML, link_preview_is_disabled=True))
     dp = create_dispatcher(repo, i18n, cfg, bot)
     await setup_bot_profile(bot, i18n, cfg)
     web_runner = None
-    if cfg.webapp_enabled or cfg.payme_enabled:  # Payme calls POST /payme on the same server
+    if cfg.webapp_enabled or cfg.payme_enabled or cfg.partner_payme:  # Payme calls POST /payme on the same server
         web_runner = await start_webapp(repo, i18n, cfg, bot, dp["notifier"], dp["price_watcher"])
     if cfg.webapp_url and not cfg.webapp_enabled:
         log.warning("WEBAPP_URL must start with https:// — the Mini App is off")
