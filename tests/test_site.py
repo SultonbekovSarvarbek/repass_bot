@@ -5,6 +5,7 @@ import json
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
+from repass import partners
 from repass.i18n import I18n
 from repass.webapp.server import create_webapp
 
@@ -63,6 +64,18 @@ async def test_meal_programs_without_a_login(client):
     assert [p["code"] for p in data["programs"]] == ["ofis", "balans", "fitness", "sport", "massa"]  # on sale only
     assert sport["name"] == "Спорт" and sport["per_day"] == 235_000 and sport["protein"] == 144
     assert sport["prices"]["7"]["total"] == 1_562_750 and "trial" not in data
+
+
+async def test_partner_kitchens_without_a_login(h, client):
+    await partners.seed(h.repo)
+    res = await client.get("/public/partners")
+    assert res.status == 200 and res.headers["Access-Control-Allow-Origin"] == "*"
+    data = await res.json()
+    box = next(p for p in data["partners"] if p["name"] == "Fresh Box")
+    assert box["logo"] == "/partners/freshbox/logo.jpg" and "chat" not in json.dumps(data)
+    quotes = {q["days"]: q for q in box["programs"][0]["quotes"]}
+    assert quotes[2]["total"] == 207_000 and quotes[10]["cashback"] == 50_000 and quotes[20]["gift_days"] == 1
+    assert data["sales"] == [] and isinstance(data["sportfit"], bool)
 
 
 # ------------------------------------------------------------------ the site's links into the bot

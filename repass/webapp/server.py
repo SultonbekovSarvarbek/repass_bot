@@ -295,6 +295,7 @@ class WebApp:
         # no login, only what any buyer sees in the list (no contacts, no screenshots, no seller's text)
         r.add_get("/public/catalog", self.public_catalog)
         r.add_get("/public/nutrition", self.public_nutrition)
+        r.add_get("/public/partners", self.public_partners)  # the iPhone app's «Питание»
         r.add_get("/auth/bot", self.auth_bot)  # the website's sign-in: no session yet
         r.add_post("/auth/telegram", self.auth_telegram)
         r.add_get("/api/bootstrap", self.bootstrap)
@@ -672,6 +673,21 @@ class WebApp:
             "days": [{"days": d, "discount": pct} for d, pct in nutr.DAYS.items()],
             "renew": {"days": nutr.RENEW_DAYS, "discount": nutr.DAYS[nutr.RENEW_DAYS]},
         })
+
+    async def public_partners(self, request: web.Request) -> web.Response:
+        """The partner kitchens, their programs with the usual offers, and the remaining days on sale (nothing about the
+        people). ``sportfit``: our own programs are on show too."""
+        views = []
+        for p in partners.on_show(await self._partners()):
+            view = partners.public(p)
+            if view["orders"]:
+                view["programs"] = [{**x, "quotes": [partners.quote(p, x["price"], d, False) for d in partners.brand(p)["deals"]]
+                                     if x["price"] else []} for x in view["programs"]]
+            views.append(view)
+        nobody = Ctx(self.repo, self.i18n, self.cfg, {"id": 0, "lang": "ru"})
+        keep = ("id", "partner_name", "program", "kcal", "days", "price", "total", "full", "off", "end", "logo", "photo")
+        return self._public({"partners": views, "sportfit": await self._sportfit_shown(),
+                             "sales": [{k: s[k] for k in keep} for s in await self._partner_sales(nobody)]})
 
     # ------------------------------------------------------------------ alerts
     async def _alerts(self, ctx: Ctx) -> web.Response:
