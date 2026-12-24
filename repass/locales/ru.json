@@ -1622,8 +1622,6 @@
   "app.po.how": "Доставка бесплатная, по Ташкенту. Оплата идёт напрямую кухне.",
   "app.po.form_title": "Заказ",
   "app.po.days": "На сколько дней",
-  "app.po.days_n": "{days} дн.",
-  "app.po.b_cashback": "кэшбэк",
   "app.po.sum_days": "{days} дн. × {price}",
   "app.po.sum_discount": "Скидка {percent}%",
   "app.po.sum_delivery": "Доставка",
@@ -1836,5 +1834,11 @@
   "ps.confirm.pspay": "Вы перевели продавцу {total} сум?",
   "app.ps.left_title": "Осталось {n} дн.",
   "app.ps.off": "Дешевле на {n}%",
-  "app.ps.all": "Показать все ({n})"
+  "app.ps.all": "Показать все ({n})",
+  "app.po.p_days": "дней",
+  "app.po.p_percent": "Скидка {n}%",
+  "app.po.p_cashback": "Кэшбэк {sum}",
+  "app.po.p_gift": "+{n} день в подарок",
+  "app.po.p_free": "Доставка бесплатно",
+  "app.po.p_days_few": "дня"
 }

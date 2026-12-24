@@ -1622,8 +1622,6 @@
   "app.po.how": "Етказиб бериш бепул, Тошкент бўйлаб. Тўлов тўғридан-тўғри ошхонага тушади.",
   "app.po.form_title": "Буюртма",
   "app.po.days": "Неча кунга",
-  "app.po.days_n": "{days} кун",
-  "app.po.b_cashback": "кешбэк",
   "app.po.sum_days": "{days} кун × {price}",
   "app.po.sum_discount": "Чегирма {percent}%",
   "app.po.sum_delivery": "Етказиб бериш",
@@ -1836,5 +1834,11 @@
   "ps.confirm.pspay": "Сотувчига {total} сўм ўтказдингизми?",
   "app.ps.left_title": "{n} кун қолди",
   "app.ps.off": "{n}% арзон",
-  "app.ps.all": "Ҳаммасини кўрсатиш ({n})"
+  "app.ps.all": "Ҳаммасини кўрсатиш ({n})",
+  "app.po.p_days": "кун",
+  "app.po.p_percent": "{n}% чегирма",
+  "app.po.p_cashback": "Кешбэк {sum}",
+  "app.po.p_gift": "+{n} кун совға",
+  "app.po.p_free": "Етказиш бепул",
+  "app.po.p_days_few": "кун"
 }

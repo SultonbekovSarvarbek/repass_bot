@@ -568,8 +568,24 @@ a.btn { text-decoration: none; }
 .sp-videos figure { margin: 0; min-width: 0; }
 .sp-videos video { display: block; width: 100%; aspect-ratio: 9 / 16; object-fit: cover; border-radius: var(--r-md); background: var(--ink); }
 .sp-videos figcaption { margin-top: var(--sp-1); font-size: var(--fs-sm); color: var(--hint); }
-.po-days button { padding: 8px 4px; }
-.po-days small { display: block; min-height: 1.3em; font-size: var(--fs-2xs); font-weight: 600; opacity: 0.75; }
+/* how many days: a tile each — the number, what it brings, the sum; the chosen one is lime with a dark tick */
+.po-days { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
+.po-days button { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); min-width: 0; padding: 14px; border: 0; border-radius: var(--r-lg);
+  background: var(--card); color: var(--text); font: inherit; text-align: left; box-shadow: inset 0 0 0 1.5px var(--line); cursor: pointer; }
+.po-days button:active { opacity: 0.7; }
+.po-days .n { position: relative; width: 100%; padding-right: 24px; font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+@media (max-width: 359px) { .po-days button { padding: 12px; } .po-days .n b { font-size: 24px !important; } }
+.po-days .n b { font: 700 30px/1 var(--display); letter-spacing: -0.02em; }
+.po-days .n i { position: absolute; top: 2px; right: 0; width: 20px; height: 20px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--line); }
+.po-days .pk { display: flex; align-items: center; gap: 6px; min-height: 2.5em; font-size: var(--fs-sm); font-weight: 600; line-height: 1.25; }
+.po-days .pk svg { flex: none; width: 26px; height: 26px; padding: 5px; box-sizing: border-box; border-radius: var(--r-sm); background: var(--tint); }
+.po-days .quiet { font-weight: 400; color: var(--hint); }
+.po-days .pr { color: var(--hint); font-size: var(--fs-sm); white-space: nowrap; }
+.po-days button[aria-pressed="true"] { background: var(--green); color: var(--ink); box-shadow: none; }
+.po-days [aria-pressed="true"] .quiet, .po-days [aria-pressed="true"] .pr { color: var(--ink); }
+.po-days [aria-pressed="true"] .pr { font-weight: 700; }
+.po-days [aria-pressed="true"] .pk svg { background: rgba(0, 13, 31, 0.12); }
+.po-days [aria-pressed="true"] .n i { box-shadow: inset 0 0 0 6px var(--ink); background: var(--green); }
 .po-total span { font-weight: 700; color: var(--text) !important; }
 .spa-acc { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-2) 0; }
 .spa-acc .grow { flex: 1 1 100%; }
@@ -1963,9 +1979,16 @@ function poformView(view, rev) {
   const line = (a, b, cls) => h("div", { class: "ln" + (cls ? " " + cls : "") }, h("span", null, a), h("span", { class: "num" }, b));
   const sum = (n) => money(n) + " " + T("app.sum");
   const sums = h("div", { class: "card ord-lines mt" }), note = h("p", { class: "note mt" }), btn = h("button", { class: "btn", type: "button" });
-  const seg = h("div", { class: "seg slots po-days", role: "group", "aria-label": T("app.po.days") }, x.quotes.map((q) =>
-    h("button", { type: "button", "aria-pressed": "false", onclick: () => { f.days = q.days; draw(); } }, h("b", null, T("app.po.days_n", { days: q.days })),
-      h("small", null, q.percent ? "−" + q.percent + "%" : q.cashback ? T("app.po.b_cashback") : q.gift_days ? "+" + q.gift_days : ""))));
+  // each choice says what it brings and what it costs, to compare without tapping through them
+  const perk = (q) => q.percent ? ["percent", T("app.po.p_percent", { n: q.percent })] : q.cashback ? ["coins", T("app.po.p_cashback", { sum: money(q.cashback) })]
+    : q.gift_days ? ["gift", T("app.po.p_gift", { n: q.gift_days })] : ["truck", T("app.po.p_free")];
+  const seg = h("div", { class: "po-days", role: "group", "aria-label": T("app.po.days") }, x.quotes.map((q) => {
+    const [ic, text] = perk(q);
+    return h("button", { type: "button", "aria-pressed": "false", onclick: () => { f.days = q.days; draw(); } },
+      h("span", { class: "n" }, h("b", null, String(q.days)), " " + T(q.days < 5 ? "app.po.p_days_few" : "app.po.p_days"), h("i", { "aria-hidden": "true" })),
+      h("span", { class: "pk" + (ic === "truck" ? " quiet" : "") }, icon(ic), h("span", null, text)),
+      h("span", { class: "pr num" }, money(q.total) + " " + T("app.sum")));
+  }));
   const draw = () => {
     const q = quote();
     seg.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(x.quotes[i].days === f.days)));
@@ -1998,7 +2021,7 @@ function poformView(view, rev) {
   });
   draw();
   return [h("h1", null, T("app.po.form_title")), h("p", { class: "note lead" }, p.name + " · " + x.name + (x.kcal ? " · " + kcalOf(x) : "")),
-    h("div", { class: "card pad" }, h("b", null, T("app.po.days")), seg), sums,
+    h("h2", null, T("app.po.days")), seg, sums,
     h("div", { class: "card mt" }, Object.values(fields)), note, h("div", { class: "mt" }, btn)];
 }
 const poDates = (o) => nDay(o.start) + " – " + nDay(o.end);
