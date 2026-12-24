@@ -544,6 +544,10 @@ a.btn { text-decoration: none; }
 .sp-item .kc { margin: 2px 0 var(--sp-2); font-size: var(--fs-sm); color: var(--hint); }
 .sp-item .pr { margin-top: auto; font: 700 var(--fs-lg)/1.2 var(--display); letter-spacing: -0.02em; }
 .sp-item .pr small { display: block; margin-top: 3px; font: 400 var(--fs-xs)/1 var(--body); letter-spacing: 0; color: var(--hint); }
+/* one dish a clip, silent and looping while it is on the screen */
+.sp-rail .sp-clip { position: relative; flex: 0 0 200px; margin: 0; overflow: hidden; border-radius: var(--r-lg); background: #000D1F; scroll-snap-align: start; }
+.sp-clip video { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
+.sp-clip figcaption { padding: 10px 12px 12px; font-size: var(--fs-sm); font-weight: 600; line-height: 1.3; color: #F2EEE3; }
 .sp-videos { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
 .sp-videos figure { margin: 0; min-width: 0; }
 .sp-videos video { display: block; width: 100%; aspect-ratio: 9 / 16; object-fit: cover; border-radius: var(--r-md); background: var(--ink); }
@@ -1782,10 +1786,28 @@ function spList(sp) {
           h("span", { class: "grow" }, h("span", { class: "nm" }, p.name), h("span", { class: "pr num" }, spFrom(p))),
           h("span", { class: "more", "aria-hidden": "true" }, icon("chevron-right")))),
       spDeals(p),
-      h("div", { class: "sp-rail" }, spPrograms(p)));
+      h("div", { class: "sp-rail" }, spPrograms(p)),
+      p.clips.length ? [h("h2", null, T("app.po.dishes")), spClips(p)] : null);
   }));
 }
 const spPriced = (p) => p.programs.map((x, i) => ({ ...x, dish: p.dishes.length ? p.dishes[i % p.dishes.length] : null })).filter((x) => x.quotes.length);
+// The dishes as short clips: each is loaded and plays only while it is on the screen; a tap stops it and starts it again.
+const clipSeen = "IntersectionObserver" in window ? new IntersectionObserver((seen) => seen.forEach(({ target: v, isIntersecting }) => {
+  if (!isIntersecting) v.pause();
+  else if (!v.stopped) v.play().catch(() => {});
+}), { threshold: 0.5 }) : null;
+function spClips(p) {
+  if (!p.clips.length) return null;
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return h("div", { class: "sp-rail" }, p.clips.map((c) => {
+    const title = T("sp.video." + p.logo.split("/")[2] + "." + c.name);
+    const v = h("video", { src: c.src, poster: c.poster, muted: true, loop: true, playsInline: true, preload: "none", "aria-label": title,
+      onclick: () => { v.stopped = !v.paused; if (v.paused) v.play().catch(() => {}); else v.pause(); } });
+    v.stopped = still;
+    if (clipSeen) clipSeen.observe(v);
+    return h("figure", { class: "sp-clip" }, v, h("figcaption", null, title));
+  }));
+}
 // What the days bring, short: free delivery, −10%, the cashback, a day as a gift.
 function spDeals(p) {
   const priced = spPriced(p);
@@ -1873,6 +1895,7 @@ function poPartner(p) {
       h("div", { class: "in" }, spLogo(p.logo), h("div", { class: "grow" }, h("h1", { class: "nm" }, p.name), h("div", { class: "pr num" }, spFrom(p))))),
     p.about ? h("p", { class: "note mt" }, p.about) : null,
     spDeals(p),
+    p.clips.length ? [h("h2", null, T("app.po.dishes")), spClips(p)] : null,
     h("h2", null, T("app.po.choose")),
     h("div", { class: "sp-grid" }, spPrograms(p)),
     h("p", { class: "note mt" }, T("app.po.photo_note") + " " + T("app.po.how")),

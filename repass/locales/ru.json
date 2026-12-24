@@ -1704,5 +1704,16 @@
   "app.po.d_gift": "в подарок за {days} дней",
   "app.po.d_free": "бесплатная доставка",
   "app.po.sum_day": "сум/день",
-  "app.po.photo_note": "На фото — примеры блюд кухни, меню меняется."
+  "app.po.photo_note": "На фото — примеры блюд кухни, меню меняется.",
+  "app.po.dishes": "Блюда кухни",
+  "sp.video.freshbox.syrniki": "Сырники с малиновым джемом",
+  "sp.video.freshbox.bowl": "Боул с курицей, рисом и овощами",
+  "sp.video.freshbox.bulgur": "Говядина с овощами и булгуром",
+  "sp.video.freshbox.curd": "Творожная масса с ягодами и какао",
+  "sp.video.freshbox.arugula": "Салат с рукколой, морковью и печёным яблоком",
+  "sp.video.freshbox.soup": "Грибной крем-суп",
+  "sp.video.freshbox.beef": "Говядина, запечённая с овощами",
+  "sp.video.freshbox.egg": "Овощной салат с яйцом",
+  "sp.video.freshbox.oatmeal": "Овсянка с арахисовой пастой и бананом",
+  "sp.video.freshbox.chicken": "Курица в сливочном соусе с цветной капустой"
 }

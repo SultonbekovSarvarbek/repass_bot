@@ -138,10 +138,10 @@ async def test_the_showcase_has_its_files(api):
     p = data["partners"][0]
     assert p["orders"] and p["payme"] and p["phone"] == "+998200300202" and p["instagram"] == "freshbox_tashkent"
     assert "chat_id" not in p and [q["days"] for q in p["programs"][0]["quotes"]] == [2, 10, 15, 20]
-    for path in [p["logo"], p["cover"], *p["dishes"], *(v[k] for v in p["videos"] for k in ("src", "poster"))]:
+    for path in [p["logo"], p["cover"], *p["dishes"], *(v[k] for v in p["videos"] + p["clips"] for k in ("src", "poster"))]:
         assert (await api.client.get(path)).status == 200, path
     texts = I18n().texts["ru"]
-    assert all(f"sp.video.freshbox.{v['name']}" in texts for v in p["videos"])
+    assert all(f"sp.video.freshbox.{v['name']}" in texts for v in p["videos"] + p["clips"])
 
 
 # ------------------------------------------------------------------ an order

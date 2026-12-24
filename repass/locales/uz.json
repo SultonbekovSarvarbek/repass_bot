@@ -1704,5 +1704,16 @@
   "app.po.d_gift": "совға, {days} кун учун",
   "app.po.d_free": "бепул етказиб бериш",
   "app.po.sum_day": "сўм/кун",
-  "app.po.photo_note": "Суратларда ошхона таомларидан намуналар, меню ўзгариб туради."
+  "app.po.photo_note": "Суратларда ошхона таомларидан намуналар, меню ўзгариб туради.",
+  "app.po.dishes": "Ошхона таомлари",
+  "sp.video.freshbox.syrniki": "Малина жемли сирники",
+  "sp.video.freshbox.bowl": "Товуқ, гуруч ва сабзавотли боул",
+  "sp.video.freshbox.bulgur": "Сабзавот ва булғурли мол гўшти",
+  "sp.video.freshbox.curd": "Резавор мева ва какаоли творог массаси",
+  "sp.video.freshbox.arugula": "Руккола, сабзи ва пиширилган олмали салат",
+  "sp.video.freshbox.soup": "Қўзиқоринли крем-шўрва",
+  "sp.video.freshbox.beef": "Сабзавотлар билан пиширилган мол гўшти",
+  "sp.video.freshbox.egg": "Тухумли сабзавот салати",
+  "sp.video.freshbox.oatmeal": "Ерёнғоқ пастаси ва бананли сули бўтқаси",
+  "sp.video.freshbox.chicken": "Қаймоқли соусда гулкарамли товуқ"
 }

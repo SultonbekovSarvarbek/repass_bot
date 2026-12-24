@@ -45,6 +45,9 @@ BRANDS: dict[str, dict[str, Any]] = {
         "cover": "cover.jpg",  # the kitchen's own photos: the big one, and one dish a program, in the programs' order
         "dishes": tuple(f"dish{n}.jpg" for n in range(1, 7)),
         "videos": ("balance", "kitchen"),  # static/partners/<code>/<name>.mp4 and .jpg; titles: sp.video.<code>.<name>
+        # short silent loops of single dishes, cut from the kitchen's reels: dishes/<name>.mp4 and .jpg, titled the same way
+        "clips": ("syrniki", "bowl", "bulgur", "curd", "arugula",
+                  "soup", "beef", "egg", "oatmeal", "chicken"),
         "deals": {2: {"percent": 10, "once": True}, 10: {"cashback": 50_000}, 15: {}, 20: {"gift": 1}},
         "start": {
             "name": "Fresh Box", "phone": "+998200300202", "instagram": "freshbox_tashkent",
@@ -183,10 +186,11 @@ def media(partner: dict[str, Any]) -> dict[str, Any]:
     """The logo, the photos and the videos, as paths on the server."""
     b = brand(partner)
     if not b:
-        return {"logo": None, "cover": None, "dishes": [], "videos": []}
+        return {"logo": None, "cover": None, "dishes": [], "videos": [], "clips": []}
     base = f"/partners/{partner['code']}/"
     return {"logo": base + b["logo"], "cover": base + b["cover"], "dishes": [base + d for d in b["dishes"]],
-            "videos": [{"name": v, "src": f"{base}{v}.mp4", "poster": f"{base}{v}.jpg"} for v in b["videos"]]}
+            "videos": [{"name": v, "src": f"{base}{v}.mp4", "poster": f"{base}{v}.jpg"} for v in b["videos"]],
+            "clips": [{"name": c, "src": f"{base}dishes/{c}.mp4", "poster": f"{base}dishes/{c}.jpg"} for c in b["clips"]]}
 
 
 def quote(partner: dict[str, Any], price: int, days: int, trial_used: bool) -> dict[str, int]:
