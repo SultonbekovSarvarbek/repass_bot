@@ -115,11 +115,18 @@ def test_the_desk_is_read_from_env(monkeypatch):
     assert payme.partner_desk(cfg, "freshbox").name == "partner:freshbox" and payme.partner_desk(cfg, "") is None
 
 
-async def test_added_once_and_turned_off(tmp_path):
+async def test_added_once_and_on_show(tmp_path):
     h = await Harness(tmp_path / "bot.db").start()
     await partners.seed(h.repo)
     items = await h.repo.get_setting(partners.KEY)
-    assert [p["name"] for p in items] == ["Fresh Box"] and items[0]["active"] is False and len(items[0]["programs"]) == 6
+    assert [p["name"] for p in items] == ["Fresh Box"] and items[0]["active"] is True and len(items[0]["programs"]) == 6
+    items[0]["active"] = False
+    await h.repo.set_setting(partners.KEY, items)
+    await partners.seed(h.repo)
+    assert (await h.repo.get_setting(partners.KEY))[0]["active"] is False  # turned off by the admins: stays off
+    await h.repo.set_setting(partners.SHOWN_KEY, None)  # added turned off by the first version: shown once
+    await partners.seed(h.repo)
+    assert (await h.repo.get_setting(partners.KEY))[0]["active"] is True
     await h.repo.set_setting(partners.KEY, [])
     await partners.seed(h.repo)
     assert await h.repo.get_setting(partners.KEY) == []  # removed by the admins: stays removed
@@ -131,7 +138,7 @@ async def test_the_showcase_has_its_files(api):
     p = data["partners"][0]
     assert p["orders"] and p["payme"] and p["phone"] == "+998200300202" and p["instagram"] == "freshbox_tashkent"
     assert "chat_id" not in p and [q["days"] for q in p["programs"][0]["quotes"]] == [2, 10, 15, 20]
-    for path in [p["logo"], *(v[k] for v in p["videos"] for k in ("src", "poster"))]:
+    for path in [p["logo"], p["cover"], *p["dishes"], *(v[k] for v in p["videos"] for k in ("src", "poster"))]:
         assert (await api.client.get(path)).status == 200, path
     texts = I18n().texts["ru"]
     assert all(f"sp.video.freshbox.{v['name']}" in texts for v in p["videos"])

@@ -68,7 +68,9 @@ async def setup_bot_profile(bot: Bot, i18n: I18n, cfg: Config) -> None:
             await bot.set_my_commands(commands, scope=BotCommandScopeDefault(), language_code=lang_code)
         for admin_id in cfg.admin_ids:
             await bot.set_my_commands(
-                [BotCommand(command="admin", description="Admin"), BotCommand(command="prices", description="1Fit prices"),
+                [BotCommand(command="admin", description="Admin"),
+                 BotCommand(command="panel", description="Admin panel: sign in"),
+                 BotCommand(command="prices", description="1Fit prices"),
                  BotCommand(command="askprice", description="Ask sellers to update prices"),
                  BotCommand(command="promote", description="Ask sellers to promote their listings"),
                  BotCommand(command="start", description="Menu")],

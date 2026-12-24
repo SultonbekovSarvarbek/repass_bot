@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import logging
 
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardMarkup, InputMediaPhoto, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, Message
 
 from ...money import fmt_money
 from ... import ocr
@@ -17,8 +17,8 @@ from ...clubs import is_fit
 from ...repo import DS, LS, Repo, RepoError
 from ...usage import card_end
 from ...validators import clean_text
-from ..alerts import announce_listing
 from ..boosts import state_lines
+from .. import moderation
 from ..callbacks import AdmCb, BoostCb, FitPriceCb
 from ..context import Ctx
 from ..offers import listing_line
@@ -29,7 +29,6 @@ from ..nutrition import (announce_change_decided, announce_order_paid, announce_
                          leads_csv, order_confirm_kb, order_note, order_state, render_nutrition, render_orders,
                          render_people, render_tomorrow, renew_off)
 from ... import nutrition as nutr
-from ..payments import announce_paid
 from ..ui import (
     btn, esc, fmt_date, fmt_dt, kb, listing_public, pager, pages_count, status_label, tg_ref,
 )
@@ -491,6 +490,16 @@ async def cmd_admin(message: Message, state: FSMContext, ctx: Ctx) -> None:
     await _send(message, await render_home(ctx))
 
 
+@router.message(Command("panel"), F.chat.type == "private")
+async def cmd_panel(message: Message, ctx: Ctx) -> None:
+    """A code for one use to sign in to the admins' panel on the website: the button opens it with the code in it."""
+    from ...webapp.admin_panel import CODES
+    code = CODES.new(ctx.user_id)
+    await message.answer(ctx.t("admin.panel", code=code, url=ctx.cfg.admin_panel_url), protect_content=True,
+                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+                             text=ctx.t("admin.panel_btn"), url=f"{ctx.cfg.admin_panel_url}/#code={code}")]]))
+
+
 @router.callback_query(AdmCb.filter())
 async def on_admin(call: CallbackQuery, callback_data: AdmCb, state: FSMContext, ctx: Ctx,
                    notifier: Notifier) -> None:
@@ -579,10 +588,7 @@ async def _listing_action(call: CallbackQuery, ctx: Ctx, state: FSMContext, noti
         listing = await repo.approve(lid, ctx.user_id, clear_description=(a == "apprnd"))
         await call.answer(ctx.t("admin.approved_ok", id=lid))
         await _show(call, *await render_card(ctx, listing))
-        # published: the seller may pay to have it seen more («Promote»)
-        await notifier.user(ctx, listing["seller_id"], lambda u: (
-            u.t("notify.approved", id=lid), kb([btn(u.t("boost.open_btn"), BoostCb(a="menu", id=lid))])))
-        await announce_listing(notifier, ctx, listing)  # buyers who asked to hear about one like it
+        await moderation.tell_approved(notifier, ctx, listing)
     elif a == "rej":
         if listing["status"] != LS.PENDING:
             raise RepoError("bad_status")
@@ -603,11 +609,7 @@ async def _listing_action(call: CallbackQuery, ctx: Ctx, state: FSMContext, noti
         listing, amount = await repo.pay_fee_manually(lid, ctx.user_id, ctx.cfg.listing_fee)
         await call.answer(ctx.t("admin.fee_ok", id=lid))
         await _show(call, *await render_card(ctx, listing))
-        if was_unpaid:
-            await announce_paid(notifier, ctx, listing, True, amount)  # the seller hears; admins get it to moderate
-        else:  # it stays where it was, now with the badge and above the free ones
-            await notifier.user(ctx, listing["seller_id"],
-                                lambda u: (u.t("pay.done_live", id=lid, fee=fmt_money(amount)), None))
+        await moderation.tell_fee(notifier, ctx, listing, amount, was_unpaid)
     elif a == "rm":
         if listing["status"] not in LS.ADMIN_REMOVABLE:
             raise RepoError("bad_status")
@@ -617,12 +619,12 @@ async def _listing_action(call: CallbackQuery, ctx: Ctx, state: FSMContext, noti
         listing, _ = await repo.remove(lid, ctx.user_id)
         await call.answer(ctx.t("admin.removed_ok", id=lid))
         await _show(call, *await render_card(ctx, listing))
-        await notifier.user(ctx, listing["seller_id"], lambda u: (u.t("notify.removed", id=lid), None))
+        await moderation.tell_removed(notifier, ctx, listing)
     elif a == "undel":
         listing = await repo.restore(lid, ctx.user_id)
         await call.answer(ctx.t("admin.restored_ok", id=lid))
         await _show(call, *await render_card(ctx, listing))
-        await notifier.user(ctx, listing["seller_id"], lambda u: (u.t("notify.restored", id=lid), None))
+        await moderation.tell_restored(notifier, ctx, listing)
     else:
         await call.answer(ctx.t("common.stale"), show_alert=True)
 
@@ -643,7 +645,7 @@ async def on_reason(message: Message, state: FSMContext, ctx: Ctx, notifier: Not
         return
     await message.answer(ctx.t("admin.rejected_ok", id=lid))
     await _send(message, await render_card(ctx, listing))
-    await notifier.user(ctx, listing["seller_id"], lambda u: (u.t("notify.rejected", id=lid, reason=esc(reason)), None))
+    await moderation.tell_rejected(notifier, ctx, listing, reason)
 
 
 @router.message(AdminForm.find)

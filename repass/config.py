@@ -25,6 +25,7 @@ class Config:
     welcome_image: Path
     logo: Path
     webapp_url: str = ""  # public https:// address of the Mini App; empty = Mini App is off
+    admin_panel_url: str = "https://admin.repass.uz"  # the admins' panel: /panel in the bot gives a code to sign in
     webapp_host: str = "127.0.0.1"
     webapp_port: int = 8080
     promo_commission_percent: int = 30  # for a promo code
@@ -174,6 +175,7 @@ def load_config() -> Config:
         welcome_image=BASE_DIR / "assets" / "repass-description-640x360.png",
         logo=BASE_DIR / "assets" / "repass-logo.png",
         webapp_url=os.getenv("WEBAPP_URL", "").strip(),
+        admin_panel_url=(os.getenv("ADMIN_PANEL_URL", "").strip() or Config.admin_panel_url).rstrip("/"),
         webapp_host=os.getenv("WEBAPP_HOST", "127.0.0.1").strip() or "127.0.0.1",
         webapp_port=int(os.getenv("WEBAPP_PORT", "8080")),
         promo_commission_percent=0,  # nor PROMO_COMMISSION_PERCENT

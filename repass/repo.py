@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import secrets
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -2029,6 +2030,10 @@ class Repo:
             r["payload"] = json.loads(r["payload"])
         return rows
 
+    async def nutrition_changes_pending(self) -> list[dict[str, Any]]:
+        """Freezes and changes of hands that wait for an admin, the oldest first."""
+        return await self._all("SELECT id, order_id FROM nutrition_changes WHERE status='pending' ORDER BY id")
+
     async def nutrition_change(self, change_id: int) -> dict[str, Any] | None:
         row = await self._one("SELECT * FROM nutrition_changes WHERE id=?", (int(change_id),))
         if row:
@@ -2174,6 +2179,28 @@ class Repo:
             total = await self._scalar("SELECT COUNT(*) FROM listings")
             rows = await self._all("SELECT * FROM listings ORDER BY id DESC LIMIT ? OFFSET ?", (limit, offset))
         return rows, total
+
+    async def admin_listings(self, status: str | None, q: str, limit: int, offset: int) -> tuple[list[dict[str, Any]], int]:
+        """For the admins' panel: in this status (None: any), found by number, seller's name, phone or @username."""
+        where, args = ["1=1"], []
+        if status:
+            where.append("l.status=?")
+            args.append(status)
+        if q:
+            esc = lambda t: "%" + re.sub(r"([\\%_])", r"\\\1", t) + "%"  # noqa: E731
+            digits, number = re.sub(r"\D", "", q), q.lstrip("№#")
+            ways = ["l.seller_name LIKE ? ESCAPE '\\'", "u.username LIKE ? ESCAPE '\\'", "u.tg_name LIKE ? ESCAPE '\\'"]
+            args += [esc(q), esc(q.lstrip("@")), esc(q)]
+            if number.isdigit() and len(number) < 16:
+                ways.append("l.id=?")
+                args.append(int(number))
+            if len(digits) >= 4:
+                ways.append("l.seller_phone LIKE ?")
+                args.append(f"%{digits}%")
+            where.append("(" + " OR ".join(ways) + ")")
+        sql = "FROM listings l LEFT JOIN users u ON u.id=l.seller_id WHERE " + " AND ".join(where)
+        total = await self._scalar(f"SELECT COUNT(*) {sql}", tuple(args))
+        return await self._all(f"SELECT l.* {sql} ORDER BY l.id DESC LIMIT ? OFFSET ?", (*args, limit, offset)), total
 
     async def live_listings_by_seller(self, today: date | None = None) -> dict[int, list[int]]:
         """Seller id -> ids of their memberships that buyers see or will see soon (published or in moderation)."""
@@ -2432,6 +2459,10 @@ class Repo:
     async def partner_orders_all(self, partner_id: int) -> list[dict[str, Any]]:
         """Every order of the partner, newest first."""
         return await self._all("SELECT * FROM partner_orders WHERE partner_id=? ORDER BY id DESC", (partner_id,))
+
+    async def partner_orders_every(self) -> list[dict[str, Any]]:
+        """Every kitchen's orders, for the admins."""
+        return await self._all("SELECT * FROM partner_orders ORDER BY id DESC")
 
     async def _partner_pay(self, order_id: int, ref: str, earliest: date) -> dict[str, Any] | None:
         """Inside ``tx()``: the money is in. A start that is already too close moves to ``earliest``. None: not

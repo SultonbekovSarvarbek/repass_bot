@@ -52,6 +52,7 @@ from .. import payme_subscribe
 from ..payme_subscribe import API as SUBSCRIBE_API, API_TEST as SUBSCRIBE_API_TEST, SubscribeError
 from ..price_watch import PriceWatcher
 from . import partner_panel
+from .admin_panel import AdminPanel
 from .partner_panel import PartnerPanel
 from ..money import add_fee, fmt_money, round_k
 from ..ocr import MAX_SCREENSHOTS
@@ -274,6 +275,7 @@ class WebApp:
                                on_refunded=lambda order: partner_msgs.announce_refunded(notifier, system, order))
             for code in cfg.partner_payme}
         self.panel = PartnerPanel(repo, cfg, notifier, system)
+        self.admin = AdminPanel(repo, cfg, bot, notifier, self.prices, system, CTX)
 
     # ------------------------------------------------------------------ plumbing
     def build(self) -> web.Application:
@@ -353,6 +355,10 @@ class WebApp:
         if self.partner_payme:
             r.add_post("/payme/partner/{code}", self.partner_payme_rpc)
         self.panel.routes(r)  # partner.repass.uz's API
+        self.admin.routes(r, {  # admin.repass.uz's
+            "nutrition": self.admin_nutrition, "sportfit": self.admin_sportfit, "sportfit_save": self.admin_sportfit_save,
+            "sportpit": self.admin_sportpit, "sportpit_save": self.admin_sportpit_save, "account": self.admin_partner_account,
+            "account_reset": self.admin_partner_account_reset, "account_delete": self.admin_partner_account_delete})
         return app
 
     @web.middleware

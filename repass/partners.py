@@ -34,6 +34,7 @@ PRICE_MAX = 5_000_000  # сум a day
 COMMENT_MAX = 300
 ADDRESS_MAX = 200
 LEADS_PER_DAY = 5
+SHOWN_KEY = "sportpit_shown"  # the codes already put on show by ``seed``: one the admins turned off stays off
 SEEDED_KEY = "sportpit_seeded"  # the codes already added by ``seed``: a partner the admins removed does not come back
 
 # A partner's offers by the number of days: ``percent`` off (``once`` a person), ``cashback`` in сум (the partner
@@ -41,6 +42,8 @@ SEEDED_KEY = "sportpit_seeded"  # the codes already added by ``seed``: a partner
 BRANDS: dict[str, dict[str, Any]] = {
     "freshbox": {
         "logo": "logo.jpg",
+        "cover": "cover.jpg",  # the kitchen's own photos: the big one, and one dish a program, in the programs' order
+        "dishes": tuple(f"dish{n}.jpg" for n in range(1, 7)),
         "videos": ("balance", "kitchen"),  # static/partners/<code>/<name>.mp4 and .jpg; titles: sp.video.<code>.<name>
         "deals": {2: {"percent": 10, "once": True}, 10: {"cashback": 50_000}, 15: {}, 20: {"gift": 1}},
         "start": {
@@ -177,12 +180,12 @@ def brand(partner: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def media(partner: dict[str, Any]) -> dict[str, Any]:
-    """The logo and the videos, as paths on the server."""
+    """The logo, the photos and the videos, as paths on the server."""
     b = brand(partner)
     if not b:
-        return {"logo": None, "videos": []}
+        return {"logo": None, "cover": None, "dishes": [], "videos": []}
     base = f"/partners/{partner['code']}/"
-    return {"logo": base + b["logo"],
+    return {"logo": base + b["logo"], "cover": base + b["cover"], "dishes": [base + d for d in b["dishes"]],
             "videos": [{"name": v, "src": f"{base}{v}.mp4", "poster": f"{base}{v}.jpg"} for v in b["videos"]]}
 
 
@@ -205,17 +208,22 @@ def order_status(order: dict[str, Any], today: date) -> str:
 
 
 async def seed(repo: Any) -> None:
-    """The partners made in the code are added once, turned off: the admins look, then show them."""
+    """The partners made in the code are added once, on show at once. One added turned off by the first version is put
+    on show once; after that the switch is the admins'."""
     done = await repo.get_setting(SEEDED_KEY) or []
     items = await repo.get_setting(KEY) or []
     for code, b in BRANDS.items():
         if code in done:
             continue
         if not any(p.get("code") == code for p in items):
-            items = clean([*items, {**b["start"], "code": code, "active": False}], await repo.partner_last_id())
+            items = clean([*items, {**b["start"], "code": code, "active": True}], await repo.partner_last_id())
             await repo.set_setting(KEY, items)
         done = [*done, code]
         await repo.set_setting(SEEDED_KEY, done)
+    shown = await repo.get_setting(SHOWN_KEY) or []
+    if set(BRANDS) - set(shown):
+        await repo.set_setting(KEY, [{**p, "active": True} if p.get("code") in BRANDS and p["code"] not in shown else p for p in items])
+        await repo.set_setting(SHOWN_KEY, sorted(BRANDS))
 
 
 def on_show(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
