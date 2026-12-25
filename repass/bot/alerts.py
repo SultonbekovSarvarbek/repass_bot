@@ -8,12 +8,14 @@ from typing import Any
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from ..apple import Push
 from ..clubs import CLUBS
 from ..i18n import CITIES, LEGACY_CITIES
 from ..money import fmt_money
 from .callbacks import AlertCb, CardCb
 from .context import Ctx
-from .notify import Notifier
+from .notify import Notifier, plain
+from .offers import listing_line
 from .ui import app_btn, btn, kb, listing_public
 
 PRICE_PRESETS = (1_000_000, 2_000_000, 3_000_000, 5_000_000)  # сум: the buttons on the price step
@@ -51,9 +53,13 @@ async def announce_listing(notifier: Notifier, ctx: Ctx, listing: dict[str, Any]
         return (u.t(title) + "\n\n" + listing_public(u, listing, lid),
                 kb([_open_btn(u, lid)], [_manage_btn(u)]))
 
+    def push(u: Ctx) -> Push:
+        return Push(plain(u.t(title)), plain(listing_line(u, listing)) + "\n" + u.t("offer.asking", price=fmt_money(listing["price"])),
+                    f"listing:{lid}")
+
     sent = 0
     for user_id in await ctx.repo.claim_alerts(lid):
-        sent += await notifier.user(ctx, user_id, build)
+        sent += await notifier.user(ctx, user_id, build, push)
         await asyncio.sleep(SEND_PAUSE)
     return sent
 

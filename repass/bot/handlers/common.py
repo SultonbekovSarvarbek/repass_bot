@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from urllib.parse import urlsplit
 
 from aiogram import F, Router
 from aiogram.filters import KICKED, ChatMemberUpdatedFilter, Command, CommandObject, CommandStart
@@ -73,7 +74,7 @@ async def send_menu(message: Message, ctx: Ctx, key: str = "menu.hint") -> None:
 
 async def open_link(message: Message, ctx: Ctx, payload: str) -> bool:
     """A link from the site (repass.uz shows the catalog and «Питание» read only): ``l12`` — listing №12,
-    ``food`` / ``food_sport`` — the meal programs or one of them. False when the payload is none of these."""
+    ``food`` / ``food_sport`` — the meal programs or one of them; ``login_…`` — from the iPhone app. False when the payload is none of these."""
     if m := re.fullmatch(r"l(\d{1,9})", payload):
         listing = await ctx.repo.get_listing(int(m[1]))
         sold = ctx.repo.is_sold_shown(listing)
@@ -89,6 +90,17 @@ async def open_link(message: Message, ctx: Ctx, payload: str) -> bool:
         else:  # the chat's own card
             markup = kb([btn(ctx.t("alert.open_btn"), CardCb(id=listing["id"]))])
         await message.answer(head + "\n\n" + listing_public(ctx, listing, listing["id"]), reply_markup=markup)
+        return True
+    if m := re.fullmatch(r"login_([0-9a-f]{24})", payload):  # the iPhone app: a code to sign in with
+        code = await ctx.repo.app_login_code(m[1], ctx.user_id)
+        if code is None:
+            await message.answer(ctx.t("ios.login_old"))
+            return True
+        rows = []
+        if ctx.cfg.webapp_enabled:  # a page of ours that opens the app; the code stays after «#», out of the logs
+            u = urlsplit(ctx.cfg.webapp_url)
+            rows = [[btn(ctx.t("ios.login_btn"), url=f"{u.scheme}://{u.netloc}/app/login#{code}")]]
+        await message.answer(ctx.t("ios.login", code=code), reply_markup=kb(*rows) if rows else None)
         return True
     if payload == "food" or payload.startswith("food_"):
         if not ctx.cfg.webapp_enabled:  # «Питание» is ordered in the Mini App only

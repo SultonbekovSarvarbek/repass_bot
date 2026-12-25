@@ -11,11 +11,12 @@ from typing import Any
 
 from aiogram.types import InlineKeyboardMarkup
 
+from ..apple import Push
 from ..money import fmt_money
 from ..repo import BUYER, DS, SELLER
 from .callbacks import AdmCb, SafeCb
 from .context import Ctx
-from .notify import Notifier
+from .notify import Notifier, plain
 from .offers import listing_line
 from .ui import app_btn, btn, group_rows, kb
 
@@ -75,7 +76,11 @@ async def announce(notifier: Notifier, ctx: Ctx, deal: dict[str, Any], event: st
         def build(c: Ctx, side: str = side):
             text, markup = render(c, deal, listing, side)
             return c.t(f"safe.n.{event}", id=deal["id"]) + "\n\n" + text, markup
-        await notifier.user(ctx, deal[f"{side}_id"], build)
+
+        def push(c: Ctx) -> Push:
+            return Push(plain(c.t(f"safe.n.{event}", id=deal["id"])),
+                        plain(listing_line(c, listing)) + "\n" + plain(c.t("safe.price", **money(deal))), f"deal:{deal['id']}")
+        await notifier.user(ctx, deal[f"{side}_id"], build, push)
     if admins and event != "paid" and event != "done":  # those two are the admins' own buttons
         key = "admin.n.safe_refund" if event == "cancelled" and deal["paid_at"] else f"admin.n.safe_{event}"
         await notifier.admins(ctx, lambda a: (

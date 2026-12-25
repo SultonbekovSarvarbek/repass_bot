@@ -742,6 +742,10 @@ async def test_documents_and_logos_are_public(h, api):
     res = await api.client.get("/terms?lang=uz")
     text = await res.text()
     assert res.status == 200 and "{{" not in text and "сотувчи комиссия тўламайди" in text
+    for lang, title in (("ru", "Политика конфиденциальности"), ("uz", "махфийлик сиёсати")):
+        res = await api.client.get(f"/privacy?lang={lang}")
+        text = await res.text()
+        assert res.status == 200 and title in text and "{{" not in text and f'href="terms?lang={lang}"' in text
     res = await api.client.get("/clubs/ufc.png")
     assert res.status == 200 and res.content_type == "image/png"
     res = await api.client.get("/clubs/1fit.svg")

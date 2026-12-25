@@ -125,6 +125,27 @@ NUTRITION_PAYME_VAT_PERCENT=0
 Вход без пароля: админ из `ADMIN_IDS` пишет боту `/panel` и получает код на 5 минут. Другой адрес панели —
 `ADMIN_PANEL_URL` в `.env`.
 
+## 5д. Приложение для iPhone: вход и push-уведомления
+
+Таблицы `app_logins`, `app_sessions`, `apple_accounts` создаются сами. Нужны две новые библиотеки (`cryptography`,
+`httpx`): `pip install -r requirements.txt`. Без них бот работает, но вход через Apple и push выключены.
+
+Ключ для push и входа через Apple — один на оба:
+1. developer.apple.com → Certificates, Identifiers & Profiles → **Keys** → «+». Отметить **Apple Push Notifications
+   service (APNs)** и **Sign in with Apple** (Configure → приложение `uz.repass.app`). Скачать файл `.p8`: его дают
+   скачать один раз.
+2. Положить файл на сервер рядом с `.env` и закрыть от других: `chmod 600 AuthKey_XXXX.p8`. Файл должен принадлежать
+   пользователю, от которого запущен бот.
+3. В `.env`:
+
+```
+APPLE_TEAM_ID=...                    # 10 знаков, developer.apple.com → Membership
+APPLE_KEY_ID=...                     # 10 знаков, на странице ключа
+APPLE_KEY_FILE=/полный/путь/AuthKey_XXXX.p8
+```
+
+Проверка после перезапуска: `https://app.repass.uz/app/login` открывает страницу с кнопкой «Вернуться в приложение».
+
 ## 6. Перезапустить бота
 
 Как бот запущен у вас, так и перезапустите, например:

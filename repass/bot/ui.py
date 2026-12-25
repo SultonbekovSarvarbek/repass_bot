@@ -18,7 +18,7 @@ from ..clubs import club_name, is_fit
 from ..i18n import LANGS
 from ..money import add_fee, advised_own, fmt_money, round_k
 from ..pricing import Advice, advise
-from ..repo import LS, TZ, Repo, today_local
+from ..repo import LS, TZ, Repo, no_telegram, today_local
 from ..usage import remaining, span, with_bonus
 from .callbacks import NOOP, LangCb
 from .context import Ctx
@@ -211,6 +211,11 @@ def advice_text(ctx: Ctx, a: Advice, percent: int | None = None) -> str:
     if percent is not None:
         text += ctx.t("advice.top_note", own=fmt_money(own), shown=fmt_money(shown), percent=percent)
     return text + ctx.t("advice.own")  # only a suggestion: any price of the seller's goes
+
+
+def person(user_id: int, name: str) -> str:
+    """The name (already escaped) as a link to the chat; without the link for an account made with Apple."""
+    return f"{name} (iPhone)" if no_telegram(user_id) else f'<a href="tg://user?id={int(user_id)}">{name}</a>'
 
 
 def tg_url(username: str | None) -> str | None:

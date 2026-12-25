@@ -53,11 +53,12 @@ from ..payme_subscribe import API as SUBSCRIBE_API, API_TEST as SUBSCRIBE_API_TE
 from ..price_watch import PriceWatcher
 from . import partner_panel
 from .admin_panel import AdminPanel
+from .app_api import AppApi
 from .partner_panel import PartnerPanel
 from ..money import add_fee, fmt_money, round_k
 from ..ocr import MAX_SCREENSHOTS
 from ..i18n import CITIES, LANGS, LEGACY_CITIES, I18n
-from ..repo import BUYER, DS, LK, LS, OS, SELLER, Repo, RepoError, today_local
+from ..repo import BUYER, DS, LK, LS, OS, SELLER, Repo, RepoError, no_telegram, today_local
 from ..pricing import DISCOUNT_PERCENT, LONG_DISCOUNT_PERCENT, advise
 from ..usage import card_end, remaining, usage
 from ..validators import (
@@ -193,6 +194,9 @@ def offer_view(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], seller:
             view["seller"] = seller_view(listing, seller)
         else:
             view["buyer"] = {"name": (buyer or {}).get("tg_name") or "", "username": (buyer or {}).get("username")}
+            if no_telegram(offer["buyer_id"]):  # an Apple account has no Telegram: the phone they left for the seller
+                view["buyer"] = {"name": (buyer or {}).get("contact_name") or view["buyer"]["name"], "username": None,
+                                 "phone": (buyer or {}).get("contact_phone")}
     return view
 
 
@@ -247,6 +251,8 @@ def own_view(ctx: Ctx, listing: dict[str, Any]) -> dict[str, Any]:
 
 
 class WebApp:
+    CTX = CTX
+
     def __init__(self, repo: Repo, i18n: I18n, cfg: Config, bot: Bot, notifier: Notifier,
                  prices: PriceWatcher | None = None):
         self.repo, self.i18n, self.cfg, self.bot, self.notifier = repo, i18n, cfg, bot, notifier
@@ -275,6 +281,7 @@ class WebApp:
                                on_refunded=lambda order: partner_msgs.announce_refunded(notifier, system, order))
             for code in cfg.partner_payme}
         self.panel = PartnerPanel(repo, cfg, notifier, system)
+        self.app = AppApi(self)
         self.admin = AdminPanel(repo, cfg, bot, notifier, self.prices, system, CTX)
 
     # ------------------------------------------------------------------ plumbing
@@ -291,6 +298,7 @@ class WebApp:
         r.add_static("/food", STATIC_DIR / "nutrition")  # «Питание»: a photo of each program's day, for illustration
         r.add_get("/offer", self.legal)  # opened in the browser: no Telegram login needed
         r.add_get("/terms", self.legal)
+        r.add_get("/privacy", self.legal)  # the App Store asks for its address
         # The landing page (repass.uz) shows the catalog and the meal programs read only, every action in the bot:
         # no login, only what any buyer sees in the list (no contacts, no screenshots, no seller's text)
         r.add_get("/public/catalog", self.public_catalog)
@@ -298,6 +306,7 @@ class WebApp:
         r.add_get("/public/partners", self.public_partners)  # the iPhone app's «Питание»
         r.add_get("/auth/bot", self.auth_bot)  # the website's sign-in: no session yet
         r.add_post("/auth/telegram", self.auth_telegram)
+        self.app.routes(r)  # the iPhone app's sign-in and account
         r.add_get("/api/bootstrap", self.bootstrap)
         r.add_post("/api/lang", self.set_lang)
         r.add_get("/api/catalog", self.catalog)
@@ -392,6 +401,14 @@ class WebApp:
         denied = ApiError(401, "unauthorized", self.i18n.t(None, "app.err.auth"))
         if scheme.lower() == "session" and init_data:
             return await self._web_request(request, handler, init_data, denied)
+        if scheme.lower() == "app" and init_data:  # the iPhone app
+            ctx = await self.app.ctx(request, init_data)
+            if ctx is None:
+                raise denied
+            request[CTX], request[SOURCE] = ctx, "ios"
+            return await handler(request)
+        if request.path.startswith("/api/app/"):  # the app's own: nobody else has a session to end or a phone to name
+            raise denied
         if scheme.lower() != "tma" or not init_data:
             raise denied
         try:
@@ -507,7 +524,7 @@ class WebApp:
 
     # ------------------------------------------------------------------ pages
     async def legal(self, request: web.Request) -> web.Response:
-        """The public offer or the user agreement, with the requisites from the settings."""
+        """The public offer, the user agreement or the privacy policy, with the requisites from the settings."""
         doc = request.path.strip("/")
         lang = request.query.get("lang", "ru")
         lang = lang if lang in LANGS else "ru"
@@ -526,7 +543,7 @@ class WebApp:
             body = body.replace("{{" + key + "}}", html.escape(value) if value else missing)
         # the documents link to each other as «offer» / «terms»: keep the language
         body = body.replace('href="offer"', f'href="offer?lang={lang}"').replace('href="terms"', f'href="terms?lang={lang}"')
-        title = self.i18n.t(lang, "legal.offer" if doc == "offer" else "legal.terms")
+        title = self.i18n.t(lang, f"legal.{doc}")
         return web.Response(text=LEGAL_PAGE.format(lang=lang, title=html.escape(title), body=body),
                             content_type="text/html", headers={"Cache-Control": "no-cache"})
 
@@ -1584,6 +1601,8 @@ class WebApp:
         the offer in the Mini App."""
         ctx = request[CTX]
         price = self._price(ctx, await self._json(request))
+        if no_telegram(ctx.user_id) and not ctx.user.get("contact_phone"):  # how else would the seller reach them
+            raise ApiError(400, "need_phone", ctx.t("ios.err.phone"), "phone")
         try:
             offer = await self.repo.make_offer(int(request.match_info["id"]), ctx.user_id, price)
         except RepoError as e:

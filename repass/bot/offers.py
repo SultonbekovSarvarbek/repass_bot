@@ -13,11 +13,12 @@ from aiogram.types import InlineKeyboardMarkup
 
 from ..clubs import club_name
 from ..money import fmt_money
-from ..repo import BUYER, OS, SELLER
+from ..apple import Push
+from ..repo import BUYER, OS, SELLER, no_telegram
 from .callbacks import AdmCb, BoostCb, OfferCb, SafeCb
 from .context import Ctx
-from .notify import Notifier
-from .ui import app_btn, btn, contacts_block, esc, group_rows, kb, left_text, tg_url
+from .notify import Notifier, plain
+from .ui import app_btn, btn, contacts_block, esc, group_rows, kb, left_text, person, tg_url
 
 ERRORS = ("not_available", "own", "exists", "bad_price", "bad_status", "not_your_turn", "not_found")
 
@@ -54,10 +55,13 @@ def listing_line(ctx: Ctx, listing: dict[str, Any]) -> str:
 
 def buyer_line(ctx: Ctx, offer: dict[str, Any], buyer: dict[str, Any] | None) -> str:
     """«🛒 Покупатель: Алишер @name»: the name opens the chat, also without a username (unless the buyer's
-    privacy settings hide it). Their Telegram only: a buyer gives no phone to offer a price."""
+    privacy settings hide it). Their Telegram only: a buyer gives no phone to offer
+    a price — except from the iPhone app with an Apple account, where there is no Telegram."""
     username = (buyer or {}).get("username")
-    name = esc((buyer or {}).get("tg_name") or ctx.t("offer.buyer_noname"))
-    link = f'<a href="tg://user?id={int(offer["buyer_id"])}">{name}</a>' + (f" @{esc(username)}" if username else "")
+    name = esc((buyer or {}).get("tg_name") or (buyer or {}).get("contact_name") or ctx.t("offer.buyer_noname"))
+    link = person(offer["buyer_id"], name) + (f" @{esc(username)}" if username else "")
+    if no_telegram(offer["buyer_id"]) and (buyer or {}).get("contact_phone"):  # no chat to write to: they gave a phone
+        link += f" · {esc(buyer['contact_phone'])}"
     return ctx.t("offer.buyer", tg=link)
 
 
@@ -146,7 +150,11 @@ async def announce(notifier: Notifier, ctx: Ctx, offer: dict[str, Any], event: s
         def build(c: Ctx, side: str = side, head: str = head):
             text, markup = render(c, offer, listing, side, seller, buyer)
             return c.t(head, id=offer["id"]) + "\n\n" + text, markup
-        await notifier.user(ctx, offer[f"{side}_id"], build)
+
+        def push(c: Ctx, head: str = head) -> Push:
+            price = c.t("offer.agreed_price" if offer["status"] == OS.AGREED else "offer.offered", price=fmt_money(offer["price"]))
+            return Push(plain(c.t(head, id=offer["id"])), plain(listing_line(c, listing)) + "\n" + plain(price), f"offer:{offer['id']}")
+        await notifier.user(ctx, offer[f"{side}_id"], build, push)
     await notifier.admins(ctx, lambda a: admin_note(a, offer, listing, seller, buyer, event, actor),
                           skip=frozenset({offer["seller_id"], offer["buyer_id"]}))
 
@@ -154,7 +162,7 @@ async def announce(notifier: Notifier, ctx: Ctx, offer: dict[str, Any], event: s
 def _who(user_id: int, name: str | None, user: dict[str, Any] | None, phone: str | None) -> str:
     """«Алишер @name · +998…»: the name opens the chat (by id, so it works without a username)."""
     user = user or {}
-    text = f'<a href="tg://user?id={int(user_id)}">{esc(name or user.get("tg_name") or str(user_id))}</a>'
+    text = person(user_id, esc(name or user.get("tg_name") or str(user_id)))
     if user.get("username"):
         text += f" @{esc(user['username'])}"
     return text + (f" · {esc(phone)}" if phone else "")

@@ -17,6 +17,7 @@ from aiogram.types import (
 )
 
 from . import ocr
+from .apple import Apple
 from .config import Config, load_config
 from .i18n import I18n
 from .price_watch import PriceWatcher, next_run
@@ -47,7 +48,7 @@ def create_dispatcher(repo: Repo, i18n: I18n, cfg: Config, bot: Bot) -> Dispatch
     dp.callback_query.outer_middleware(mw)
     dp.pre_checkout_query.outer_middleware(mw)
     dp.my_chat_member.outer_middleware(mw)
-    dp["notifier"] = Notifier(bot)
+    dp["notifier"] = Notifier(bot, Apple(cfg))
     dp["price_watcher"] = PriceWatcher(repo, i18n, cfg, dp["notifier"])
     dp.include_router(build_router())
     return dp
@@ -233,5 +234,6 @@ async def run() -> None:
             watch_task.cancel()
         if web_runner is not None:
             await web_runner.cleanup()
+        await dp["notifier"].apple.close()
         await repo.close()
         await bot.session.close()

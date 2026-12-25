@@ -24,6 +24,11 @@ class Config:
     page_size: int
     welcome_image: Path
     logo: Path
+    # The iPhone app (repass/apple.py): pushes and Sign in with Apple. The key is a .p8 file, never in the repository
+    apple_team_id: str = ""
+    apple_key_id: str = ""
+    apple_key_file: str = ""
+    apple_bundle_id: str = "uz.repass.app"
     webapp_url: str = ""  # public https:// address of the Mini App; empty = Mini App is off
     admin_panel_url: str = "https://admin.repass.uz"  # the admins' panel: /panel in the bot gives a code to sign in
     webapp_host: str = "127.0.0.1"
@@ -174,6 +179,10 @@ def load_config() -> Config:
         page_size=int(os.getenv("PAGE_SIZE", "5")),
         welcome_image=BASE_DIR / "assets" / "repass-description-640x360.png",
         logo=BASE_DIR / "assets" / "repass-logo.png",
+        apple_team_id=os.getenv("APPLE_TEAM_ID", "").strip(),
+        apple_key_id=os.getenv("APPLE_KEY_ID", "").strip(),
+        apple_key_file=os.getenv("APPLE_KEY_FILE", "").strip(),
+        apple_bundle_id=os.getenv("APPLE_BUNDLE_ID", "").strip() or Config.apple_bundle_id,
         webapp_url=os.getenv("WEBAPP_URL", "").strip(),
         admin_panel_url=(os.getenv("ADMIN_PANEL_URL", "").strip() or Config.admin_panel_url).rstrip("/"),
         webapp_host=os.getenv("WEBAPP_HOST", "127.0.0.1").strip() or "127.0.0.1",

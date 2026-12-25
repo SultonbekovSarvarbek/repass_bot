@@ -6,6 +6,8 @@ one payment per listing fee) live in one place and are covered by tests.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import re
 import secrets
@@ -74,6 +76,15 @@ class DS:  # safe deal statuses: the buyer pays the operator, who pays the selle
 
 SELLER, BUYER = "seller", "buyer"  # the two sides of an offer or a deal
 
+# People who signed in to the iPhone app with Apple have no Telegram: their ids start here. Telegram's ids stay below
+# 2^52, and JavaScript still counts exactly up to 2^53, so the two never meet.
+APPLE_ID_BASE = 5_000_000_000_000_000
+
+
+def no_telegram(user_id: int) -> bool:
+    """An account made with Apple: the bot cannot write to it, there is no chat to open."""
+    return user_id >= APPLE_ID_BASE
+
 
 class LK:  # what a listing sells
     MEMBERSHIP = "membership"  # a 1Fit membership, re-registered to the buyer
@@ -105,11 +116,37 @@ CREATE TABLE IF NOT EXISTS users (
     mailing_off   INTEGER NOT NULL DEFAULT 0     -- 1: they pressed «Don't send»
 );
 
+-- The iPhone app. A sign-in through the bot: the app starts it (id in the link, secret kept in the phone), the bot
+-- gives the person a code, the app sends all three back. Lives ten minutes.
+CREATE TABLE IF NOT EXISTS app_logins (
+    id         TEXT PRIMARY KEY,
+    secret     TEXT NOT NULL,              -- SHA-256
+    code       TEXT,                       -- NULL until the person opened the bot
+    user_id    INTEGER,
+    tries      INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+-- A signed-in iPhone, and where its pushes go.
+CREATE TABLE IF NOT EXISTS app_sessions (
+    token      TEXT PRIMARY KEY,           -- SHA-256 of what the phone keeps
+    user_id    INTEGER NOT NULL,
+    lang       TEXT NOT NULL DEFAULT 'ru', -- the app's language: pushes are in it
+    device     TEXT,                       -- the push token; NULL: not allowed
+    sandbox    INTEGER NOT NULL DEFAULT 0, -- 1: a build started from Xcode
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_app_sessions_user ON app_sessions(user_id);
+CREATE TABLE IF NOT EXISTS apple_accounts (
+    sub           TEXT PRIMARY KEY,        -- the person's id at Apple
+    user_id       INTEGER NOT NULL UNIQUE,
+    refresh_token TEXT                     -- only to tell Apple when the account is deleted
+);
+
 -- Who came on which day (Tashkent time), through the bot, the Mini App or the website: one row per person, day and way.
 CREATE TABLE IF NOT EXISTS visits (
     day      TEXT NOT NULL,      -- YYYY-MM-DD
     user_id  INTEGER NOT NULL,
-    source   TEXT NOT NULL,      -- bot | app | web (the website, signed in with Telegram)
+    source   TEXT NOT NULL,      -- bot | app | web (the website, signed in with Telegram) | ios (the iPhone app)
     PRIMARY KEY (day, user_id, source)
 );
 
@@ -753,6 +790,130 @@ class Repo:
                 (name, phone, now_iso(), user_id),
             )
 
+    # --------------------------------------------------------- the iPhone app
+    LOGIN_MINUTES, LOGIN_TRIES, LOGINS_MAX = 10, 5, 5000
+
+    @staticmethod
+    def _sha(text: str) -> str:
+        return hashlib.sha256(text.encode()).hexdigest()
+
+    def _login_limit(self) -> str:
+        return (datetime.now(timezone.utc) - timedelta(minutes=self.LOGIN_MINUTES)).isoformat(timespec="seconds")
+
+    async def app_login_start(self) -> tuple[str, str]:
+        """(id for the bot's link, secret for the phone)."""
+        login, secret = secrets.token_hex(12), secrets.token_urlsafe(32)
+        async with self.tx():
+            await self.db.execute("DELETE FROM app_logins WHERE created_at<?", (self._login_limit(),))
+            if await self._scalar("SELECT COUNT(*) FROM app_logins") >= self.LOGINS_MAX:
+                raise RepoError("busy")
+            await self.db.execute("INSERT INTO app_logins(id, secret, created_at) VALUES (?,?,?)",
+                                  (login, self._sha(secret), now_iso()))
+        return login, secret
+
+    async def app_login_code(self, login: str, user_id: int) -> str | None:
+        """The person opened the bot by the app's link: the code to type in the app. None: an old link, or one
+        somebody else has already opened."""
+        async with self.tx():
+            row = await self._one("SELECT * FROM app_logins WHERE id=? AND created_at>=?", (login, self._login_limit()))
+            if row is None or row["user_id"] not in (None, user_id):
+                return None
+            code = row["code"] or f"{secrets.randbelow(1_000_000):06d}"
+            await self.db.execute("UPDATE app_logins SET code=?, user_id=? WHERE id=?", (code, user_id, login))
+            return code
+
+    async def app_login_finish(self, login: str, secret: str, code: str) -> int | None:
+        """The user's id when everything fits; the sign-in is used up. Five wrong codes end it."""
+        async with self.tx():
+            row = await self._one("SELECT * FROM app_logins WHERE id=? AND created_at>=?", (login, self._login_limit()))
+            if row is None or row["code"] is None or not hmac.compare_digest(row["secret"], self._sha(secret)):
+                return None
+            if hmac.compare_digest(row["code"].encode(), code.encode()):
+                await self.db.execute("DELETE FROM app_logins WHERE id=?", (login,))
+                return row["user_id"]
+            if row["tries"] + 1 >= self.LOGIN_TRIES:
+                await self.db.execute("DELETE FROM app_logins WHERE id=?", (login,))
+            else:
+                await self.db.execute("UPDATE app_logins SET tries=tries+1 WHERE id=?", (login,))
+            return None
+
+    async def apple_user(self, sub: str, name: str | None, lang: str) -> int:
+        """The account of a person at Apple, made on their first sign-in."""
+        async with self.tx():
+            uid = await self._scalar("SELECT user_id FROM apple_accounts WHERE sub=?", (sub,))
+            if uid is None:
+                uid = max(await self._scalar("SELECT MAX(id) FROM users") or 0, APPLE_ID_BASE) + 1
+                ts = now_iso()
+                await self.db.execute("INSERT INTO users(id, lang, tg_name, created_at, updated_at, mailing_off)"
+                                      " VALUES (?,?,?,?,?,1)", (uid, lang, name, ts, ts))
+                await self.db.execute("INSERT INTO apple_accounts(sub, user_id) VALUES (?,?)", (sub, uid))
+            return uid
+
+    async def set_apple_refresh(self, user_id: int, token: str) -> None:
+        async with self.tx():
+            await self.db.execute("UPDATE apple_accounts SET refresh_token=? WHERE user_id=?", (token, user_id))
+
+    async def apple_refresh(self, user_id: int) -> str | None:
+        return await self._scalar("SELECT refresh_token FROM apple_accounts WHERE user_id=?", (user_id,))
+
+    async def app_session_new(self, user_id: int, lang: str) -> str:
+        token = secrets.token_urlsafe(32)
+        async with self.tx():
+            await self.db.execute("INSERT INTO app_sessions(token, user_id, lang, created_at) VALUES (?,?,?,?)",
+                                  (self._sha(token), user_id, lang, now_iso()))
+        return token
+
+    async def app_session(self, token: str) -> dict[str, Any] | None:
+        return await self._one("SELECT * FROM app_sessions WHERE token=?", (self._sha(token),))
+
+    async def app_session_end(self, token: str) -> None:
+        async with self.tx():
+            await self.db.execute("DELETE FROM app_sessions WHERE token=?", (self._sha(token),))
+
+    async def set_app_device(self, token: str, device: str | None, sandbox: bool, lang: str) -> None:
+        """Where this phone's pushes go. A phone has one owner: whoever signed in on it last."""
+        async with self.tx():
+            if device:
+                await self.db.execute("UPDATE app_sessions SET device=NULL WHERE device=? AND token!=?",
+                                      (device, self._sha(token)))
+            await self.db.execute("UPDATE app_sessions SET device=?, sandbox=?, lang=? WHERE token=?",
+                                  (device, int(sandbox), lang, self._sha(token)))
+
+    async def app_devices(self, user_id: int) -> list[dict[str, Any]]:
+        return await self._all("SELECT DISTINCT device, sandbox, lang FROM app_sessions"
+                               " WHERE user_id=? AND device IS NOT NULL", (user_id,))
+
+    async def drop_app_device(self, device: str) -> None:
+        async with self.tx():
+            await self.db.execute("UPDATE app_sessions SET device=NULL WHERE device=?", (device,))
+
+    async def account_busy(self, user_id: int) -> bool:
+        """A safe deal under way: somebody's money or membership hangs on this account."""
+        return bool(await self._scalar("SELECT COUNT(*) FROM safe_deals WHERE (buyer_id=:u OR seller_id=:u)"
+                                       " AND status IN ('accepted','paid')", {"u": user_id}))
+
+    async def erase_account(self, user_id: int) -> list[int]:
+        """The person asked to delete the account: the profile, contacts, alerts and sign-ins go, the listings leave
+        the catalog without name, phone, text or screenshots. What stays has no name on it: numbers of offers and
+        deals, and the records of payments and orders. Returns the listings that were on sale."""
+        async with self.tx():
+            ts, marks = now_iso(), ",".join("?" * len(LS.LIVE))
+            live = [r["id"] for r in await self._all(
+                f"SELECT id FROM listings WHERE seller_id=? AND deleted_at IS NULL AND status IN ({marks})",
+                (user_id, *LS.LIVE))]
+            await self.db.execute(f"UPDATE listings SET status=? WHERE seller_id=? AND status IN ({marks})",
+                                  (LS.WITHDRAWN, user_id, *LS.LIVE))
+            await self.db.execute("""UPDATE listings SET deleted_at=COALESCE(deleted_at, ?), updated_at=?, seller_name='—',
+                seller_phone='', description='', promo_code=NULL, screenshot_file_id=NULL, screenshots=NULL, ocr=NULL
+                WHERE seller_id=?""", (ts, ts, user_id))
+            await self.db.execute("""UPDATE users SET username=NULL, tg_name=NULL, contact_name=NULL, contact_phone=NULL,
+                mailing_off=1, updated_at=? WHERE id=?""", (ts, user_id))
+            for table in ("alerts", "alert_hits", "app_sessions", "apple_accounts", "app_logins", "screenshot_reads"):
+                await self.db.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
+            for lid in live:
+                await self._log(lid, user_id, "account_deleted")
+            return live
+
     # --------------------------------------------------------------- listings
     async def get_listing(self, listing_id: int) -> dict[str, Any] | None:
         return await self._one("SELECT * FROM listings WHERE id=?", (listing_id,))
@@ -1367,7 +1528,7 @@ class Repo:
         now = now or datetime.now(timezone.utc)
         due = (now - timedelta(days=self.MAILING_EVERY_DAYS) + timedelta(hours=6)).isoformat(timespec="seconds")
         return await self._all("SELECT id, COALESCE(mailed_at, created_at) <= ? AS due FROM users"
-                               " WHERE mailing_off=0 ORDER BY id", (due,))
+                               " WHERE mailing_off=0 AND id<? ORDER BY id", (due, APPLE_ID_BASE))
 
     async def mark_mailed(self, user_id: int) -> None:
         async with self.tx():
@@ -1418,7 +1579,7 @@ class Repo:
             (start, end, desk))
 
     # ------------------------------------------------------------------ offers
-    OFFER_ANSWER_HOURS = 72  # an offer nobody answered for this long is closed
+    OFFER_ANSWER_HOURS = 24  # an offer nobody answered for this long is closed
 
     async def get_offer(self, offer_id: int) -> dict[str, Any] | None:
         return await self._one("SELECT * FROM offers WHERE id=?", (offer_id,))
