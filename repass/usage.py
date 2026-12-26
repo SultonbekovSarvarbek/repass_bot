@@ -1,6 +1,7 @@
 """How much of a membership is already used: «8 of 12 months», shown when the seller gave the start date."""
 from __future__ import annotations
 
+from calendar import monthrange
 from datetime import date, timedelta
 from typing import Any
 
@@ -22,6 +23,12 @@ def card_end(listing: dict[str, Any]) -> str:
     if not bonus:
         return listing["end_date"]
     return (date.fromisoformat(listing["end_date"]) - timedelta(days=bonus)).isoformat()
+
+
+def add_months(day: date, n: int) -> date:
+    """The same day ``n`` months later; the month's last day when it has no such day."""
+    y, m = divmod(day.year * 12 + day.month - 1 + n, 12)
+    return date(y, m + 1, min(day.day, monthrange(y, m + 1)[1]))
 
 
 def remaining(end_iso: str, today: date) -> dict[str, Any]:

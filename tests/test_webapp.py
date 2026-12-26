@@ -3,7 +3,7 @@ import hashlib
 import hmac
 import json
 import time
-from datetime import timedelta
+from datetime import date, timedelta
 from urllib.parse import urlencode
 
 import pytest
@@ -12,6 +12,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from repass.i18n import I18n
 from repass.repo import LS, today_local
+from repass.usage import add_months
 from repass.webapp.server import WebApp, create_webapp
 
 from .harness import Harness, buttons_of, text_of, texts
@@ -316,6 +317,62 @@ async def test_edit_sends_back_to_moderation(h, api):
     assert cat["total"] == 0
 
 
+async def test_short_edit_of_the_time_left_the_freeze_and_the_text(h, api):
+    lid = await publish(h, api, bonus_days=30)
+    await h.repo.touch_user(ADMIN, "boss", "Boss")
+    before = await h.repo.get_listing(lid)
+    _, mine = await api.call("GET", "/api/my", SELLER)
+    left, path = mine["items"][0]["left"], f"/api/listings/{lid}/terms"
+    same = {"left": left, "freeze_days": 0, "description": before["description"]}
+    status, data = await api.call("POST", path, SELLER, same)
+    assert (status, data["error"]) == (400, "same")
+    for bad in (None, {"n": 0, "unit": "m"}, {"n": 37, "unit": "m"}, {"n": True, "unit": "m"}, {"n": 3, "unit": "y"}):
+        status, data = await api.call("POST", path, SELLER, {**same, "left": bad})
+        assert (status, data["field"]) == (400, "left")
+    status, data = await api.call("POST", path, SELLER, {**same, "freeze_days": 400})
+    assert (status, data["field"]) == (400, "freeze_days")
+    status, _ = await api.call("POST", path, STRANGER, same)
+    assert status == 404
+    assert (await h.repo.get_listing(lid))["status"] == LS.APPROVED  # nothing of that touched it
+
+    # the text and the freeze only: the exact last day stays
+    status, _ = await api.call("POST", path, SELLER, {"left": left, "freeze_days": 20, "description": "Новый текст"})
+    assert status == 200
+    now = await h.repo.get_listing(lid)
+    assert (now["status"], now["freeze_days"], now["description"]) == (LS.PENDING, 20, "Новый текст")
+    assert "повторной модерации" in h.texts_to(ADMIN)
+    kept = ("end_date", "bonus_days", "price", "city", "club", "seller_name", "seller_phone", "installment", "fee_on_top")
+    assert [now[k] for k in kept] == [before[k] for k in kept]
+
+    # another number of months is counted from today, the bonus days in it
+    status, _ = await api.call("POST", path, SELLER, {"left": {"n": 5, "unit": "m"}, "freeze_days": 0, "description": ""})
+    assert status == 200
+    now = await h.repo.get_listing(lid)
+    assert now["end_date"] == add_months(today_local(), 5).isoformat() and now["bonus_days"] == 30
+    assert (now["freeze_days"], now["description"], now["price"]) == (0, "", before["price"])
+    _, mine = await api.call("GET", "/api/my", SELLER)
+    assert mine["items"][0]["left"] == {"n": 5, "unit": "m"}
+
+    # fewer days than the bonus: some of them are used already
+    status, _ = await api.call("POST", path, SELLER, {"left": {"n": 10, "unit": "d"}, "freeze_days": 0, "description": ""})
+    now = await h.repo.get_listing(lid)
+    assert status == 200 and now["bonus_days"] == 9
+    assert now["end_date"] == (today_local() + timedelta(days=10)).isoformat()
+
+
+async def test_short_edit_is_not_for_a_sold_one(h, api):
+    lid = await publish(h, api)
+    await api.call("POST", f"/api/listings/{lid}/sold", SELLER)
+    status, data = await api.call("POST", f"/api/listings/{lid}/terms", SELLER,
+                                  {"left": {"n": 5, "unit": "m"}, "freeze_days": 0, "description": ""})
+    assert (status, data["error"]) == (409, "bad_status")
+
+
+def test_add_months_keeps_to_the_month():
+    assert add_months(date(2026, 8, 31), 6) == date(2027, 2, 28)
+    assert add_months(date(2026, 12, 26), 12) == date(2027, 12, 26)
+
+
 async def test_withdraw_and_sold(h, api):
     await h.repo.touch_user(ADMIN, "boss", "Boss")
     lid = await publish(h, api)
@@ -466,7 +523,7 @@ async def test_chat_keeps_only_the_open_app_button(h):
 
 
 async def test_start_date_shows_usage(h, api):
-    from datetime import timedelta
+    from datetime import date, timedelta
 
     from repass.repo import today_local
     start = (today_local() - timedelta(days=165)).isoformat()

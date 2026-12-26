@@ -60,7 +60,7 @@ from ..ocr import MAX_SCREENSHOTS
 from ..i18n import CITIES, LANGS, LEGACY_CITIES, I18n
 from ..repo import BUYER, DS, LK, LS, OS, SELLER, Repo, RepoError, no_telegram, today_local
 from ..pricing import DISCOUNT_PERCENT, LONG_DISCOUNT_PERCENT, advise
-from ..usage import card_end, remaining, usage
+from ..usage import add_months, card_end, remaining, usage
 from ..validators import (
     DESC_MAX,
     MAX_YEARS_AHEAD,
@@ -140,6 +140,9 @@ def seller_view(listing: dict[str, Any], seller: dict[str, Any] | None) -> dict[
     """How buyers reach the seller: the name and phone from the listing, today's Telegram username."""
     return {"name": listing["seller_name"], "phone": listing["seller_phone"],
             "username": (seller or {}).get("username"), "user_id": listing["seller_id"]}
+
+
+LEFT_MAX = {"m": 36, "d": 1000}  # the short edit: how much time left a seller may type
 
 
 def public_view(listing: dict[str, Any], repo: Repo) -> dict[str, Any]:
@@ -230,6 +233,8 @@ def own_view(ctx: Ctx, listing: dict[str, Any]) -> dict[str, Any]:
         "own_price": ctx.repo.split(listing).net,
         "commission": ctx.repo.split(listing).commission,
         "percent": ctx.repo.percent_for(listing["kind"]),
+        # an edit works the price out again (AUTO_PRICE is 1Fit's only); otherwise it stays as it is
+        "price_auto": ctx.cfg.auto_price and listing["kind"] != LK.PROMO and is_fit(listing),
         "installment_on": bool(listing["installment"]),  # their answer, also with too little time left to offer it
         "status": "expired" if expired else status,
         "reject_reason": listing["reject_reason"] if status == LS.REJECTED else None,
@@ -318,6 +323,7 @@ class WebApp:
         r.add_put(r"/api/listings/{id:\d+}", self.update)
         r.add_post(r"/api/listings/{id:\d+}/invoice", self.invoice)
         r.add_post(r"/api/listings/{id:\d+}/boost", self.boost)
+        r.add_post(r"/api/listings/{id:\d+}/terms", self.terms)  # the short edit: time left, freeze days, the text
         r.add_post(r"/api/listings/{id:\d+}/withdraw", self.withdraw)
         r.add_post(r"/api/listings/{id:\d+}/sold", self.sold)
         r.add_post(r"/api/listings/{id:\d+}/delete", self.delete)
@@ -1938,7 +1944,49 @@ class WebApp:
         listing_id = int(request.match_info["id"])
         existing = await self._own(ctx, listing_id)
         await self.prices.refresh()
-        draft = self._draft(ctx, await self._json(request), existing)
+        return await self._save_edit(ctx, listing_id, self._draft(ctx, await self._json(request), existing))
+
+    async def terms(self, request: web.Request) -> web.Response:
+        """The short edit of a membership: ``left`` ({n, unit: "m" | "d"}, the bonus days in it), ``freeze_days``
+        and ``description``. Everything else stays as listed; it is checked again like after the whole form."""
+        ctx = request[CTX]
+        listing_id = int(request.match_info["id"])
+        existing = await self._own(ctx, listing_id)
+        if existing["kind"] == LK.PROMO or existing["status"] not in LS.SELLER_EDITABLE:
+            raise ApiError(409, "bad_status", ctx.t("sell.edit_blocked"))
+        body = await self._json(request)
+        end = self._end_from_left(ctx, body.get("left"), existing["end_date"])
+        # the bonus days are the last ones: with less time left than that, some of them are used already
+        bonus = max(0, min(existing["bonus_days"] or 0, (date.fromisoformat(end) - today_local()).days - 1))
+        await self.prices.refresh()
+        draft = self._draft(ctx, {
+            "city": existing["city"], "club": existing["club"] or FIT, "installment": bool(existing["installment"]),
+            "end_date": (date.fromisoformat(end) - timedelta(days=bonus)).isoformat(), "bonus_days": bonus,
+            "start_date": existing["start_date"], "freeze_days": body.get("freeze_days"),
+            "description": body.get("description"), "price": existing["price"],
+            "price_negotiable": bool(existing["price_negotiable"]),
+            "name": existing["seller_name"], "phone": existing["seller_phone"],
+            "screenshots": ["keep"] if Repo.screenshot_ids(existing) else [],
+        }, existing)
+        if not draft.get("price_auto"):
+            draft["price"] = existing["price"]  # what buyers see now: the commission is in it already
+        if (end, draft["freeze_days"], draft["description"]) == (
+                existing["end_date"], existing["freeze_days"] or 0, existing["description"] or ""):
+            raise ApiError(400, "same", ctx.t("app.terms.same"))  # not taken out of the catalog for nothing
+        return await self._save_edit(ctx, listing_id, draft)
+
+    @staticmethod
+    def _end_from_left(ctx: Ctx, left: Any, end_iso: str) -> str:
+        """«7 months left» as the last day. The number already shown keeps the exact date."""
+        today = today_local()
+        n, unit = (left.get("n"), left.get("unit")) if isinstance(left, dict) else (None, None)
+        if type(n) is not int or unit not in LEFT_MAX or not 1 <= n <= LEFT_MAX[unit]:
+            raise ApiError(400, "bad_left", ctx.t("app.err.left"), "left")
+        if {"n": n, "unit": unit} == remaining(end_iso, today):
+            return end_iso
+        return (add_months(today, n) if unit == "m" else today + timedelta(days=n)).isoformat()
+
+    async def _save_edit(self, ctx: Ctx, listing_id: int, draft: dict[str, Any]) -> web.Response:
         await self._add_reads(ctx, draft)
         try:
             await self.repo.update_listing_by_seller(listing_id, ctx.user_id, ctx.lang, draft)

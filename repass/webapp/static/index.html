@@ -231,6 +231,8 @@ body.locked { position: fixed; left: 0; right: 0; overflow: hidden; }
 /* «договорная» under the sum in a row, where the price is */
 .item .price small.deal { color: var(--text); font-weight: 600; margin-top: 0; }
 .field .seg { margin-top: 8px; background: var(--page); }
+.terms-unit { padding: 0 16px 16px; }
+.terms-unit .seg { background: var(--page); }
 .field[hidden], .card[hidden] { display: none; }
 
 /* detail */
@@ -1056,7 +1058,7 @@ function watchPayment(id) {
         stop(); haptic("success"); S.my = null; S.cat.loaded = false;
         const v = current();  // on this listing's screens: back to the list, where it now waits for moderation
         if ((v.name === "pay" || v.name === "mine") && (v.id === id)) { S.tab = "my"; S.stack = []; }
-        if (v.name !== "sell" && v.name !== "edit") render();  // never redraw a form being filled in
+        if (v.name !== "sell" && v.name !== "edit" && v.name !== "terms") render();  // never redraw a form being filled in
         toast(T("app.my.paid"));
       }
     } catch (e) { /* offline or the listing is gone: the next tick tries again */ } finally { watch.busy = false; }
@@ -3773,6 +3775,66 @@ function editView(view) {
           sellForm(view.draft, afterSubmit)];
 }
 
+// The short edit of a membership: how much time is left, the freeze days, the text. The rest stays as listed.
+function termsView(view) {
+  const l = view.listing;
+  const d = view.draft || (view.draft = { n: l.left.n ? String(l.left.n) : "", unit: l.left.n ? l.left.unit : "m",
+    freeze: l.freeze_days ? String(l.freeze_days) : "", description: l.description || "" });
+  const digits = (key, max, ph) => {
+    const el = h("input", { type: "text", inputMode: "numeric", autocomplete: "off", placeholder: ph, value: d[key] });
+    el.addEventListener("input", () => { el.value = d[key] = el.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, max); });
+    return el;
+  };
+  const left = digits("n", 4, "7"), freeze = digits("freeze", 3, "0"), until = h("div", { class: "hint num" });
+  // the number shown now keeps the exact date; another one is counted from today
+  const endDate = () => {
+    const n = Number(d.n);
+    if (!n || n > (d.unit === "m" ? 36 : 1000)) return "";
+    if (n === l.left.n && d.unit === l.left.unit) return l.end_date;
+    const today = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);  // Tashkent
+    if (d.unit === "d") return addDays(today, n);
+    const [y, m, day] = today.split("-").map(Number);
+    const last = new Date(Date.UTC(y, m - 1 + n + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(y, m - 1 + n, Math.min(day, last))).toISOString().slice(0, 10);
+  };
+  const units = ["m", "d"].map((u) => h("button", { type: "button", onclick: () => { d.unit = u; draw(); } }, T("app.terms.unit_" + u)));
+  const draw = () => {
+    units.forEach((b, i) => b.setAttribute("aria-pressed", String(d.unit === "md"[i])));
+    const end = endDate();
+    until.textContent = end ? T("app.f.date") + ": " + dmy(end) : "";
+  };
+  left.addEventListener("input", draw);
+  const counter = h("span", { class: "counter num" });
+  const desc = h("textarea", { maxLength: B.limits.desc_max, placeholder: T("app.sell.desc_ph"), value: d.description });
+  const count = () => { counter.textContent = desc.value.length + "/" + B.limits.desc_max; };
+  desc.addEventListener("input", () => { d.description = desc.value; count(); });
+  const fields = { left: field(T("app.terms.left"), left, { extra: until }),
+    freeze_days: field("❄️ " + T("app.f.freeze_days"), freeze, { hint: T("app.terms.freeze_hint") }),
+    description: field(T("app.f.desc"), desc, { extra: counter }) };
+  const submit = h("button", { class: "btn", type: "submit" }, T("app.terms.save"));
+  draw(); count();
+  return [h("h1", null, T("app.terms.title")),
+    h("p", { class: "note lead" }, T("app.sell.edit_intro")),
+    h("form", { class: "stack", noValidate: true, onsubmit: (e) => {
+      e.preventDefault();
+      busy(submit, async () => {
+        let res;
+        try {
+          res = await api("POST", "listings/" + l.id + "/terms",
+            { left: { n: Number(d.n), unit: d.unit }, freeze_days: Number(d.freeze), description: d.description });
+        } catch (err) { showFieldError(fields, err); return; }
+        haptic("success");
+        afterSubmit(res.id, res.invoice_url ? "unpaid" : null);
+      });
+    } },
+      // the switch stands outside the label: a tap on the label would press its first button
+      h("div", { class: "card" }, fields.left, h("div", { class: "terms-unit" }, h("div", { class: "seg", role: "group", "aria-label": T("app.terms.left") }, units))),
+      h("div", { class: "card" }, fields.freeze_days),
+      h("div", { class: "card" }, fields.description),
+      l.price_auto ? null : h("p", { class: "note" }, T("app.terms.price", { price: money(l.price) })),
+      submit)];
+}
+
 /* ---------------------------------------------------------------- my listings */
 function myView(view, rev) {
   const head = h("h1", null, T("app.my.title"));
@@ -3914,7 +3976,8 @@ function mineView(view) {
         l.promo_code ? h("div", null, h("span", { class: "k" }, T("app.f.code")), h("span", { class: "v num" }, l.promo_code)) : null,
         l.has_screenshot ? h("div", null, h("span", { class: "k" }, T("app.my.shot_yes"))) : null)] : null,
       h("div", { class: "stack mt-lg" },
-        l.can_edit ? h("button", { class: "btn", type: "button", onclick: () => go({ name: "edit", listing: l }) }, T("app.my.edit")) : null,
+        l.can_edit && !isPromo(l) ? h("button", { class: "btn", type: "button", onclick: () => go({ name: "terms", listing: l }) }, T("app.terms.btn")) : null,
+        l.can_edit ? h("button", { class: isPromo(l) ? "btn" : "btn ghost", type: "button", onclick: () => go({ name: "edit", listing: l }) }, T(isPromo(l) ? "app.my.edit" : "app.terms.all")) : null,
         l.can_sold ? act("app.my.sold", "app.my.sold_q", "sold", "app.my.sold_done") : null,
         l.can_withdraw ? act("app.my.withdraw", "app.my.withdraw_q", "withdraw", "app.my.withdrawn") : null,
         l.can_delete ? del : null,
@@ -3973,7 +4036,7 @@ function moreView() {
 }
 function logout() { setSession(null); S.my = null; S.offers = null; S.deals = null; S.draft = null; S.stack = []; S.tab = "catalog"; login(); }
 
-const VIEWS = { safeinfo: safeinfoView, ncard: ncardView, deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, my: myView, mine: mineView, boost: boostView, pay: payView, more: moreView, alerts: alertsView,
+const VIEWS = { safeinfo: safeinfoView, ncard: ncardView, deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, terms: termsView, my: myView, mine: mineView, boost: boostView, pay: payView, more: moreView, alerts: alertsView,
   nutrition: nutritionView, nprog: nprogView, nlead: nleadView, norders: nordersView, norder: norderView, nfreeze: nfreezeView,
   ntransfer: ntransferView, nstats: nstatsView, nmenu: nmenuView, nfit: nfitView, nfitres: nfitresView, nadmin: nadminView, ndish: ndishView,
   sppartner: sppartnerView, splead: spleadView, poform: poformView, pfreeze: pfreezeView, ptransfer: ptransferView, psell: psellView, psale: psaleView, psbuy: psbuyView, porders: pordersView, porder: porderView, spadmin: spadminView };
