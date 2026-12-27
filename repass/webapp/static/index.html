@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="format-detection" content="telephone=no">
 <meta name="robots" content="noindex">
+<meta name="apple-itunes-app" content="app-id=6851972256">
 <title>Repass</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
@@ -335,6 +336,13 @@ a.btn { text-decoration: none; }
 .titlebar h1 { margin: 0; min-width: 0; }
 .grouplink { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; margin: -6px 0 var(--gap); padding: var(--sp-3) var(--pad-x);
   border: 1px solid var(--line); border-radius: var(--r-md); background: var(--card); color: inherit; font-size: var(--fs-md); text-align: left; }
+/* The iPhone app: Apple's own badge, never redrawn or recoloured */
+.store { display: inline-flex; flex: none; }
+.store img { display: block; height: 40px; width: auto; }
+.store-tile { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 var(--gap); padding: var(--pad-y) var(--pad-x); }
+.store-tile .t { font-weight: 600; }
+.store-tile .s { color: var(--hint); font-size: var(--fs-sm); }
+.login-store { display: flex; justify-content: center; margin-top: 22px; }
 .seg.mini { flex: none; padding: 3px; gap: 2px; }
 .seg.mini button { flex: none; padding: 6px 12px; font-size: var(--fs-sm); }
 /* The tapped language while its texts are on the way: selected at once, a small ring in place of the letters */
@@ -1026,6 +1034,21 @@ function groupLink() {
   return B.group_url ? h("button", { class: "grouplink", type: "button", onclick: openGroup },
     h("span", null, "👥 " + T("app.more.group")), h("span", { "aria-hidden": "true" }, "›")) : null;
 }
+// The iPhone app in the App Store, with Apple's official badge (there is no Uzbek one: English instead).
+const ON_IPHONE = IN_TG ? tg.platform === "ios" : /iPhone|iPod/.test(navigator.userAgent);
+function storeBadge(url, lang, label) {
+  return h("a", { class: "store", href: url, target: "_blank", rel: "noopener", onclick: (e) => {
+    if (!IN_TG) return;
+    e.preventDefault();
+    try { tg.openLink(url); } catch (x) { window.open(url, "_blank"); }
+  } }, h("img", { src: "brand/appstore-" + (lang === "ru" ? "ru" : "en") + ".svg", alt: label, height: 40 }));
+}
+function storeTile() {
+  return B.app_store_url ? h("div", { class: "card store-tile" },
+    h("div", null, h("div", { class: "t" }, T("app.store.title")), h("div", { class: "s" }, T("app.store.sub"))),
+    storeBadge(B.app_store_url, B.lang, T("app.store.btn"))) : null;
+}
+const storeTop = () => (ON_IPHONE ? storeTile() : null);  // the catalog: only where the app can be installed
 function operatorBtn(primary) {
   return h("button", { class: primary ? "btn" : "btn ghost", type: "button", onclick: openOperator }, T("app.operator"));
 }
@@ -1603,14 +1626,14 @@ function catalogView(view, rev) {
   const head = h("div", { class: "titlebar" }, h("h1", null, T("app.catalog.title")), langSwitch());
   if (!c.loaded) {
     load(rev, fetchCatalog(true), render);
-    return [head, nyHi(), filterBar(c), nutrTile(), safeTile(), skeletonRows()];
+    return [head, nyHi(), filterBar(c), nutrTile(), safeTile(), storeTop(), skeletonRows()];
   }
   const filters = filterBar(c);
   // «Tell me when one appears»: opens with the club and the city of the filter.
   const alertBtn = (ghost) => h("button", { class: ghost ? "btn ghost" : "btn", type: "button",
     onclick: () => go({ name: "alerts", club: c.club, city: c.city }) }, "🔔 " + T("app.alerts.btn"));
   if (!c.items.length) {
-    return [head, nyHi(), filters, nutrTile(), safeTile(), poSales(c.food, 3), h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), alertBtn(), operatorBtn())];
+    return [head, nyHi(), filters, nutrTile(), safeTile(), storeTop(), poSales(c.food, 3), h("div", { class: "empty" }, h("p", null, T("app.catalog.empty")), alertBtn(), operatorBtn())];
   }
   const more = c.items.length < c.total
     ? h("button", { class: "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => { await fetchCatalog(false); render(); }) }, T("app.catalog.more"))
@@ -1619,7 +1642,7 @@ function catalogView(view, rev) {
   // The VIP block: paid, above the list whatever the filter.
   const vip = (c.vip || []).length ? h("div", null, h("h2", null, "⭐ " + T("app.catalog.vip")), h("div", { class: "stack mb" },
     c.vip.map((l) => { const row = listingRow(l, () => go({ name: "listing", id: l.id })); row.classList.add("vip"); return row; }))) : null;
-  return [head, nyHi(), filters, nutrTile(), safeTile(), vip, poSales(c.food, 3), (c.food || []).length ? h("h2", null, T("app.catalog.title")) : null, h("div", { class: "stack" }, rows, more, alertBtn(true))];
+  return [head, nyHi(), filters, nutrTile(), safeTile(), storeTop(), vip, poSales(c.food, 3), (c.food || []).length ? h("h2", null, T("app.catalog.title")) : null, h("div", { class: "stack" }, rows, more, alertBtn(true))];
 }
 
 /* ---------------------------------------------------------------- catalog filters */
@@ -4047,6 +4070,7 @@ function moreView() {
   return [
     B.is_admin ? h("button", { class: "btn ghost mb", type: "button", onclick: () => go({ name: "nstats" }) }, T("app.nst.entry")) : null,
     nutrPromo(),
+    storeTile(),
     h("h2", { class: "mt-0" }, T("app.more.how")),
     h("div", { class: "card" }, h("ol", { class: "steps" }, ["1", B.vars.auto_price ? "price" : null, "2", "3", "4", "pay", "5", "6"].filter(Boolean).map((i) => h("li", null, T("app.how." + i))))),
     h("p", { class: "note" }, T("app.how.note1")),
@@ -4092,8 +4116,8 @@ async function login() {
       ? "Кириш учун Telegram орқали киринг: эълонлар бот, илова ва сайтда бир хил."
       : "Войдите через Telegram: объявления те же, что в боте и в приложении."),
     box));
-  let bot;
-  try { bot = (await (await fetch(new URL("auth/bot", document.baseURI))).json()).bot; } catch (e) { bot = null; }
+  let bot, store;
+  try { ({ bot, app_store: store } = await (await fetch(new URL("auth/bot", document.baseURI))).json()); } catch (e) { bot = null; }
   if (!bot) {
     gate(["Нет связи с сервером. Попробуйте ещё раз.", "Сервер билан алоқа йўқ. Қайтадан уриниб кўринг."], true);
     return;
@@ -4123,6 +4147,7 @@ async function login() {
   widget.setAttribute("data-request-access", "write");  // so the bot may write: offers, moderation, alerts
   widget.setAttribute("data-onauth", "onTelegramAuth(user)");
   box.replaceChildren(widget);
+  if (store) box.after(h("div", { class: "login-store" }, storeBadge(store, splashLang(), "App Store")));  // the iPhone app
 }
 /* ---------------------------------------------------------------- New Year */
 // A garland over the page, snow and a greeting on the catalog until the end of 1 January 2027 in Tashkent;

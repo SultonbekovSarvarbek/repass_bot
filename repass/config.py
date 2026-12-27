@@ -48,6 +48,7 @@ class Config:
     # The seller pays once to place a listing (Telegram Payments: Click or Payme). Off without a provider token.
     instagram_url: str = "https://www.instagram.com/2fit_uz/"  # sellers are asked to follow it; empty: not asked
     group_username: str = "repass_group"  # the official Telegram group, shown next to support; empty: not shown
+    app_store_url: str = "https://apps.apple.com/app/repass-zal-abonementlari/id6851972256"  # the iPhone app; empty: not shown
     listing_fee: int = 30000  # сум
     payment_token: str = ""   # provider token from @BotFather → Payments
     # Payme directly (Merchant API): Payme calls POST /payme on our server; fiscal receipts need the IKPU.
@@ -200,6 +201,7 @@ def load_config() -> Config:
         fit_watch_times=os.getenv("FIT_WATCH_TIMES", "").strip() or Config.fit_watch_times,
         instagram_url=os.getenv("INSTAGRAM_URL", Config.instagram_url).strip(),
         group_username=os.getenv("GROUP_USERNAME", Config.group_username).strip().lstrip("@"),
+        app_store_url=os.getenv("APP_STORE_URL", Config.app_store_url).strip(),
         listing_fee=int(os.getenv("LISTING_FEE", "30000") or 0),  # сум, once per listing; 0: free. Promotion is paid apart (boost.py)
         payment_token=os.getenv("PAYMENT_PROVIDER_TOKEN", "").strip(),
         payme_merchant_id=os.getenv("PAYME_MERCHANT_ID", "").strip(),

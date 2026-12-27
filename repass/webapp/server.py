@@ -296,7 +296,7 @@ class WebApp:
         r.add_get("/", self.index)
         r.add_static("/clubs", STATIC_DIR / "clubs")  # the clubs' logos
         r.add_static("/vendor", STATIC_DIR / "vendor")  # Leaflet (the map of the delivery point), served by us
-        r.add_static("/brand", STATIC_DIR / "pay")  # Payme's and Uzum Nasiya's logos
+        r.add_static("/brand", STATIC_DIR / "pay")  # Payme's and Uzum Nasiya's logos, Apple's App Store badge
         # the dishes' pictures: not every system knows the type (aiohttp keeps its own table since 3.10)
         getattr(web_fileresponse, "CONTENT_TYPES", mimetypes).add_type("image/webp", ".webp")
         r.add_static("/partners", STATIC_DIR / "partners")  # the partner kitchens' logos and videos
@@ -486,7 +486,7 @@ class WebApp:
             username = None
         if not username:
             raise ApiError(503, "unavailable", self.i18n.t(None, "app.err.network"))
-        return web.json_response({"bot": username}, headers={"Cache-Control": "no-store"})
+        return web.json_response({"bot": username, "app_store": self.cfg.app_store_url}, headers={"Cache-Control": "no-store"})
 
     async def auth_telegram(self, request: web.Request) -> web.Response:
         tg_user = self.check_login(await self._json(request))
@@ -599,6 +599,7 @@ class WebApp:
             "offers_waiting": await self._waiting(ctx),  # the dot on the «My» tab
             "support_url": self.cfg.support_url,
             "group_url": self.cfg.group_url,  # the official Telegram group; empty: not shown
+            "app_store_url": self.cfg.app_store_url,  # the iPhone app; empty: not shown
             "cities": list(CITIES),
             "is_admin": ctx.user_id in self.cfg.admin_ids,  # the statistics page; the API checks it again
             "sportfit": await self._sportfit_shown(),  # our own programs; hidden: «Питание» is the partners'

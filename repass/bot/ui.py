@@ -64,9 +64,10 @@ def app_btn(ctx: Ctx, text: str, query: str = "") -> InlineKeyboardButton:
 
 
 def open_app_kb(ctx: Ctx) -> InlineKeyboardMarkup:
-    """«Open the app», «Питание» (the app straight on the meal programs), «Turn on notifications» (on the alerts)."""
+    """«Open the app», «Питание» (the app straight on the meal programs), «Turn on notifications» (on the alerts),
+    and the iPhone app in the App Store."""
     return kb([app_btn(ctx, ctx.t("app.open_btn"))], [app_btn(ctx, ctx.t("app.nutr.open_btn"), "nutrition=1")],
-              [app_btn(ctx, ctx.t("alert.enable_btn"), "alerts=1")])
+              [app_btn(ctx, ctx.t("alert.enable_btn"), "alerts=1")], *store_rows(ctx))
 
 
 def main_menu(ctx: Ctx) -> ReplyKeyboardMarkup | ReplyKeyboardRemove:
@@ -107,9 +108,14 @@ def group_rows(ctx: Ctx) -> list[list[InlineKeyboardButton]]:
     return [[btn(ctx.t("support.group_btn"), url=ctx.cfg.group_url)]] if ctx.cfg.group_url else []
 
 
+def store_rows(ctx: Ctx) -> list[list[InlineKeyboardButton]]:
+    """A keyboard row with the iPhone app in the App Store; no rows when there is no link."""
+    return [[btn(ctx.t("ios.store_btn"), url=ctx.cfg.app_store_url)]] if ctx.cfg.app_store_url else []
+
+
 def support_kb(ctx: Ctx) -> InlineKeyboardMarkup:
-    """«Write to support» and, under it, the official Telegram group (when there is one)."""
-    return kb([btn(ctx.t("support.btn"), url=ctx.cfg.support_url)], *group_rows(ctx))
+    """«Write to support» and, under it, the official Telegram group and the iPhone app (when there are any)."""
+    return kb([btn(ctx.t("support.btn"), url=ctx.cfg.support_url)], *group_rows(ctx), *store_rows(ctx))
 
 
 def operator_btn(ctx: Ctx) -> InlineKeyboardButton:
