@@ -6,6 +6,7 @@ from typing import Any
 
 from ..apple import Push
 from ..money import fmt_money
+from ..repo import LS
 from .alerts import announce_listing
 from .callbacks import BoostCb
 from .context import Ctx
@@ -45,6 +46,20 @@ async def tell_fee(notifier: Notifier, ctx: Ctx, listing: dict[str, Any], amount
 async def tell_removed(notifier: Notifier, ctx: Ctx, listing: dict[str, Any]) -> None:
     await notifier.user(ctx, listing["seller_id"], lambda u: (u.t("notify.removed", id=listing["id"]), None),
                         _push("notify.removed", listing))
+
+
+async def tell_relisted(notifier: Notifier, ctx: Ctx, listing: dict[str, Any]) -> None:
+    """Back in the catalog, or (never paid for) back in «My listings», waiting for the fee."""
+    if listing["status"] != LS.APPROVED:
+        await tell_restored(notifier, ctx, listing)
+        return
+    await notifier.user(ctx, listing["seller_id"], lambda u: (u.t("notify.relisted", id=listing["id"]), None),
+                        _push("notify.relisted", listing))
+
+
+async def tell_sold(notifier: Notifier, ctx: Ctx, listing: dict[str, Any]) -> None:
+    await notifier.user(ctx, listing["seller_id"], lambda u: (u.t("notify.sold_by_admin", id=listing["id"]), None),
+                        _push("notify.sold_by_admin", listing))
 
 
 async def tell_restored(notifier: Notifier, ctx: Ctx, listing: dict[str, Any]) -> None:

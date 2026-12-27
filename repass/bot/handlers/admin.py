@@ -366,6 +366,10 @@ async def render_card(ctx: Ctx, listing: dict, back: str = "") -> tuple[str, Inl
     if st == LS.RESERVED and listing["reserved_request_id"]:  # held by a safe deal
         rows.append([btn(ctx.t("admin.safe.open_btn", id=listing["reserved_request_id"]),
                          A("sd", id=listing["reserved_request_id"]))])
+    if Repo.can_admin_sell(listing):
+        rows.append([btn(ctx.t("admin.sold_btn"), A("sold", id=lid))])
+    if Repo.can_relist(listing):
+        rows.append([btn(ctx.t("admin.relist"), A("relist", id=lid))])
     if listing["deleted_at"]:
         rows.append([btn(ctx.t("admin.restore"), A("undel", id=lid))])
     rows.append([btn(ctx.t("admin.back"), A("lst", extra=back or st)), btn(ctx.t("admin.btn.home"), A("home"))])
@@ -656,6 +660,21 @@ async def _listing_action(call: CallbackQuery, ctx: Ctx, state: FSMContext, noti
         await call.answer(ctx.t("admin.removed_ok", id=lid))
         await _show(call, *await render_card(ctx, listing))
         await moderation.tell_removed(notifier, ctx, listing)
+    elif a in ("sold", "relist"):
+        if not (Repo.can_admin_sell(listing) if a == "sold" else Repo.can_relist(listing)):
+            raise RepoError("bad_status")
+        await call.answer()
+        await _show(call, ctx.t(f"admin.confirm_{a}", id=lid), confirm_kb(ctx, A(a + "!", id=lid), A("open", id=lid)))
+    elif a == "sold!":
+        listing = await repo.sold_by_admin(lid, ctx.user_id)
+        await call.answer(ctx.t("admin.sold_ok", id=lid))
+        await _show(call, *await render_card(ctx, listing))
+        await moderation.tell_sold(notifier, ctx, listing)
+    elif a == "relist!":
+        listing = await repo.relist(lid, ctx.user_id)
+        await call.answer(ctx.t("admin.relisted_ok" if listing["status"] == LS.APPROVED else "admin.restored_ok", id=lid))
+        await _show(call, *await render_card(ctx, listing))
+        await moderation.tell_relisted(notifier, ctx, listing)
     elif a == "undel":
         listing = await repo.restore(lid, ctx.user_id)
         await call.answer(ctx.t("admin.restored_ok", id=lid))

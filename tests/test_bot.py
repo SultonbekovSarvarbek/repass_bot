@@ -366,6 +366,15 @@ async def test_my_listings_edit_withdraw(h):
     assert "тикланди" in h.texts_to(SELLER)
     assert (await h.repo.seller_listings(SELLER, 10, 0))[1] == 1
 
+    # the admin puts it back in the catalog, then marks it sold; each asks first
+    await h.click(ADMIN, "ad:relist:1:0:")
+    assert (await h.repo.get_listing(1))["status"] == LS.WITHDRAWN
+    await h.click(ADMIN, "ad:relist!:1:0:")
+    assert (await h.repo.get_listing(1))["status"] == LS.APPROVED and "каталогга қайтарди" in h.texts_to(SELLER)
+    await h.click(ADMIN, "ad:sold:1:0:")
+    await h.click(ADMIN, "ad:sold!:1:0:")
+    assert (await h.repo.get_listing(1))["status"] == LS.SOLD and "сотилган деб белгилади" in h.texts_to(SELLER)
+
 
 async def test_support_and_language_switch(h):
     await choose_lang(h, BUYER, "ru")

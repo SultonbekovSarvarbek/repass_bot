@@ -112,7 +112,7 @@ class AdminPanel:
         r.add_get(at + "/debtors", g(self.debtors))
         r.add_get(at + r"/listings/{id:\d{1,9}}", g(self.listing))
         r.add_get(at + r"/listings/{id:\d{1,9}}/shots/{n:\d}", g(self.shot))
-        r.add_post(at + r"/listings/{id:\d{1,9}}/{action:approve|approve_nodesc|reject|fee|remove|restore}", g(self.listing_action))
+        r.add_post(at + r"/listings/{id:\d{1,9}}/{action:approve|approve_nodesc|reject|fee|remove|sold|relist|restore}", g(self.listing_action))
         r.add_get(at + "/deals", g(self.deals))
         r.add_post(at + r"/deals/{id:\d{1,9}}/{action:paid|done|cancel}", g(self.deal_action))
         r.add_get(at + "/safe-taps", g(self.safe_taps))
@@ -257,6 +257,10 @@ class AdminPanel:
             can.append("fee")
         if x["status"] in LS.ADMIN_REMOVABLE:
             can.append("remove")
+        if Repo.can_admin_sell(x):
+            can.append("sold")
+        if Repo.can_relist(x):
+            can.append("relist")
         if x["deleted_at"]:
             can.append("restore")
         how = (("calls", "звонок"), ("telegram", "Telegram"), ("copies", "скопировал номер"), ("offer_taps", "своя цена"),
@@ -325,6 +329,12 @@ class AdminPanel:
         elif action == "remove":
             x, _ = await self.repo.remove(lid, me)
             await moderation.tell_removed(self.notifier, ctx, x)
+        elif action == "sold":
+            x = await self.repo.sold_by_admin(lid, me)
+            await moderation.tell_sold(self.notifier, ctx, x)
+        elif action == "relist":
+            x = await self.repo.relist(lid, me)
+            await moderation.tell_relisted(self.notifier, ctx, x)
         else:
             x = await self.repo.restore(lid, me)
             await moderation.tell_restored(self.notifier, ctx, x)

@@ -122,6 +122,43 @@ async def test_moderation(h, api):
     assert (await call(api, "GET", "listings/99999"))[0] == 404
 
 
+async def test_sold_and_back_in_the_catalog(h, api):
+    await sign_in(h, api)
+    lid = await pending(h, api)
+    await h.repo.approve(lid, ADMIN)
+    first = (await h.repo.get_listing(lid))["published_at"]
+    seller = (await h.repo.get_listing(lid))["seller_id"]
+    can = lambda x: {"sold", "relist"} & set(x["can"])
+    assert can((await call(api, "GET", f"listings/{lid}"))[1]["listing"]) == {"sold"}
+    assert (await call(api, "POST", f"listings/{lid}/relist"))[0] == 409  # it is on sale
+
+    x = (await call(api, "POST", f"listings/{lid}/sold"))[1]["listing"]
+    assert x["status"] == "sold" and x["sale_reported_at"] and can(x) == {"relist"}
+    assert f"№{lid} как проданное" in "".join(heard(h, seller)) and (await call(api, "POST", f"listings/{lid}/sold"))[0] == 409
+
+    x = (await call(api, "POST", f"listings/{lid}/relist"))[1]["listing"]
+    assert (x["status"], x["sale_reported_at"], x["published_at"]) == ("approved", None, first)
+
+    # deleted by its seller after withdrawing: back in the catalog in one step
+    await h.repo.withdraw_by_seller(lid, seller)
+    await h.repo.delete_by_seller(lid, seller)
+    x = (await call(api, "GET", f"listings/{lid}"))[1]["listing"]
+    assert can(x) == {"relist"} and "restore" in x["can"]
+    x = (await call(api, "POST", f"listings/{lid}/relist"))[1]["listing"]
+    assert (x["status"], x["deleted_at"]) == ("approved", None)
+
+    # never paid for: waits for the fee, not in the catalog
+    await h.repo.remove(lid, ADMIN)
+    await h.repo.db.execute("UPDATE listings SET fee_amount=50000, fee_paid_at=NULL WHERE id=?", (lid,))
+    assert (await call(api, "POST", f"listings/{lid}/relist"))[1]["listing"]["status"] == "unpaid"
+
+    # run out, or sold through a finished safe deal: it cannot come back
+    await h.repo.db.execute("UPDATE listings SET status='removed', fee_amount=0, end_date='2020-01-01' WHERE id=?", (lid,))
+    assert (await call(api, "POST", f"listings/{lid}/relist"))[0] == 409
+    await h.repo.db.execute("UPDATE listings SET status='sold', final_price_confirmed=1, end_date='2099-01-01' WHERE id=?", (lid,))
+    assert (await call(api, "POST", f"listings/{lid}/relist"))[0] == 409
+
+
 async def test_a_reason_reaches_the_seller_as_text(h, api):
     lid = await pending(h, api)
     await sign_in(h, api)

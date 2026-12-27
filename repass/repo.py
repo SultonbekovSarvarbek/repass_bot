@@ -53,6 +53,8 @@ class LS:  # listing statuses
     SELLER_DELETABLE = (REJECTED, WITHDRAWN, REMOVED, SOLD)  # no longer on sale: the seller may hide it for good
     SELLER_SELLABLE = (APPROVED,)  # «Sold»: the seller takes it out of the catalog for good
     ADMIN_REMOVABLE = (PENDING, APPROVED, REJECTED)
+    ADMIN_RELISTABLE = (REJECTED, WITHDRAWN, REMOVED, SOLD)  # off sale: an admin may put it back in the catalog
+    ADMIN_SELLABLE = (PENDING, APPROVED, WITHDRAWN, REMOVED)  # an admin learnt it is sold; a reserved one is its deal's
     LIVE = (UNPAID, PENDING, APPROVED, RESERVED)  # on sale or on its way there: what the one-listing limit counts
 
 
@@ -1188,6 +1190,49 @@ class Repo:
                 raise RepoError("already")
             await self.db.execute("UPDATE listings SET deleted_at=NULL, updated_at=? WHERE id=?", (now_iso(), listing_id))
             await self._log(listing_id, admin_id, "restored")
+            return await self.get_listing(listing_id)
+
+    @classmethod
+    def can_relist(cls, listing: dict[str, Any]) -> bool:
+        """An admin may put it back on sale: it is off sale and has time left. Not after a finished safe deal:
+        the membership is the buyer's by then."""
+        return (listing["status"] in LS.ADMIN_RELISTABLE and not cls.is_expired(listing)
+                and not (listing["status"] == LS.SOLD and listing["final_price_confirmed"]))
+
+    @staticmethod
+    def can_admin_sell(listing: dict[str, Any]) -> bool:
+        return listing["status"] in LS.ADMIN_SELLABLE and not listing["deleted_at"]
+
+    async def relist(self, listing_id: int, admin_id: int) -> dict[str, Any]:
+        """An admin puts a sold, withdrawn, rejected or taken down listing back in the catalog, also one its seller
+        deleted. One whose fee was never paid waits for the fee again. It keeps its place by date: the buyers'
+        alerts are not sent twice."""
+        async with self.tx():
+            listing = await self.get_listing(listing_id)
+            if not listing:
+                raise RepoError("not_found")
+            if not self.can_relist(listing):
+                raise RepoError("bad_status")
+            ts, status = now_iso(), LS.UNPAID if self.fee_due(listing) else LS.APPROVED
+            await self.db.execute(
+                """UPDATE listings SET status=?, deleted_at=NULL, sale_reported_at=NULL, reject_reason=NULL,
+                       published_at=CASE WHEN ?=? THEN COALESCE(published_at, ?) END, updated_at=? WHERE id=?""",
+                (status, status, LS.APPROVED, ts, ts, listing_id))
+            await self._log(listing_id, admin_id, "relisted", was=listing["status"])
+            return await self.get_listing(listing_id)
+
+    async def sold_by_admin(self, listing_id: int, admin_id: int) -> dict[str, Any]:
+        """An admin marks it sold for the seller: a month in the catalog as «Sold», without the contacts."""
+        async with self.tx():
+            listing = await self.get_listing(listing_id)
+            if not listing:
+                raise RepoError("not_found")
+            if not self.can_admin_sell(listing):
+                raise RepoError("bad_status")
+            ts = now_iso()
+            await self.db.execute("UPDATE listings SET status=?, sale_reported_at=?, updated_at=? WHERE id=?",
+                                  (LS.SOLD, ts, ts, listing_id))
+            await self._log(listing_id, admin_id, "sold", by="admin", was=listing["status"])
             return await self.get_listing(listing_id)
 
     async def take_down_blocked(self, seller_id: int) -> list[int]:
