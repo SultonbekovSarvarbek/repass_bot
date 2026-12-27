@@ -2020,7 +2020,7 @@ class Repo:
     async def catalog(self, city: str | None, limit: int, offset: int, today: date | None = None,
                       club: str | None = None, pay: str | None = None) -> tuple[list[dict[str, Any]], int]:
         params: dict[str, Any] = {"st": LS.APPROVED, "today": (today or today_local()).isoformat(),
-                                  "sold": LS.SOLD, "since": self._sold_since(), "now": now_iso()}
+                                  "sold": LS.SOLD, "since": self._sold_since()}
         where = ("((status=:st AND end_date>=:today) OR (status=:sold AND sale_reported_at>=:since AND deleted_at IS NULL))"
                  + self._kind_filter())
         if city:
@@ -2032,18 +2032,21 @@ class Repo:
         if pay in self.PAY_FILTERS:
             where += f" AND installment={1 if pay == 'inst' else 0}"
         total = await self._scalar(
-            f"SELECT COUNT(*) FROM listings WHERE {where}", {k: v for k, v in params.items() if k != "now"})
+            f"SELECT COUNT(*) FROM listings WHERE {where}", params)
         rows = await self._all(
             # The ones in the paid TOP first, then the checked ones (placement paid), then the ones sold lately
             # (buyers see deals happen here: at the very end nobody reached them), then the ordinary ones.
+            # A free one whose raises are paid for stands with the checked ones until a day after its last raise:
+            # among the free ones, below all the sold, nobody would see it raised.
             # On sale: the latest first — a paid raise counts as publishing it again; sold: the latest sale first.
             f"SELECT * FROM listings WHERE {where}"
             " ORDER BY CASE WHEN status=:sold THEN 2 WHEN top_until > :now THEN 0"
-            " WHEN fee_paid_at IS NOT NULL THEN 1 ELSE 3 END,"
+            " WHEN fee_paid_at IS NOT NULL OR bumps_left > 0 OR sort_at > :raised THEN 1 ELSE 3 END,"
             " CASE WHEN status=:sold THEN sale_reported_at END DESC,"
             " MAX(COALESCE(sort_at, ''), COALESCE(published_at, '')) DESC, id DESC"
             " LIMIT :lim OFFSET :off",
-            {**params, "lim": limit, "off": offset},
+            {**params, "lim": limit, "off": offset, "now": now_iso(),
+             "raised": (datetime.now(timezone.utc) - timedelta(hours=boost.BUMP_EVERY_HOURS)).isoformat(timespec="seconds")},
         )
         return rows, total
 

@@ -122,6 +122,7 @@ async def test_a_raise_a_day_puts_the_listing_first_among_the_ordinary(h, api):
     _, _, _ = await h.repo.pay_boost((await h.repo.create_boost(top, SELLER, ["top7"]))["id"], "c-top")
     await h.repo.db.execute("UPDATE listings SET published_at='2026-01-01T00:00:00+00:00' WHERE id=?", (old,))
     await h.repo.db.execute("UPDATE listings SET published_at='2026-06-01T00:00:00+00:00' WHERE id=?", (new,))
+    await h.repo.db.execute("UPDATE listings SET fee_paid_at=published_at")  # all placed for the fee: by date alone
     assert (await catalog_ids(api))[0] == [top, new, old]
 
     order = await h.repo.create_boost(old, SELLER, ["bump7"])
@@ -140,6 +141,27 @@ async def test_a_raise_a_day_puts_the_listing_first_among_the_ordinary(h, api):
         await h.repo.bump_due(now + timedelta(days=day, hours=1))
     listing = await h.repo.get_listing(old)
     assert listing["bumps_left"] == 0 and listing["bump_at"] is None  # seven and no more
+
+
+async def test_a_raise_lifts_a_free_listing_above_the_checked_and_the_sold(h, api):
+    """Placed for free, then «Raise 7 times»: it stood below every sold one, where nobody saw the raise."""
+    free, other, checked, sold = [await publish(h, api) for _ in range(4)]
+    await h.repo.db.execute("UPDATE listings SET fee_amount=30000, fee_paid_at=published_at WHERE id=?", (checked,))
+    await h.repo.mark_sold(sold, SELLER)
+    assert (await catalog_ids(api))[0] == [checked, sold, other, free]
+
+    order = await h.repo.create_boost(free, SELLER, ["bump7"])
+    await h.repo.db.execute("UPDATE listings SET published_at='2026-01-01T00:00:00+00:00'")
+    await h.repo.pay_boost(order["id"], "c-free")
+    ids, cat = await catalog_ids(api)
+    assert ids == [free, checked, sold, other]
+    assert not next(i for i in cat["items"] if i["id"] == free)["verified"]  # the badge is still for the paid placing
+
+    ago = lambda hours: (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
+    await h.repo.db.execute("UPDATE listings SET bumps_left=0, bump_at=NULL, sort_at=? WHERE id=?", (ago(23), free))
+    assert (await catalog_ids(api))[0][0] == free  # the last raise holds for its day
+    await h.repo.db.execute("UPDATE listings SET sort_at=? WHERE id=?", (ago(25), free))
+    assert (await catalog_ids(api))[0] == [checked, sold, free, other]
 
 
 async def test_vip_block_is_shown_whatever_the_filter(h, api):
