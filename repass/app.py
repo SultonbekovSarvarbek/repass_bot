@@ -25,7 +25,7 @@ from .repo import TZ, Repo
 from .storage import SQLiteStorage
 from .bot.alerts import announce_lowered
 from .bot.context import Ctx
-from .bot.offers import announce_swept
+from .bot.offers import announce_reminders, announce_swept
 from .bot.partner_orders import announce_swept as announce_swept_sales
 from .bot.safe import announce_swept as announce_swept_deals
 from .bot.mailing import announce_mailing
@@ -174,6 +174,9 @@ async def sweep_offers(repo: Repo, i18n: I18n, cfg: Config, notifier: Notifier) 
                       + await announce_swept_sales(notifier, system))
             if closed:
                 log.info("closed %d stale offers and deal requests", closed)
+            reminded = await announce_reminders(notifier, system)  # after the closing: only what can still be answered
+            if reminded:
+                log.info("reminded %d people of offers to answer", reminded)
             raised = await repo.bump_due()  # paid raises: a listing goes up once a day
             if raised:
                 log.info("raised %d listings", raised)

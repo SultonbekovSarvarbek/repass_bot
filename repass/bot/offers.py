@@ -20,7 +20,7 @@ from .context import Ctx
 from .notify import Notifier, plain
 from .ui import app_btn, btn, contacts_block, esc, group_rows, kb, left_text, person, tg_url
 
-ERRORS = ("not_available", "own", "exists", "bad_price", "bad_status", "not_your_turn", "not_found")
+ERRORS = ("not_available", "own", "exists", "bad_price", "bad_status", "not_your_turn", "not_found", "reviewing")
 
 
 def error_text(ctx: Ctx, code: str) -> str:
@@ -34,6 +34,11 @@ def state_key(offer: dict[str, Any], side: str) -> str:
     if offer["status"] == OS.AGREED:
         return f"agreed_{side}"
     return offer["status"]  # declined | closed
+
+
+def closed_why(offer: dict[str, Any]) -> str:
+    """Why nobody agreed or said no: ``gone`` — the listing is no longer on sale; else who left it unanswered."""
+    return offer["turn"] if offer["close_reason"] == "timeout" else "gone"
 
 
 def promote(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], side: str) -> bool:
@@ -83,6 +88,17 @@ def fee_lines(ctx: Ctx, listing: dict[str, Any], price: int, side: str) -> list[
     return [""] + lines if lines else []
 
 
+def _seller_silent(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any]) -> bool:
+    return offer["status"] == OS.CLOSED and closed_why(offer) == SELLER and ctx.repo.is_available(listing)
+
+
+def _closed_text(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], side: str) -> str:
+    why = closed_why(offer)
+    if why == "gone" or (why == SELLER and not ctx.repo.is_available(listing)):
+        return ctx.t("offer.closed.gone")
+    return ctx.t(f"offer.closed.{why}_{side}", hours=ctx.repo.OFFER_ANSWER_HOURS)
+
+
 def render(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], side: str,
            seller: dict[str, Any] | None = None, buyer: dict[str, Any] | None = None,
            ) -> tuple[str, InlineKeyboardMarkup | None]:
@@ -94,7 +110,8 @@ def render(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], side: str,
     lines = [ctx.t("offer.title", id=oid), listing_line(ctx, listing), "",
              ctx.t("offer.asking", price=fmt_money(listing["price"])),
              ctx.t("offer.agreed_price" if offer["status"] == OS.AGREED else "offer.offered", price=price),
-             "", ctx.t(f"offer.state.{key}", price=price, operator=ctx.cfg.operator)]
+             "", _closed_text(ctx, offer, listing, side) if offer["status"] == OS.CLOSED
+             else ctx.t(f"offer.state.{key}", price=price, operator=ctx.cfg.operator)]
     if offer["status"] == OS.AGREED:  # the commission of the agreed price, in sums: paid at once or month by month
         lines += fee_lines(ctx, listing, offer["price"], side)
     rows = []
@@ -106,7 +123,9 @@ def render(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], side: str,
         rows = [[btn(ctx.t("offer.btn.withdraw"), OfferCb(a="dec", id=oid))]]
     elif side == BUYER and offer["status"] in (OS.DECLINED, OS.CLOSED) and ctx.repo.is_available(listing):
         rows = [[btn(ctx.t("offer.btn.again"), OfferCb(a="bid", id=listing["id"]))]]  # a no is not the end
-    if offer["status"] in (OS.OPEN, OS.AGREED):  # how to reach the other side, under the answer buttons
+    # the seller let it run out: the buyer may still call, by the contacts every buyer sees on the listing
+    call = side == BUYER and _seller_silent(ctx, offer, listing)
+    if offer["status"] in (OS.OPEN, OS.AGREED) or call:  # how to reach the other side, under the answer buttons
         if side == BUYER:  # the same contacts every buyer sees on the listing
             username = (seller or {}).get("username")
             lines += ["", contacts_block(ctx, listing["seller_name"], listing["seller_phone"], username, listing["seller_id"])]
@@ -173,6 +192,8 @@ def admin_note(ctx: Ctx, offer: dict[str, Any], listing: dict[str, Any], seller:
     """What the admins hear of every step: who did what (the buyer offered, the seller said yes, no or
     named a price), the listing's price and the offered one, and both people to write to."""
     head = f"admin.n.offer_{event}_{actor}" if actor and event != "offered" else f"admin.n.offer_{event}"
+    if event == "closed":  # who did not answer, or that there was nothing left to answer
+        head += f"_{closed_why(offer)}"
     price = fmt_money(offer["price"])
     lines = [ctx.t(head, id=offer["id"]), listing_line(ctx, listing), "",
              ctx.t("offer.asking", price=fmt_money(listing["price"])),
@@ -190,3 +211,30 @@ async def announce_swept(notifier: Notifier, ctx: Ctx) -> int:
     for offer in closed:
         await announce(notifier, ctx, offer, "closed")
     return len(closed)
+
+
+async def announce_reminders(notifier: Notifier, ctx: Ctx) -> int:
+    """The one whose turn it is has not answered for hours: the offer once more, with the buttons to answer. One
+    message a person, however many offers wait for them. The admins do not hear of it."""
+    repo, due = ctx.repo, await ctx.repo.offers_to_remind()
+    for offer in due:
+        side = offer["turn"]
+        listing = await repo.get_listing(offer["listing_id"])
+        seller, buyer = await repo.get_user(offer["seller_id"]), await repo.get_user(offer["buyer_id"])
+
+        def head(c: Ctx, side: str = side) -> str:
+            return c.t(f"offer.n.remind_{side}")
+
+        def build(c: Ctx, offer: dict[str, Any] = offer, listing: dict[str, Any] = listing, side: str = side,
+                  seller: Any = seller, buyer: Any = buyer):
+            text, markup = render(c, offer, listing, side, seller, buyer)
+            note = c.t("offer.remind_left", hours=offer["hours"])
+            if offer["more"]:
+                note += "\n" + c.t("offer.remind_more", n=offer["more"])
+            return f"{head(c)}\n{note}\n\n{text}", markup
+
+        def push(c: Ctx, offer: dict[str, Any] = offer) -> Push:
+            return Push(plain(head(c)), plain(c.t("offer.offered", price=fmt_money(offer["price"]))) + "\n"
+                        + plain(c.t("offer.remind_left", hours=offer["hours"])), f"offer:{offer['id']}")
+        await notifier.user(ctx, offer[f"{side}_id"], build, push)
+    return len(due)

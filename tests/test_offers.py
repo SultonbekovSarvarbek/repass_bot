@@ -2,15 +2,16 @@
 reaches the other side in the chat (with the buttons) and in the Mini App. Everything else is as it was:
 the seller's contacts are on the listing and the two finish the deal themselves."""
 import json
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from repass.bot.context import Ctx
-from repass.bot.offers import announce_swept
+from repass.bot.offers import announce_reminders, announce_swept
 from repass.i18n import I18n
-from repass.repo import LS, OS, Repo, RepoError, today_local
+from repass.repo import LS, OS, TZ, Repo, RepoError, today_local
 from repass.webapp.server import create_webapp
 
 from .harness import Harness, alerts, buttons_of, texts
@@ -103,6 +104,100 @@ async def test_stale_offers_are_closed_and_both_hear(h):
     assert "Предложение цены закрыто" in h.to(BUYER)[-1].text and "Предложение цены закрыто" in h.to(SELLER)[-1].text
     later = datetime.now(timezone.utc) + timedelta(hours=Repo.OFFER_ANSWER_HOURS + 1)
     assert [o["id"] for o in await repo.sweep_offers(later)] == [old["id"]]  # nobody answered in time
+
+
+def at(day, hour, minute=0):
+    return datetime(2026, 3, day, hour, minute, tzinfo=TZ)
+
+
+async def since(h, offer_id, moment):
+    await h.repo.db.execute("UPDATE offers SET updated_at=? WHERE id=?",
+                            (moment.astimezone(timezone.utc).isoformat(timespec="seconds"), offer_id))
+
+
+@pytest.mark.parametrize("made,first,last", [
+    (at(2, 14), at(2, 17), at(3, 10)),    # by day: after 3 hours and 4 hours before the end
+    (at(2, 23), at(3, 9), at(3, 19)),     # made at night: the first one in the morning
+    (at(2, 8), at(2, 11), at(2, 21)),     # it ends at 8 in the morning: the last one the evening before
+    (at(2, 2), at(2, 9), at(2, 21)),
+])
+async def test_the_one_who_answers_is_reminded_twice_and_not_at_night(h, made, first, last):
+    offer = await h.repo.make_offer(await listing(h), BUYER, 1_500_000)
+    await since(h, offer["id"], made)
+    sent, moment = [], made
+    while moment < made + timedelta(hours=24):
+        sent += [moment for _ in await h.repo.offers_to_remind(moment)]
+        moment += timedelta(minutes=15)
+    assert sent == [first, last]
+
+
+async def test_a_reminder_has_the_buttons_and_is_one_a_person(h):
+    lid, now = await listing(h), datetime.now(timezone.utc)
+    low = await h.repo.make_offer(lid, BUYER, 1_500_000)
+    top = await h.repo.make_offer(lid, OTHER, 1_700_000)
+    for o in (low, top):
+        await since(h, o["id"], now - timedelta(hours=4))
+    ctx = Ctx(h.repo, I18n(), h.cfg, {"id": 0, "lang": "ru"})
+    h.repo.QUIET_FROM, h.repo.QUIET_TO = 24, 0  # whatever the hour the tests run at
+    before = len(h.to(SELLER)), len(h.to(ADMIN))
+    assert await announce_reminders(h.dp["notifier"], ctx) == 1
+    last = h.to(SELLER)[-1]
+    assert "Покупатель ждёт вашего ответа" in last.text and "1 700 000" in last.text.replace("\xa0", " ")
+    assert "Ещё ждут вашего ответа: 1" in last.text and has([last], "Согласиться на") and has([last], "Отказать")
+    assert (len(h.to(SELLER)), len(h.to(ADMIN))) == (before[0] + 1, before[1])
+    assert await announce_reminders(h.dp["notifier"], ctx) == 0
+
+    # an answer starts the other side's clock anew
+    await h.repo.counter_offer(top["id"], SELLER, 1_900_000)
+    assert (await h.repo.get_offer(top["id"]))["reminders"] == 0
+    await since(h, top["id"], now - timedelta(hours=4))
+    await announce_reminders(h.dp["notifier"], ctx)
+    assert "Продавец ждёт вашего ответа" in h.to(OTHER)[-1].text
+
+
+async def test_offers_wait_while_the_listing_is_checked_again(h):
+    repo, lid, now = h.repo, await listing(h), datetime.now(timezone.utc)
+    offer = await repo.make_offer(lid, BUYER, 1_500_000)
+    await repo.db.execute("UPDATE listings SET status=? WHERE id=?", (LS.PENDING, lid))
+    assert await repo.sweep_offers(now + timedelta(hours=1)) == []
+    assert await repo.sweep_offers(now + timedelta(hours=40)) == []  # over a day in moderation
+    with pytest.raises(RepoError, match="reviewing"):
+        await repo.accept_offer(offer["id"], SELLER)
+    await repo.approve(lid, ADMIN)
+    assert await repo.sweep_offers(now + timedelta(hours=41)) == []  # 1 hour of the 24 is used
+    assert await repo.sweep_offers(now + timedelta(hours=63)) == []
+    assert [o["close_reason"] for o in await repo.sweep_offers(now + timedelta(hours=65))] == ["timeout"]
+
+    # the price went below the offered one meanwhile: nobody pays above the listing
+    other = await repo.make_offer(lid, BUYER, 1_500_000)
+    await repo.db.execute("UPDATE listings SET price=1200000 WHERE id=?", (lid,))
+    with pytest.raises(RepoError, match="bad_price"):
+        await repo.accept_offer(other["id"], SELLER)
+    assert [o["close_reason"] for o in await repo.sweep_offers()] == ["gone"]
+
+
+async def test_everyone_hears_who_did_not_answer(h):
+    lid = await listing(h)
+    ctx = Ctx(h.repo, I18n(), h.cfg, {"id": 0, "lang": "ru"})
+    ago = datetime.now(timezone.utc) - timedelta(hours=25)
+    silent = await h.repo.make_offer(lid, BUYER, 1_500_000)
+    await since(h, silent["id"], ago)
+    await announce_swept(h.dp["notifier"], ctx)
+    assert "Продавец не ответил" in h.to(BUYER)[-1].text and "998901112233" in re.sub(r"\D", "", h.to(BUYER)[-1].text)
+    assert has([h.to(BUYER)[-1]], "Предложить другую цену") and "Вы не ответили" in h.to(SELLER)[-1].text
+    assert "Продавец не ответил" in h.to(ADMIN)[-1].text
+
+    offer = await h.repo.make_offer(lid, OTHER, 1_500_000)
+    await h.repo.counter_offer(offer["id"], SELLER, 1_800_000)
+    await since(h, offer["id"], ago)
+    await announce_swept(h.dp["notifier"], ctx)
+    assert "Вы не ответили на цену продавца" in h.to(OTHER)[-1].text and "Телефон" not in h.to(OTHER)[-1].text
+    assert "Покупатель не ответил" in h.to(SELLER)[-1].text and "Покупатель не ответил" in h.to(ADMIN)[-1].text
+
+    await h.repo.make_offer(lid, BUYER, 1_500_000)
+    await h.repo.withdraw_by_seller(lid, SELLER)
+    await announce_swept(h.dp["notifier"], ctx)
+    assert "больше не продаётся" in h.to(BUYER)[-1].text and "Объявление снято" in h.to(ADMIN)[-1].text
 
 
 # ------------------------------------------------------------------ the bot
@@ -329,6 +424,13 @@ async def test_the_seller_reads_who_offered_and_a_buyer_only_how_many(h, api):
     await h.repo.decline_offer((await h.repo.open_offer(lid, OTHER))["id"], SELLER)
     _, data = await api.call("GET", f"/api/listings/{lid}/offers", SELLER)
     assert data["items"][-1]["status"] == "declined" and "buyer" not in data["items"][-1]  # after a no: no name, as before
+
+    # a safe deal somebody asked for stands on the same page
+    assert data["deals"] == []
+    await h.repo.accept_offer((await h.repo.open_offer(lid, BUYER))["id"], SELLER)
+    deal = await h.repo.request_deal(lid, BUYER)
+    _, data = await api.call("GET", f"/api/listings/{lid}/offers", SELLER)
+    assert [(d["id"], d["waiting"]) for d in data["deals"]] == [(deal["id"], True)]
 
 
 async def test_admin_sees_who_offered_and_who_only_pressed(h, api):

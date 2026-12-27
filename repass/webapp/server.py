@@ -1604,7 +1604,9 @@ class WebApp:
         return web.json_response({"items": [
             {**offer_view(ctx, o, listing, None, await self.repo.get_user(o["buyer_id"])),
              "own_price": o["status"] != OS.AGREED and o["turn"] == BUYER}
-            for o in await self.repo.buyers_offers(listing["id"])]})
+            for o in await self.repo.buyers_offers(listing["id"])],
+            "deals": [deal_view(ctx, d, listing) for d in await self.repo.user_deals(ctx.user_id)  # requests for a safe deal
+                      if d["listing_id"] == listing["id"] and d["seller_id"] == ctx.user_id]})
 
     async def offer(self, request: web.Request) -> web.Response:
         ctx = request[CTX]

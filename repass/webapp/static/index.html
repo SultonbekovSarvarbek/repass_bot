@@ -1105,11 +1105,11 @@ function setOffer(o, waiting) {
 }
 // The list on the seller's listing; the old one stays on the screen while the new one is on its way.
 async function loadBuyersOffers(view) {
-  view.offersOf = S.offers;
+  view.offersOf = S.offers; view.dealsOf = S.deals;
   try {
-    const items = (await api("GET", "listings/" + view.listing.id + "/offers")).items;
-    const same = JSON.stringify(items) === JSON.stringify(view.offers || []);
-    view.offers = items;
+    const { items, deals } = await api("GET", "listings/" + view.listing.id + "/offers");
+    const same = JSON.stringify([items, deals]) === JSON.stringify([view.offers || [], view.deals || []]);
+    view.offers = items; view.deals = deals;
     if (!same && current() === view) render();
   } catch (e) { /* offline: the page is whole without it, the next change asks again */ }
 }
@@ -1200,8 +1200,11 @@ function offerRow(o) {
     h("div", { class: "price num" }, money(o.price), h("small", null, T("app.sum"))));
 }
 // On the seller's own listing: who offered how much, a line for each buyer, the ones to answer and the highest first.
-function buyersOffers(items) {
-  if (!items || !items.length) return null;
+function buyersOffers(items, deals) {
+  return [deals && deals.length ? [h("h2", null, "🛡 " + T("app.safe.section") + ": " + deals.length), deals.map(dealRow)] : null,
+    items && items.length ? buyersPrices(items) : null];
+}
+function buyersPrices(items) {
   return [h("h2", null, "💬 " + T("app.offer.section") + ": " + items.length),
     items.map((o) => h("button", { class: "card item", type: "button", onclick: () => go({ name: "offer", id: o.id, offer: o }) },
       h("div", { class: "main" },
@@ -3944,7 +3947,7 @@ function boostView(view) {
 
 function mineView(view) {
   const l = view.listing;
-  if (!("offersOf" in view) || view.offersOf !== S.offers) loadBuyersOffers(view);  // on opening, and after an answer
+  if (!("offersOf" in view) || view.offersOf !== S.offers || view.dealsOf !== S.deals) loadBuyersOffers(view);  // on opening, and after an answer
   const update = (data) => {
     view.listing = data.listing;
     if (S.my) S.my = S.my.map((x) => (x.id === data.listing.id ? data.listing : x));
@@ -3985,7 +3988,7 @@ function mineView(view) {
       boostState(l).length ? h("div", { class: "callout" }, h("div", { class: "ttl" }, T("app.boost.on")),
         boostState(l).map((line) => h("div", null, line))) : null,
       l.can_boost ? h("button", { class: "btn", type: "button", onclick: () => go({ name: "boost", id: l.id, listing: l }) }, T("app.boost.btn")) : null,
-      buyersOffers(view.offers),
+      buyersOffers(view.offers, view.deals),
       publicRows(l),
       l.description ? h("div", { class: "card text" }, l.description) : null,
       h("div", { class: "card rows" },

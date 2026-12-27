@@ -311,6 +311,9 @@ CREATE TABLE IF NOT EXISTS offers (
     turn         TEXT NOT NULL,                       -- seller | buyer: who answers while it is open
     status       TEXT NOT NULL,
     closed_by    INTEGER,                             -- who declined it; NULL: the time ran out or the listing went
+    waits_since  TEXT,                                -- the answer's clock when it was stopped for a while; NULL: updated_at
+    paused_at    TEXT,                                -- the listing is being checked again: the clock stands since then
+    reminders    INTEGER NOT NULL DEFAULT 0,          -- how many times the one who answers was reminded
     close_reason TEXT,
     created_at   TEXT NOT NULL,
     updated_at   TEXT NOT NULL
@@ -637,6 +640,11 @@ class Repo:
             await self.db.execute("ALTER TABLE listings ADD COLUMN club TEXT NOT NULL DEFAULT '1fit'")
         if "fee_amount" not in columns:  # listings placed before the fee were free
             await self.db.execute("ALTER TABLE listings ADD COLUMN fee_amount INTEGER")
+        async with self.db.execute("PRAGMA table_info(offers)") as cur:
+            offer_columns = {r["name"] for r in await cur.fetchall()}
+        for column, kind in (("waits_since", "TEXT"), ("paused_at", "TEXT"), ("reminders", "INTEGER NOT NULL DEFAULT 0")):
+            if column not in offer_columns:
+                await self.db.execute(f"ALTER TABLE offers ADD COLUMN {column} {kind}")
         async with self.db.execute("PRAGMA table_info(safe_deals)") as cur:
             if "buyer_fee" not in {r[1] for r in await cur.fetchall()}:  # deals made before the fee were free
                 await self.db.execute("ALTER TABLE safe_deals ADD COLUMN buyer_fee INTEGER NOT NULL DEFAULT 0")
@@ -1736,9 +1744,23 @@ class Repo:
             raise RepoError("not_available")
         return listing
 
+    async def _bargained(self, listing_id: int) -> dict[str, Any]:
+        """The listing of an offer to answer. One that is only being checked again has not gone: they wait."""
+        listing = await self.get_listing(listing_id)
+        if self._reviewed_again(listing):
+            raise RepoError("reviewing")
+        return await self._on_sale(listing_id)
+
+    @classmethod
+    def _reviewed_again(cls, listing: dict[str, Any] | None) -> bool:
+        return (bool(listing) and listing["status"] == LS.PENDING and not listing["deleted_at"]
+                and not cls.is_expired(listing))
+
     async def _set_offer(self, offer: dict[str, Any], actor_id: int | None, action: str, **fields: Any) -> dict[str, Any]:
         sets = ", ".join(f"{k}=?" for k in fields)
-        await self.db.execute(f"UPDATE offers SET {sets}, updated_at=? WHERE id=?", (*fields.values(), now_iso(), offer["id"]))
+        await self.db.execute(  # a new turn, a new clock
+            f"UPDATE offers SET {sets}, updated_at=?, waits_since=NULL, paused_at=NULL, reminders=0 WHERE id=?",
+            (*fields.values(), now_iso(), offer["id"]))
         await self._log(offer["listing_id"], actor_id, action, offer=offer["id"], price=fields.get("price", offer["price"]))
         return await self.get_offer(offer["id"])
 
@@ -1775,7 +1797,8 @@ class Repo:
         finish the deal themselves, and the seller marks it sold."""
         async with self.tx():
             offer, _ = await self._turn(offer_id, user_id)
-            await self._on_sale(offer["listing_id"])
+            if offer["price"] > (await self._bargained(offer["listing_id"]))["price"]:
+                raise RepoError("bad_price")  # the seller has lowered the listing's price since
             return await self._set_offer(offer, user_id, "offer_agreed", status=OS.AGREED)
 
     async def counter_offer(self, offer_id: int, user_id: int, price: int) -> dict[str, Any]:
@@ -1783,7 +1806,7 @@ class Repo:
         on the table again means «agreed»; nobody bargains above the asking price."""
         async with self.tx():
             offer, side = await self._turn(offer_id, user_id)
-            listing = await self._on_sale(offer["listing_id"])
+            listing = await self._bargained(offer["listing_id"])
             if price <= 0 or price > listing["price"]:
                 raise RepoError("bad_price")
             if price == offer["price"]:
@@ -1802,16 +1825,66 @@ class Repo:
 
     async def sweep_offers(self, now: datetime | None = None) -> list[dict[str, Any]]:
         """Run now and then: open offers nobody answered in time, and those on listings no longer on sale,
-        are closed. Returns them, for the messages to both sides."""
-        limit = ((now or datetime.now(timezone.utc)) - timedelta(hours=self.OFFER_ANSWER_HOURS)).isoformat(timespec="seconds")
+        are closed. Returns them, for the messages to both sides. While a listing is checked again after an edit
+        the offers on it stay, and the time to answer stands still."""
+        now = now or datetime.now(timezone.utc)
         closed = []
         async with self.tx():
             for offer in await self._all("SELECT * FROM offers WHERE status=?", (OS.OPEN,)):
-                gone = not self.is_available(await self.get_listing(offer["listing_id"]))
-                if gone or offer["updated_at"] < limit:
+                listing = await self.get_listing(offer["listing_id"])
+                if self._reviewed_again(listing):
+                    if not offer["paused_at"]:
+                        await self.db.execute("UPDATE offers SET paused_at=? WHERE id=?",
+                                              (now.isoformat(timespec="seconds"), offer["id"]))
+                    continue
+                since = self._waits_since(offer)
+                if offer["paused_at"]:
+                    since += now - datetime.fromisoformat(offer["paused_at"])
+                    await self.db.execute("UPDATE offers SET waits_since=?, paused_at=NULL WHERE id=?",
+                                          (since.isoformat(timespec="seconds"), offer["id"]))
+                gone = not self.is_available(listing) or offer["price"] > listing["price"]
+                if gone or since < now - timedelta(hours=self.OFFER_ANSWER_HOURS):
                     closed.append(await self._set_offer(offer, None, "offer_closed", status=OS.CLOSED,
                                                         close_reason="gone" if gone else "timeout"))
         return closed
+
+    @staticmethod
+    def _waits_since(offer: dict[str, Any]) -> datetime:
+        return datetime.fromisoformat(offer["waits_since"] or offer["updated_at"])
+
+    REMIND_AFTER_HOURS = 3       # the first reminder to answer an offer
+    REMIND_LAST_HOURS = 20       # the last one, while there is still time
+    QUIET_FROM, QUIET_TO = 22, 9  # Tashkent: nobody is reminded at night
+
+    @classmethod
+    def _last_reminder_at(cls, since: datetime) -> datetime:
+        """An hour before the quiet hours when it would fall into them: in the morning it may be too late."""
+        at = (since + timedelta(hours=cls.REMIND_LAST_HOURS)).astimezone(TZ)
+        if cls.QUIET_TO <= at.hour < cls.QUIET_FROM:
+            return at
+        day = at if at.hour >= cls.QUIET_FROM else at - timedelta(days=1)
+        return day.replace(hour=cls.QUIET_FROM - 1, minute=0, second=0, microsecond=0)
+
+    async def offers_to_remind(self, now: datetime | None = None) -> list[dict[str, Any]]:
+        """Open offers whose turn is long, marked as reminded: one for each person who has to answer, the highest
+        price, with ``more`` — how many others wait for them — and ``hours`` left to answer it."""
+        now = now or datetime.now(timezone.utc)
+        if not self.QUIET_TO <= now.astimezone(TZ).hour < self.QUIET_FROM:
+            return []
+        due: dict[int, list[dict[str, Any]]] = {}
+        async with self.tx():
+            for offer in await self._all("SELECT * FROM offers WHERE status=? AND paused_at IS NULL AND reminders<2", (OS.OPEN,)):
+                since = self._waits_since(offer)
+                end = since + timedelta(hours=self.OFFER_ANSWER_HOURS)
+                step = (2 if now >= self._last_reminder_at(since)
+                        else 1 if now >= since + timedelta(hours=self.REMIND_AFTER_HOURS) else 0)
+                if step <= offer["reminders"] or now >= end or not self.is_available(await self.get_listing(offer["listing_id"])):
+                    continue
+                await self.db.execute("UPDATE offers SET reminders=? WHERE id=?", (step, offer["id"]))
+                hours = max(1, round((end - now).total_seconds() / 3600))
+                due.setdefault(offer[f"{offer['turn']}_id"], []).append({**offer, "reminders": step, "hours": hours})
+        return [{**max(offers, key=lambda o: o["price"]), "more": await self.offers_waiting(uid) - 1}
+                for uid, offers in due.items()]
 
     # ------------------------------------------------------------- safe deals
     DEAL_ANSWER_HOURS = 72  # a request the seller did not answer for this long is called off
