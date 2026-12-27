@@ -177,7 +177,8 @@ async def test_safe_deal_in_the_chat(h):
     to_seller = h.to(SELLER)[-1]
     assert "Покупатель предлагает безопасную сделку" in to_seller.text
     assert "Комиссия Repass 10%: 200\xa0000 сум · вы получите <b>1\xa0800\xa0000 сум</b>" in to_seller.text
-    assert [b.text for b in buttons_of(to_seller)] == ["✅ Согласен на безопасную сделку", "❌ Отказать", "👥 Официальная группа Repass"]
+    assert [b.text for b in buttons_of(to_seller)] == ["✅ Согласен на безопасную сделку", "❌ Отказать", "👥 Официальная группа Repass",
+                                                     "🍏 Скачать в App Store"]
     assert "Заявка на безопасную сделку №1 по объявлению №1" in h.texts_to(ADMIN)
     assert alerts(await h.click(BUYER, "sd:acc:1")) == ["Это действие уже недоступно — откройте сделку заново."]
     assert alerts(await h.click(OTHER, "sd:acc:1")) == ["Сделка не найдена."]

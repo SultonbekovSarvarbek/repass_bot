@@ -223,13 +223,14 @@ async def test_bargain_in_the_chat(h):
     assert "Объявление №1 · 1Fit · Ташкент" in to_seller.text and "Цена в объявлении: 2\xa0000\xa0000 сум" in to_seller.text
     assert [b.text for b in buttons_of(to_seller)] == [
         "✅ Согласиться на 1\xa0500\xa0000 сум", "💬 Предложить свою цену", "❌ Отказать", "✈️ Написать покупателю в Telegram",
-        "🚀 Поднять в ТОП"]
+        "🚀 Поднять в ТОП", "🍏 Скачать в App Store"]
     # ... and the seller the buyer's Telegram: no phone, the buyer gave none
     assert f'🛒 Покупатель: <a href="tg://user?id={BUYER}">Name{BUYER}</a> @user{BUYER}' in to_seller.text
-    assert buttons_of(to_seller)[-2].url == f"https://t.me/user{BUYER}"
+    assert buttons_of(to_seller)[-3].url == f"https://t.me/user{BUYER}"
     # a buyer is bargaining: the seller is told TOP brings more of them, with the button to the packs
     assert "Хотите больше покупателей?" in to_seller.text
-    assert buttons_of(to_seller)[-1].callback_data == f"bs:menu:{lid}:"
+    assert buttons_of(to_seller)[-2].callback_data == f"bs:menu:{lid}:"
+    assert buttons_of(to_seller)[-1].url == h.cfg.app_store_url and has(sent, "App Store")  # both are offered the iPhone app
     # the admins hear of every step: who offered what, with both people to write to
     note = h.to(ADMIN)[-1]
     assert "Покупатель предложил цену" in note.text and "Предложенная цена: <b>1\xa0500\xa0000 сум</b>" in note.text
@@ -260,8 +261,9 @@ async def test_bargain_in_the_chat(h):
     assert "Покупатель согласился на вашу цену" in to_seller.text and "безопасную сделку через администратора Repass @s_sarvar" in to_seller.text
     # the seller still reads who the buyer is, so either of them may write first
     assert f'🛒 Покупатель: <a href="tg://user?id={BUYER}">Name{BUYER}</a> @user{BUYER}' in to_seller.text
-    # the buyer, the operator and the official group
-    assert [b.url for b in buttons_of(to_seller)] == [f"https://t.me/user{BUYER}", "https://t.me/s_sarvar", "https://t.me/repass_group"]
+    # the buyer, the operator, the official group and the iPhone app
+    assert [b.url for b in buttons_of(to_seller)] == [f"https://t.me/user{BUYER}", "https://t.me/s_sarvar", "https://t.me/repass_group",
+                                                     h.cfg.app_store_url]
     note = h.to(ADMIN)[-1].text
     assert "Покупатель согласился на цену продавца" in note and "Согласованная цена: <b>1\xa0800\xa0000 сум</b>" in note
     assert len(h.to(ADMIN)) == 3  # one message a step
@@ -272,6 +274,17 @@ async def test_bargain_in_the_chat(h):
     assert "Найдено: 1" in texts(await h.send(OTHER, "🏋️ Все абонементы"))
 
 
+async def test_who_has_the_iphone_app_is_not_offered_it(h):
+    lid = await listing(h)
+    token = await h.repo.app_session_new(SELLER, "ru")
+    await h.click(BUYER, f"of:bid:{lid}")
+    assert has(await h.send(BUYER, "1 000 000"), "App Store")
+    assert "Покупатель предложил свою цену" in h.to(SELLER)[-1].text and not has([h.to(SELLER)[-1]], "App Store")
+    assert not has(await h.click(SELLER, "of:open:1"), "App Store")
+    await h.repo.app_session_end(token)  # signed out
+    assert has(await h.click(SELLER, "of:open:1"), "App Store")
+
+
 async def test_seller_says_no_in_the_chat(h):
     lid = await listing(h)
     await h.click(BUYER, f"of:bid:{lid}")
@@ -280,8 +293,9 @@ async def test_seller_says_no_in_the_chat(h):
     assert "Предложение отклонено" in texts(no)
     said = h.to(BUYER)[-1]
     assert "Предложение цены отклонено" in said.text
-    # a no is not the end: the buyer's message has one button — «another price» for the same listing
-    assert [(x.text, x.callback_data) for x in buttons_of(said)] == [("💬 Предложить другую цену", f"of:bid:{lid}")]
+    # a no is not the end: the buyer's message has «another price» for the same listing (and the iPhone app)
+    assert [(x.text, x.callback_data) for x in buttons_of(said)] == [
+        ("💬 Предложить другую цену", f"of:bid:{lid}"), ("🍏 Скачать в App Store", None)]
     assert not has(h.to(SELLER), "Предложить другую цену")                   # the seller is not offered it
     assert "Продавец отказал: нет" in h.to(ADMIN)[-1].text and "1\xa0000\xa0000 сум" in h.to(ADMIN)[-1].text
     await h.click(BUYER, f"of:bid:{lid}")
@@ -336,7 +350,7 @@ async def test_offers_in_the_mini_app(h, api):
     # each side sees how to reach the other from the first price on
     assert o["seller"] == {"name": "Алишер", "phone": "+998901112233", "username": "user1", "user_id": SELLER} and "buyer" not in o
     # the seller hears in the chat, with the buttons, and sees it in the app
-    assert "Покупатель предложил свою цену" in h.to(SELLER)[-1].text and len(buttons_of(h.to(SELLER)[-1])) == 5
+    assert "Покупатель предложил свою цену" in h.to(SELLER)[-1].text and len(buttons_of(h.to(SELLER)[-1])) == 6
     _, boot = await api.call("GET", "/api/bootstrap", SELLER)
     assert boot["offers_waiting"] == 1 and "offer.state.answer_seller" in boot["texts"]
     _, mine = await api.call("GET", "/api/offers", SELLER)

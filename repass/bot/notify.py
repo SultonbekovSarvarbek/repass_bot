@@ -13,6 +13,7 @@ from aiogram.types import InlineKeyboardMarkup
 from ..apple import Apple, Push
 from ..repo import no_telegram
 from .context import Ctx
+from .ui import with_store
 
 log = logging.getLogger(__name__)
 
@@ -47,13 +48,16 @@ class Notifier:
         return sent
 
     async def user(self, ctx: Ctx, user_id: int, build: Builder, push: PushBuilder | None = None) -> bool:
-        """``push``: also sent to the person's iPhones, when they use the app."""
+        """``push``: also sent to the person's iPhones, when they use the app. Those are the news the app shows too
+        (prices, deals, alerts), so in the chat they offer it to whoever does not have it."""
         pushed = await self.phones(ctx, user_id, push) if push else False
         if no_telegram(user_id):
             return pushed
         row = await ctx.repo.get_user(user_id)
         target = ctx.for_lang(row["lang"] if row else None, user_id)
         text, markup = build(target)
+        if push:
+            markup = await with_store(target, markup)
         try:
             await self.bot.send_message(user_id, text, reply_markup=markup)
             return True

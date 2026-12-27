@@ -20,7 +20,7 @@ from ..context import Ctx
 from ..middlewares import Btn
 from ..notify import Notifier
 from ..offers import announce, error_text, render
-from ..ui import btn, kb
+from ..ui import btn, kb, with_store
 
 router = Router(name="offers")
 
@@ -43,8 +43,9 @@ async def _edit(call: CallbackQuery, text: str, markup: InlineKeyboardMarkup | N
 
 async def _card(ctx: Ctx, offer: dict) -> tuple[str, InlineKeyboardMarkup | None]:
     listing = await ctx.repo.get_listing(offer["listing_id"])
-    return render(ctx, offer, listing, ctx.repo.side_of(offer, ctx.user_id),
-                  await ctx.repo.get_user(offer["seller_id"]), await ctx.repo.get_user(offer["buyer_id"]))
+    text, markup = render(ctx, offer, listing, ctx.repo.side_of(offer, ctx.user_id),
+                          await ctx.repo.get_user(offer["seller_id"]), await ctx.repo.get_user(offer["buyer_id"]))
+    return text, await with_store(ctx, markup)
 
 
 async def render_list(ctx: Ctx) -> tuple[str, InlineKeyboardMarkup | None]:

@@ -11,7 +11,7 @@ from ..callbacks import CardCb, OfferCb, SafeCb
 from ..context import Ctx
 from ..notify import Notifier
 from ..safe import announce, error_text, render
-from ..ui import btn, kb
+from ..ui import btn, kb, with_store
 
 router = Router(name="safe")
 
@@ -29,7 +29,8 @@ async def _edit(call: CallbackQuery, text: str, markup: InlineKeyboardMarkup | N
 
 
 async def _card(ctx: Ctx, deal: dict) -> tuple[str, InlineKeyboardMarkup | None]:
-    return render(ctx, deal, await ctx.repo.get_listing(deal["listing_id"]), ctx.repo.side_of(deal, ctx.user_id))
+    text, markup = render(ctx, deal, await ctx.repo.get_listing(deal["listing_id"]), ctx.repo.side_of(deal, ctx.user_id))
+    return text, await with_store(ctx, markup)
 
 
 @router.callback_query(SafeCb.filter())

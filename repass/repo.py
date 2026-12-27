@@ -876,6 +876,10 @@ class Repo:
     async def app_session(self, token: str) -> dict[str, Any] | None:
         return await self._one("SELECT * FROM app_sessions WHERE token=?", (self._sha(token),))
 
+    async def has_app(self, user_id: int) -> bool:
+        """Signed in to the iPhone app on some phone: no need to offer it."""
+        return bool(await self._scalar("SELECT EXISTS(SELECT 1 FROM app_sessions WHERE user_id=?)", (user_id,)))
+
     async def app_session_end(self, token: str) -> None:
         async with self.tx():
             await self.db.execute("DELETE FROM app_sessions WHERE token=?", (self._sha(token),))
