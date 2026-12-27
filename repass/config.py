@@ -48,7 +48,7 @@ class Config:
     # The seller pays once to place a listing (Telegram Payments: Click or Payme). Off without a provider token.
     instagram_url: str = "https://www.instagram.com/2fit_uz/"  # sellers are asked to follow it; empty: not asked
     group_username: str = "repass_group"  # the official Telegram group, shown next to support; empty: not shown
-    app_store_url: str = "https://apps.apple.com/app/repass-zal-abonementlari/id6851972256"  # the iPhone app; empty: not shown
+    app_store_url: str = "https://apps.apple.com/uz/app/repass-zal-abonementlari/id6851972256"  # the iPhone app; empty: not shown
     listing_fee: int = 30000  # сум
     payment_token: str = ""   # provider token from @BotFather → Payments
     # Payme directly (Merchant API): Payme calls POST /payme on our server; fiscal receipts need the IKPU.

@@ -122,7 +122,7 @@ Mifflin–St Jeor с активностью (`repass/sportfit_fit.py`, `POST /ap
 — объявление №12 с кнопкой в мини-апп, `?start=food_sport` — программа «Спорт», `?start=food` — все программы.
 Новый человек сначала выбирает язык, ссылка открывается сразу после. Код — `open_link` в `bot/handlers/common.py`.
 
-**Приложение для iPhone** — [Repass в App Store](https://apps.apple.com/app/repass-zal-abonementlari/id6851972256). Ссылка — `APP_STORE_URL` (пусто — нигде не показывать):
+**Приложение для iPhone** — [Repass в App Store](https://apps.apple.com/uz/app/repass-zal-abonementlari/id6851972256). Ссылка — `APP_STORE_URL` (пусто — нигде не показывать):
 кнопка «Скачать в App Store» под «Открыть приложение» и в «Поддержке» бота, официальный бейдж Apple в мини-аппе («Ещё»,
 на iPhone — и в каталоге) и на странице входа сайта. Бейджи — `static/pay/appstore-*.svg`, менять их вид нельзя.
 Узбекского бейджа у Apple нет, стоит английский. Баннер Safari — `apple-itunes-app` в `index.html`.
