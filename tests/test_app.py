@@ -279,3 +279,35 @@ async def test_no_deleting_in_the_middle_of_a_safe_deal(h, api):
         token = await h.repo.app_session_new(uid, "ru")
         assert (await api.app("POST", "/api/app/delete", token))[0] == 409
     assert (await h.repo.get_user(BUYER))["tg_name"]
+
+
+async def test_selling_in_the_app_is_billed_in_the_chat(h, api):
+    """The form of the app: the same listing as from the bot; the app takes no money, the bill comes to the chat."""
+    from .test_webapp import draft
+    h.cfg.__dict__.update(listing_fee=30_000, payme_merchant_id="m", payme_key="k")
+    token = await h.repo.app_session_new(SELLER, "ru")
+    _, me = await api.app("GET", "/api/app/me", token)
+    assert me["sell"]["fee"] == 30_000 and "tashkent" in me["sell"]["cities"]
+    assert me["sell"]["commission"] == h.repo.commission_percent and me["sell"]["auto_price"] is False
+    before = len(h.to(SELLER))
+    status, data = await api.app("POST", "/api/listings", token, draft(club="ozone", freeze_days=20))
+    assert status == 201 and data == {"id": data["id"], "unpaid": True, "billed": True}  # no link to pay by
+    row = await h.repo.get_listing(data["id"])
+    assert (row["status"], row["club"], row["freeze_days"], row["fee_amount"]) == (LS.UNPAID, "ozone", 20, 30_000)
+    bill, = h.to(SELLER)[before:]
+    assert "30\xa0000 сум" in bill.text and "Payme" in buttons_of(bill)[0].text and buttons_of(bill)[0].url
+    # sent again when it got lost; not for somebody else's listing
+    status, again = await api.app("POST", f"/api/listings/{data['id']}/invoice", token)
+    assert status == 200 and again["billed"] and len(h.to(SELLER)) == before + 2
+    other = await h.repo.app_session_new(OTHER, "ru")
+    assert (await api.app("POST", f"/api/listings/{data['id']}/invoice", other))[0] == 404
+    h.session.blocked.add(SELLER)
+    assert (await api.app("POST", f"/api/listings/{data['id']}/invoice", token))[1]["billed"] is False
+
+
+async def test_an_apple_account_cannot_sell(h, api):
+    from .test_webapp import draft
+    token = await apple_in(h, api)
+    status, data = await api.app("POST", "/api/listings", token, draft())
+    assert status == 409 and data["error"] == "no_telegram" and "Telegram" in data["message"]
+    assert (await api.app("POST", "/api/screenshot", token))[1]["error"] == "no_telegram"

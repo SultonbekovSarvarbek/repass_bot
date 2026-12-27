@@ -36,7 +36,7 @@ from ..boost import BoostError
 from ..bot import boosts
 from ..bot import offers as offer_msgs
 from ..bot import safe as safe_msgs
-from ..bot.payments import announce_awaiting, announce_paid, announce_refunded, bot_link, fee_invoice_link
+from ..bot.payments import announce_awaiting, announce_paid, announce_refunded, bot_link, fee_invoice_link, send_fee_invoice
 from ..bot import nutrition as nutr_msgs
 from ..bot import partner_orders as partner_msgs
 from ..bot.nutrition import MIN_VIEWS, PEOPLE_PAGE, nutrition_lead_note, parse_filter, since_of
@@ -1840,6 +1840,7 @@ class WebApp:
     async def screenshot(self, request: web.Request) -> web.Response:
         """The picture goes to the seller's own chat with the bot; Telegram then stores it for the admin."""
         ctx = request[CTX]
+        self._needs_telegram(ctx)
         bad = ApiError(400, "bad_photo", ctx.t("app.err.photo"), "screenshot")
         if not request.content_type.startswith("multipart/"):
             raise bad
@@ -1877,8 +1878,25 @@ class WebApp:
         await self.repo.save_screenshot_read(file_id, ctx.user_id, read)
         return web.json_response({"file_id": file_id, "sig": self._sign(ctx.user_id, file_id), "read": read})
 
+    @staticmethod
+    def _needs_telegram(ctx: Ctx) -> None:
+        """Selling goes through the chat with the bot (the screenshots, the bill): not for an account made with Apple."""
+        if no_telegram(ctx.user_id):
+            raise ApiError(409, "no_telegram", ctx.t("ios.err.sell_telegram"))
+
+    async def _bill_in_chat(self, ctx: Ctx, listing: dict[str, Any]) -> bool:
+        """The iPhone app takes no money: the bill for placing a listing goes to the seller's chat with the bot.
+        False when it did not get there (the bot is blocked); the listing is saved and the bill can be sent again."""
+        try:
+            await send_fee_invoice(self.bot, ctx, ctx.user_id, listing)
+            return True
+        except TelegramAPIError as e:
+            log.warning("could not send the bill for listing %s: %s", listing["id"], e)
+            return False
+
     async def create(self, request: web.Request) -> web.Response:
         ctx = request[CTX]
+        self._needs_telegram(ctx)
         await self.prices.refresh()
         body = await self._json(request)
         draft = self._draft(ctx, body)
@@ -1897,6 +1915,9 @@ class WebApp:
         if listing["status"] == LS.UNPAID:  # the admins hear about it once it is paid
             if self.cfg.fee_manual:  # ... or now, to confirm the money when the seller pays the operator
                 await announce_awaiting(self.notifier, ctx, listing)
+            if request[SOURCE] == "ios":
+                return web.json_response({"id": listing_id, "unpaid": True, "billed": await self._bill_in_chat(ctx, listing)},
+                                         status=201)
             return web.json_response({"id": listing_id, "invoice_url": await self._invoice_url(ctx, listing)},
                                      status=201)
         await self._notify_admins(ctx, "admin.n.new_listing", listing_id)
@@ -1920,6 +1941,8 @@ class WebApp:
         problem = await self.repo.fee_problem(listing_id, ctx.user_id)
         if problem or not self.cfg.can_take_fee:
             raise ApiError(409, problem or "off", ctx.t(f"pay.err.{problem or 'off'}"))
+        if request[SOURCE] == "ios":
+            return web.json_response({"id": listing_id, "unpaid": True, "billed": await self._bill_in_chat(ctx, listing)})
         if self.cfg.fee_manual:
             return web.json_response({"invoice_url": None, "manual": True})
         url = await self._invoice_url(ctx, listing)

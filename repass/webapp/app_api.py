@@ -19,9 +19,9 @@ from aiohttp import web
 from ..bot import offers as offer_msgs
 from ..bot import safe as safe_msgs
 from ..bot.context import Ctx
-from ..i18n import LANGS
-from ..repo import DS, OS, SELLER, RepoError, no_telegram
-from ..validators import normalize_phone, parse_name
+from ..i18n import CITIES, LANGS
+from ..repo import DS, LK, OS, SELLER, RepoError, no_telegram
+from ..validators import DESC_MAX, normalize_phone, parse_name
 
 log = logging.getLogger(__name__)
 
@@ -133,6 +133,11 @@ class AppApi:
         return web.json_response({
             "id": ctx.user_id, "name": u.get("contact_name") or u.get("tg_name") or "", "phone": u.get("contact_phone") or "",
             "username": u.get("username") or "", "apple": no_telegram(ctx.user_id), "waiting": await self.s._waiting(ctx),
+            # the form to sell in the app; an app from before it does not look here
+            "sell": {"fee": self.cfg.listing_fee if self.cfg.fee_enabled else 0, "shot_required": self.cfg.screenshot_required,
+                     "cities": list(CITIES), "max": self.repo.listings_max, "desc_max": DESC_MAX,
+                     "commission": self.repo.percent_for(LK.MEMBERSHIP), "installment_fee": self.repo.installment_fee,
+                     "auto_price": self.cfg.auto_price},
             "safe_fee": self.cfg.safe_fee, "operator": self.cfg.operator, "support_url": self.cfg.support_url})
 
     async def me(self, request: web.Request) -> web.Response:
