@@ -1103,6 +1103,16 @@ function setOffer(o, waiting) {
   if (S.offers) S.offers = S.offers.some((x) => x.id === o.id) ? S.offers.map((x) => (x.id === o.id ? o : x)) : [o].concat(S.offers);
   if (waiting != null) S.waiting = waiting;
 }
+// The list on the seller's listing; the old one stays on the screen while the new one is on its way.
+async function loadBuyersOffers(view) {
+  view.offersOf = S.offers;
+  try {
+    const items = (await api("GET", "listings/" + view.listing.id + "/offers")).items;
+    const same = JSON.stringify(items) === JSON.stringify(view.offers || []);
+    view.offers = items;
+    if (!same && current() === view) render();
+  } catch (e) { /* offline: the page is whole without it, the next change asks again */ }
+}
 const typing = () => { const el = document.activeElement; return !!el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName); };
 // New offers and answers arrive while the app is open: ask the server now and then, redraw the screens that show them.
 let offersBusy = false;
@@ -1117,6 +1127,7 @@ async function refreshOffers() {
     const v = current();
     if (v.name === "offer") { const o = S.offers.find((x) => x.id === v.id); if (o) v.offer = o; }
     if (v.name === "deal") { const d = S.deals.find((x) => x.id === v.id); if (d) v.deal = d; }
+    if (v.name === "mine") loadBuyersOffers(v);
     if ((v.name === "my" || v.name === "offer" || v.name === "deal") && !typing()) render(); else drawTabs();
   } catch (e) { /* offline: the next tick tries again */ } finally { offersBusy = false; }
 }
@@ -1188,8 +1199,24 @@ function offerRow(o) {
       h("span", { class: "badge" + (o.waiting ? " wait" : "") }, T("offer.status." + o.status))),
     h("div", { class: "price num" }, money(o.price), h("small", null, T("app.sum"))));
 }
+// On the seller's own listing: who offered how much, a line for each buyer, the ones to answer and the highest first.
+function buyersOffers(items) {
+  if (!items || !items.length) return null;
+  return [h("h2", null, "💬 " + T("app.offer.section") + ": " + items.length),
+    items.map((o) => h("button", { class: "card item", type: "button", onclick: () => go({ name: "offer", id: o.id, offer: o }) },
+      h("div", { class: "main" },
+        h("div", { class: "title" }, (o.buyer && o.buyer.name) || T("app.offer.buyer")),
+        o.own_price ? h("div", { class: "sub" }, T("app.offer.own_price")) : null,
+        h("span", { class: "badge" + (o.waiting ? " wait" : "") }, T(o.waiting ? "app.offer.to_answer" : "offer.status." + o.status))),
+      h("div", { class: "price num" }, money(o.price), h("small", null, T("app.sum")))))];
+}
 // Under the seller's contacts on a listing: «Offer my price», or the buyer's own offer once there is one.
+// Of the other buyers only how many of them named a price: never who, never how much.
 function offerBox(view) {
+  const n = view.data.offered;
+  return [offerAsk(view), n ? h("p", { class: "note" }, "💬 " + T(view.data.offer ? "app.offer.others" : "app.offer.count", { n })) : null];
+}
+function offerAsk(view) {
   const l = view.data.listing, mine = view.data.offer;
   if (mine) {
     return [h("div", { class: "callout" }, h("div", { class: "ttl" }, T("app.offer.mine") + ": " + money(mine.price) + " " + T("app.sum")),
@@ -3917,6 +3944,7 @@ function boostView(view) {
 
 function mineView(view) {
   const l = view.listing;
+  if (!("offersOf" in view) || view.offersOf !== S.offers) loadBuyersOffers(view);  // on opening, and after an answer
   const update = (data) => {
     view.listing = data.listing;
     if (S.my) S.my = S.my.map((x) => (x.id === data.listing.id ? data.listing : x));
@@ -3957,6 +3985,7 @@ function mineView(view) {
       boostState(l).length ? h("div", { class: "callout" }, h("div", { class: "ttl" }, T("app.boost.on")),
         boostState(l).map((line) => h("div", null, line))) : null,
       l.can_boost ? h("button", { class: "btn", type: "button", onclick: () => go({ name: "boost", id: l.id, listing: l }) }, T("app.boost.btn")) : null,
+      buyersOffers(view.offers),
       publicRows(l),
       l.description ? h("div", { class: "card text" }, l.description) : null,
       h("div", { class: "card rows" },

@@ -305,6 +305,32 @@ async def test_offers_in_the_mini_app(h, api):
 
 
 # ------------------------------------------------------------------ statistics for the admins
+async def test_the_seller_reads_who_offered_and_a_buyer_only_how_many(h, api):
+    lid = await listing(h)
+    await h.repo.touch_user(4, "user4", "Name4")
+    assert (await api.call("GET", f"/api/listings/{lid}", BUYER))[1]["offered"] == 0
+    old = await h.repo.make_offer(lid, BUYER, 1_000_000)
+    await h.repo.decline_offer(old["id"], SELLER)
+    await h.repo.make_offer(lid, BUYER, 1_500_000)      # the same buyer again: one line, the latest price
+    await h.repo.make_offer(lid, OTHER, 1_700_000)
+    countered = await h.repo.make_offer(lid, 4, 1_200_000)
+    await h.repo.counter_offer(countered["id"], SELLER, 1_900_000)
+
+    status, data = await api.call("GET", f"/api/listings/{lid}/offers", SELLER)
+    assert status == 200
+    assert [(o["buyer"]["name"], o["price"], o["waiting"], o["own_price"]) for o in data["items"]] == [
+        ("Name3", 1_700_000, True, False), ("Name2", 1_500_000, True, False), ("Name4", 1_900_000, False, True)]
+
+    for uid, n in ((BUYER, 2), (ADMIN, 3)):             # the others only, and nothing of who or how much
+        _, page = await api.call("GET", f"/api/listings/{lid}", uid)
+        assert page["offered"] == n and "Name3" not in json.dumps(page) and "1700000" not in json.dumps(page)
+        assert (await api.call("GET", f"/api/listings/{lid}/offers", uid))[0] == 404
+
+    await h.repo.decline_offer((await h.repo.open_offer(lid, OTHER))["id"], SELLER)
+    _, data = await api.call("GET", f"/api/listings/{lid}/offers", SELLER)
+    assert data["items"][-1]["status"] == "declined" and "buyer" not in data["items"][-1]  # after a no: no name, as before
+
+
 async def test_admin_sees_who_offered_and_who_only_pressed(h, api):
     from repass.bot.handlers.admin import render_card, render_contacts, render_offers, render_stats
     lid = await listing(h)

@@ -329,6 +329,7 @@ class WebApp:
         r.add_post(r"/api/listings/{id:\d+}/delete", self.delete)
         r.add_post(r"/api/listings/{id:\d+}/contact", self.contact)
         r.add_post(r"/api/listings/{id:\d+}/offer", self.make_offer)
+        r.add_get(r"/api/listings/{id:\d+}/offers", self.listing_offers)  # the seller's: who offered how much
         r.add_post(r"/api/listings/{id:\d+}/deal", self.request_deal)
         r.add_get(r"/api/deals/{id:\d+}", self.deal)
         r.add_post(r"/api/deals/{id:\d+}/{action:accept|decline|quit}", self.deal_action)
@@ -1517,7 +1518,8 @@ class WebApp:
         return web.json_response({"listing": view, "own": False,
                                   "offer": offer_view(ctx, mine, listing, seller) if mine else None,
                                   "deal": deal_view(ctx, deal, listing) if deal else None,
-                                  "deal_price": await self.repo.deal_price(listing, ctx.user_id)})
+                                  "deal_price": await self.repo.deal_price(listing, ctx.user_id),
+                                  "offered": await self.repo.offered_by_others(listing_id, ctx.user_id)})  # a number only
 
     # ------------------------------------------------------------------ safe deals
     async def _waiting(self, ctx: Ctx) -> int:
@@ -1593,6 +1595,16 @@ class WebApp:
                                     await self.repo.get_user(offer["seller_id"]), await self.repo.get_user(offer["buyer_id"])))
         deals = [deal_view(ctx, d, await self.repo.get_listing(d["listing_id"])) for d in await self.repo.user_deals(ctx.user_id)]
         return web.json_response({"items": items, "deals": deals, "waiting": await self._waiting(ctx)})
+
+    async def listing_offers(self, request: web.Request) -> web.Response:
+        """Who offered how much for the seller's own listing, a line for each buyer. ``own_price``: the price on the
+        table is the seller's answer, not what the buyer offered."""
+        ctx = request[CTX]
+        listing = await self._own(ctx, int(request.match_info["id"]))
+        return web.json_response({"items": [
+            {**offer_view(ctx, o, listing, None, await self.repo.get_user(o["buyer_id"])),
+             "own_price": o["status"] != OS.AGREED and o["turn"] == BUYER}
+            for o in await self.repo.buyers_offers(listing["id"])]})
 
     async def offer(self, request: web.Request) -> web.Response:
         ctx = request[CTX]

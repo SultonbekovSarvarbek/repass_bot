@@ -1674,6 +1674,19 @@ class Repo:
                FROM offers o LEFT JOIN users u ON u.id = o.buyer_id
                WHERE o.listing_id=? ORDER BY o.id DESC LIMIT ?""", (listing_id, limit))
 
+    async def buyers_offers(self, listing_id: int, limit: int = 50) -> list[dict[str, Any]]:
+        """The latest offer of each buyer for this listing, for its seller: the agreed ones, those that wait for the
+        seller, those that wait for the buyer, the ended ones; the highest price first in each."""
+        return await self._all(
+            """SELECT * FROM offers WHERE id IN (SELECT MAX(id) FROM offers WHERE listing_id=? GROUP BY buyer_id)
+               ORDER BY CASE WHEN status='agreed' THEN 0 WHEN status!='open' THEN 3 WHEN turn='seller' THEN 1 ELSE 2 END,
+                        price DESC, id DESC LIMIT ?""", (listing_id, limit))
+
+    async def offered_by_others(self, listing_id: int, user_id: int) -> int:
+        """How many other people named a price for this listing: all that a buyer may know of the rest."""
+        return await self._scalar("SELECT COUNT(DISTINCT buyer_id) FROM offers WHERE listing_id=? AND buyer_id!=?",
+                                  (listing_id, user_id))
+
     async def listing_offer_counts(self, listing_id: int) -> dict[str, int]:
         """offers: prices offered for this listing; agreed: how many ended in an agreed price; taps: how many
         people pressed «Offer my price»."""
