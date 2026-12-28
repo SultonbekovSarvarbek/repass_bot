@@ -137,7 +137,7 @@ class AppApi:
             "sell": {"fee": self.cfg.listing_fee if self.cfg.fee_enabled else 0, "shot_required": self.cfg.screenshot_required,
                      "cities": list(CITIES), "max": self.repo.listings_max, "desc_max": DESC_MAX,
                      "commission": self.repo.percent_for(LK.MEMBERSHIP), "installment_fee": self.repo.installment_fee,
-                     "auto_price": self.cfg.auto_price},
+                     "auto_price": self.cfg.auto_price, "instagram": self.cfg.instagram_url or None},
             "safe_fee": self.cfg.safe_fee, "operator": self.cfg.operator, "support_url": self.cfg.support_url})
 
     async def me(self, request: web.Request) -> web.Response:
