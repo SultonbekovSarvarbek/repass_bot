@@ -4245,7 +4245,7 @@ if (NY) (function () {
   size(); addEventListener('resize', size); requestAnimationFrame(tick);
 })();
 
-// Before the first page: the person's number (once), and on an iPhone the app (once a day, until they sign in to it).
+// Before the first page: the person's number (once), and on an iPhone the app: to download or to open (once a day).
 function onboarding(...rows) {
   document.body.classList.add("gate");
   $view.replaceChildren(h("div", { class: "empty ask" }, logo(true), rows));
@@ -4294,11 +4294,14 @@ async function askPhone() {
   });
 }
 async function askApp() {
-  if (DEVICE !== "ios" || !B.app_store_url || B.has_app) return;
-  const today = new Date().toDateString();
-  try { if (localStorage.getItem("app_asked") === today) return; localStorage.setItem("app_asked", today); } catch (e) { /* storage may be blocked */ }
-  await new Promise((done) => onboarding(h("h1", null, T("app.ask.app_title")), h("p", null, T("app.ask.app_text")),
-    h("div", { class: "login-store" }, storeBadge(B.app_store_url, B.lang, T("app.store.btn"))),
+  if (DEVICE !== "ios" || !B.app_store_url) return;
+  const has = B.has_app, key = has ? "app_opened" : "app_asked", today = new Date().toDateString();  // signed in to it once: opened, not downloaded
+  try { if (localStorage.getItem(key) === today) return; localStorage.setItem(key, today); } catch (e) { /* storage may be blocked */ }
+  const openApp = () => tg.openLink(new URL("app/open?lang=" + B.lang, document.baseURI).href);
+  await new Promise((done) => onboarding(h("h1", null, T(has ? "app.ask.has_title" : "app.ask.app_title")),
+    h("p", null, T(has ? "app.ask.has_text" : "app.ask.app_text")),
+    has ? h("button", { class: "btn", type: "button", onclick: openApp }, T("app.ask.app_open"))
+      : h("div", { class: "login-store" }, storeBadge(B.app_store_url, B.lang, T("app.store.btn"))),
     h("button", { class: "btn ghost", type: "button", onclick: done }, T("app.ask.app_skip"))));
 }
 

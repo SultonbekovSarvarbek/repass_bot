@@ -145,6 +145,12 @@ async def test_the_bots_button_leads_back_with_the_code_out_of_the_logs(h, api):
     assert "repass://login?code=" in page and "/^#\\d{6}$/" in page
 
 
+async def test_the_mini_app_opens_the_app_through_a_page(h, api):
+    page = await (await api.client.get("/app/open?lang=uz")).text()
+    assert 'location.href = "repass://open"' in page and "Иловани очиш" in page and h.cfg.app_store_url in page and "{" + "store}" not in page
+    assert "Открыть приложение" in await (await api.client.get("/app/open?lang=x")).text()
+
+
 async def test_apple_sign_in_takes_only_apples_own_tokens(h, api):
     a, other = h.apple, rsa.generate_private_key(public_exponent=65537, key_size=2048)
     good = a.token()

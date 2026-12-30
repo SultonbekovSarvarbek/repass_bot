@@ -601,7 +601,7 @@ class WebApp:
             "offers_waiting": await self._waiting(ctx),  # the dot on the «My» tab
             "support_url": self.cfg.support_url,
             "group_url": self.cfg.group_url,  # the official Telegram group; empty: not shown
-            "has_app": await self.repo.has_app(ctx.user_id),  # signed in to the iPhone app: not offered it again
+            "has_app": await self.repo.has_app(ctx.user_id),  # signed in to the iPhone app: asked to open it, not to download
             "app_store_url": self.cfg.app_store_url,  # the iPhone app; empty: not shown
             "cities": list(CITIES),
             "is_admin": ctx.user_id in self.cfg.admin_ids,  # the statistics page; the API checks it again

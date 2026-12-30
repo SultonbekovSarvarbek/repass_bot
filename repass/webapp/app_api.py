@@ -41,6 +41,12 @@ document.getElementById("go").href = "repass://login?code=" + code;
 if (code) location.href = "repass://login?code=" + code;
 </script></body></html>"""
 
+# The Mini App's «Open the app»: Telegram opens only web links, so the way to the app leads through here.
+OPEN_PAGE = BACK_PAGE.partition("<b id=")[0] + """<a href="repass://open">{button}</a>{store}<script>
+location.href = "repass://open";
+</script></body></html>"""
+STORE_LINK = '<a href="{url}" style="background:none;color:inherit;font-weight:400;text-decoration:underline;padding:0">{text}</a>'
+
 
 class AppApi:
     def __init__(self, server: Any):
@@ -48,6 +54,7 @@ class AppApi:
 
     def routes(self, r: web.UrlDispatcher) -> None:
         r.add_get("/app/login", self.back_page)
+        r.add_get("/app/open", self.open_page)
         r.add_post("/auth/app/start", self.start)
         r.add_post("/auth/app/finish", self.finish)
         r.add_post("/auth/app/apple", self.apple)
@@ -91,6 +98,15 @@ class AppApi:
         lang = self.lang(request)
         t = self.s.i18n.t
         return web.Response(text=BACK_PAGE.format(lang=lang, text=t(lang, "ios.back"), button=t(lang, "ios.login_btn")),
+                            content_type="text/html", headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+    async def open_page(self, request: web.Request) -> web.Response:
+        """Opens the app at once; the button is for a browser that asks first, the store for who has deleted it."""
+        lang = request.query.get("lang")
+        lang = lang if lang in ("ru", "uz") else self.lang(request)
+        t = self.s.i18n.t
+        store = STORE_LINK.format(url=self.cfg.app_store_url, text=t(lang, "ios.open_store")) if self.cfg.app_store_url else ""
+        return web.Response(text=OPEN_PAGE.format(lang=lang, text=t(lang, "ios.open"), button=t(lang, "app.ask.app_open"), store=store),
                             content_type="text/html", headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
     async def start(self, request: web.Request) -> web.Response:
