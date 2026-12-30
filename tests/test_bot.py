@@ -535,7 +535,7 @@ async def test_admin_asks_every_seller_to_update_the_price(h):
     assert "Отправлено: 1. Не доставлено: 0" in texts(done)
     got = h.to(SELLER)[before:]
     assert len(got) == 1 and "Бу Repass оператори" in texts(got) and "Repass жамоаси" in texts(got)
-    assert [b.callback_data for c in got for b in buttons_of(c)] == ["my:open:1:0", "my:open:2:0"]
+    assert [b.callback_data for c in got for b in buttons_of(c)[:-1]] == ["my:open:1:0", "my:open:2:0"]
     assert not h.to(STRANGER)[-1:] or "нархини" not in texts(h.to(STRANGER)[-1:])
 
 
@@ -558,7 +558,7 @@ async def test_admin_asks_sellers_without_promotion_to_promote(h):
     assert "Отправлено: 1. Не доставлено: 0" in texts(done)
     got = h.to(SELLER)[before:]
     assert len(got) == 1 and "Repass жамоаси" in texts(got)
-    assert [b.callback_data for c in got for b in buttons_of(c)] == [BoostCb(a="menu", id=2).pack()]
+    assert [b.callback_data for c in got for b in buttons_of(c)[:-1]] == [BoostCb(a="menu", id=2).pack()]
 
 
 async def test_seller_who_blocks_the_bot_loses_their_listings(h):

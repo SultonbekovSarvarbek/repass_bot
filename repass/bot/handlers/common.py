@@ -18,7 +18,7 @@ from ..callbacks import NOOP, CardCb, LangCb
 from ..context import Ctx
 from ..middlewares import PENDING_START, Btn
 from ..notify import Notifier
-from ..ui import app_btn, btn, kb, lang_kb, legal_links, listing_public, main_menu, open_app_kb, support_kb
+from ..ui import APP_LOGIN_PATH, app_btn, btn, kb, lang_kb, legal_links, listing_public, main_menu, open_app_kb, support_kb
 
 menu_router = Router(name="menu")
 fallback_router = Router(name="fallback")
@@ -99,7 +99,7 @@ async def open_link(message: Message, ctx: Ctx, payload: str) -> bool:
         rows = []
         if ctx.cfg.webapp_enabled:  # a page of ours that opens the app; the code stays after «#», out of the logs
             u = urlsplit(ctx.cfg.webapp_url)
-            rows = [[btn(ctx.t("ios.login_btn"), url=f"{u.scheme}://{u.netloc}/app/login#{code}")]]
+            rows = [[btn(ctx.t("ios.login_btn"), url=f"{u.scheme}://{u.netloc}{APP_LOGIN_PATH}{code}")]]
         await message.answer(ctx.t("ios.login", code=code), reply_markup=kb(*rows) if rows else None)
         return True
     if payload == "food" or payload.startswith("food_"):

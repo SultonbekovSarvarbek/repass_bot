@@ -237,7 +237,7 @@ async def test_bargain_in_the_chat(h):
     assert "Объявление №1 · 1Fit · Ташкент" in note.text and "Цена в объявлении: 2\xa0000\xa0000 сум" in note.text
     assert f'🛒 Покупатель: <a href="tg://user?id={BUYER}">Name{BUYER}</a> @user{BUYER}' in note.text
     assert f'👤 Продавец: <a href="tg://user?id={SELLER}">Алишер</a> @user{SELLER} · +998901112233' in note.text
-    assert [b.callback_data for b in buttons_of(note)] == ["ad:open:1:0:"]
+    assert [b.callback_data for b in buttons_of(note)[:-1]] == ["ad:open:1:0:"]
     assert alerts(await h.click(BUYER, "of:acc:1")) == ["Сейчас ждём ответа другой стороны."]
     assert alerts(await h.click(OTHER, "of:acc:1")) == ["Предложение не найдено."]
     assert has(await h.click(BUYER, f"card:{lid}:0:"), "Моё предложение цены")  # the card now leads to it

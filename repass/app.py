@@ -36,12 +36,14 @@ from . import partners, sportfit
 from .bot.handlers import build_router
 from .bot.middlewares import ContextMiddleware
 from .bot.notify import Notifier
+from .bot.store_button import StoreButton
 from .webapp.server import start_webapp
 
 log = logging.getLogger(__name__)
 
 
 def create_dispatcher(repo: Repo, i18n: I18n, cfg: Config, bot: Bot) -> Dispatcher:
+    bot.session.middleware(StoreButton(repo, i18n, cfg))
     dp = Dispatcher(storage=SQLiteStorage(repo))
     mw = ContextMiddleware(repo, i18n, cfg)
     dp.message.outer_middleware(mw)

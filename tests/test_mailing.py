@@ -59,7 +59,7 @@ async def test_a_seller_is_offered_the_top_and_pays_from_the_message(h):
     assert "Хотите быстрее продать абонемент?" in said.text and "посмотрели <b>1 раз</b>. Чтобы его" in said.text
     assert f"<b>3 дня в ТОП: {start} сум</b>\n<b>7 дней в ТОП + 3 поднятия: {fast} сум</b> 🔥" in said.text
     assert "питание" not in said.text and f"№{lid}" not in said.text
-    assert [(b.text, b.callback_data) for b in buttons_of(said)] == [
+    assert [(b.text, b.callback_data) for b in buttons_of(said)[:-1]] == [
         (f"🔥 7 дней ТОП · {fast} сум", BoostCb(a="buy", id=lid, item="fast").pack()),
         (f"🚀 3 дня ТОП · {start} сум", BoostCb(a="buy", id=lid, item="start").pack()),
         ("🔕 Не присылать", "ml:off")]
@@ -72,7 +72,7 @@ async def test_the_others_are_invited_to_sell(h):
     await mail(h)
     said = h.to(BUYER)[-1]
     assert "Продайте его в Repass" in said.text and "ТОП" not in said.text
-    assert [b.callback_data for b in buttons_of(said)] == ["ml:sell", "ml:off"]
+    assert [b.callback_data for b in buttons_of(said)[:-1]] == ["ml:sell", "ml:off"]
     assert texts(await h.click(BUYER, "ml:sell"))  # the chat's own form starts
 
 

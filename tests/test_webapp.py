@@ -518,7 +518,7 @@ async def test_chat_keeps_only_the_open_app_button(h):
     # each time: «Open the app», «Питание», «Turn on notifications» (the app on its alerts screen) and the App Store
     assert [b.web_app.url for b in buttons if b.web_app] == ["https://app.example.com/", "https://app.example.com/?nutrition=1",
                                                              "https://app.example.com/?alerts=1"] * 4
-    assert [b.url for b in buttons if b.url] == [h.cfg.app_store_url] * 4
+    assert [b.url for b in buttons if b.url] == [h.cfg.app_store_url] * 5  # and under «language changed»
     assert "Выберите действие в меню" not in h.texts_to(SELLER)
     assert "подписка на питание" in h.texts_to(SELLER)  # the welcome offers «Питание»
 

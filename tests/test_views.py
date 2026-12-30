@@ -71,6 +71,6 @@ async def test_the_message(h, monkeypatch):
     assert await announce_views(h.dp["notifier"], system(h)) == 1
     said = h.to(SELLER)[-1]
     assert "Ваш абонемент посмотрели <b>2 раза</b> за последние 3 дня" in said.text and f"№{lid}" in said.text
-    assert [(b.text, b.callback_data) for b in buttons_of(said)] == [("📂 Открыть объявление", f"my:open:{lid}:0")]
+    assert [(b.text, b.callback_data) for b in buttons_of(said)[:-1]] == [("📂 Открыть объявление", f"my:open:{lid}:0")]
     assert not h.to(BUYER) and not h.to(OTHER)
     assert await announce_views(h.dp["notifier"], system(h)) == 0       # not twice

@@ -108,17 +108,12 @@ def group_rows(ctx: Ctx) -> list[list[InlineKeyboardButton]]:
     return [[btn(ctx.t("support.group_btn"), url=ctx.cfg.group_url)]] if ctx.cfg.group_url else []
 
 
+APP_LOGIN_PATH = "/app/login#"  # the link that takes the person back to the iPhone app, with the code
+
+
 def store_rows(ctx: Ctx) -> list[list[InlineKeyboardButton]]:
     """A keyboard row with the iPhone app in the App Store; no rows when there is no link."""
     return [[btn(ctx.t("ios.store_btn"), url=ctx.cfg.app_store_url)]] if ctx.cfg.app_store_url else []
-
-
-async def with_store(ctx: Ctx, markup: InlineKeyboardMarkup | None) -> InlineKeyboardMarkup | None:
-    """The message's buttons and, last, the iPhone app; as they are for a person who already uses it."""
-    rows = store_rows(ctx)
-    if not rows or await ctx.repo.has_app(ctx.user_id):
-        return markup
-    return kb(*(markup.inline_keyboard if markup else []), *rows)
 
 
 def support_kb(ctx: Ctx) -> InlineKeyboardMarkup:
