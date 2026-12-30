@@ -81,6 +81,7 @@ class AppApi:
 
     async def _signed_in(self, request: web.Request, user_id: int) -> web.Response:
         token = await self.repo.app_session_new(user_id, self.lang(request))
+        await self.repo.save_device(user_id, "ios")  # the app on Android will have to say so itself
         return web.json_response({"token": token}, headers={"Cache-Control": "no-store"})
 
     # ------------------------------------------------------------------ signing in

@@ -112,8 +112,10 @@ APP_LOGIN_PATH = "/app/login#"  # the link that takes the person back to the iPh
 
 
 def store_rows(ctx: Ctx) -> list[list[InlineKeyboardButton]]:
-    """A keyboard row with the iPhone app in the App Store; no rows when there is no link."""
-    return [[btn(ctx.t("ios.store_btn"), url=ctx.cfg.app_store_url)]] if ctx.cfg.app_store_url else []
+    """A keyboard row with the iPhone app in the App Store; no rows when there is no link or the phone is an Android."""
+    if not ctx.cfg.app_store_url or ctx.user.get("device") == "android":
+        return []
+    return [[btn(ctx.t("ios.store_btn"), url=ctx.cfg.app_store_url)]]
 
 
 def support_kb(ctx: Ctx) -> InlineKeyboardMarkup:

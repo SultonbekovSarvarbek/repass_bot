@@ -20,11 +20,12 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import BufferedInputFile
-from aiogram.utils.web_app import safe_parse_webapp_init_data
+from aiogram.utils.web_app import check_webapp_signature, safe_parse_webapp_init_data
 from aiohttp import web, web_fileresponse
 
 from ..clubs import CLUBS, FIT, is_fit
@@ -313,6 +314,7 @@ class WebApp:
         r.add_post("/auth/telegram", self.auth_telegram)
         self.app.routes(r)  # the iPhone app's sign-in and account
         r.add_get("/api/bootstrap", self.bootstrap)
+        r.add_post("/api/phone", self.save_phone)  # the person's number, asked once
         r.add_post("/api/lang", self.set_lang)
         r.add_get("/api/catalog", self.catalog)
         r.add_get("/api/my", self.my)
@@ -599,6 +601,7 @@ class WebApp:
             "offers_waiting": await self._waiting(ctx),  # the dot on the «My» tab
             "support_url": self.cfg.support_url,
             "group_url": self.cfg.group_url,  # the official Telegram group; empty: not shown
+            "has_app": await self.repo.has_app(ctx.user_id),  # signed in to the iPhone app: not offered it again
             "app_store_url": self.cfg.app_store_url,  # the iPhone app; empty: not shown
             "cities": list(CITIES),
             "is_admin": ctx.user_id in self.cfg.admin_ids,  # the statistics page; the API checks it again
@@ -616,7 +619,33 @@ class WebApp:
 
     async def bootstrap(self, request: web.Request) -> web.Response:
         self.prices.refresh_soon()  # the seller may be about to list: today's 1Fit prices get ready
-        return web.json_response(await self._bootstrap(request[CTX]))
+        ctx, device = request[CTX], request.query.get("device")
+        if device in self.repo.DEVICES and request[SOURCE] != "ios":
+            await self.repo.save_device(ctx.user_id, device)
+        return web.json_response(await self._bootstrap(ctx))
+
+    async def save_phone(self, request: web.Request) -> web.Response:
+        """``response``: what Telegram gives the page when the number is shared, signed like initData. ``phone``: typed
+        where Telegram cannot share it (the website, an old client). Neither: has the bot received the contact yet?"""
+        ctx, body = request[CTX], await self._json(request)
+        phone = self._shared_phone(ctx, body["response"]) if isinstance(body.get("response"), str) else None
+        if phone is None and "phone" in body:
+            phone = self._field(ctx, "phone", normalize_phone, body["phone"])
+        if phone:
+            await self.repo.save_phone(ctx.user_id, phone)
+        else:
+            phone = (await self.repo.get_user(ctx.user_id) or {}).get("contact_phone")
+        return web.json_response({"phone": phone or ""})
+
+    def _shared_phone(self, ctx: Ctx, response: str) -> str | None:
+        """The person's own number out of Telegram's signed answer; None when it is not that."""
+        if not check_webapp_signature(self.cfg.bot_token, response):
+            return None
+        try:
+            contact = json.loads(dict(parse_qsl(response))["contact"])
+            return normalize_phone(contact["phone_number"]) if contact.get("user_id") == ctx.user_id else None
+        except (KeyError, ValueError, TypeError, AttributeError, ValidationError):
+            return None
 
     async def set_lang(self, request: web.Request) -> web.Response:
         ctx = request[CTX]

@@ -353,6 +353,13 @@ a.btn { text-decoration: none; }
 .empty { text-align: center; color: var(--hint); padding: 56px 24px 24px; }
 .empty .logo { margin: 0 auto 22px; }
 .empty .btn { margin-top: 18px; }
+/* Asked before the first page: the number, the iPhone app */
+.ask h1 { color: var(--text); margin: 0 0 10px; }
+.ask .btn { width: 100%; }
+.ask form { margin-top: 18px; }
+.ask .field { text-align: left; }
+.ask form[hidden] { display: none; }
+.ask-err { color: var(--danger); min-height: 1.4em; margin: 12px 0 0; }
 /* The website (an ordinary browser): the Telegram sign-in and an in-page «Back» in place of Telegram's own. */
 .login { display: flex; justify-content: center; min-height: 48px; margin-top: 22px; }
 /* «Питание» (a demand test): the tile above the catalog, the programs, the request */
@@ -1035,7 +1042,13 @@ function groupLink() {
     h("span", null, "👥 " + T("app.more.group")), h("span", { "aria-hidden": "true" }, "›")) : null;
 }
 // The iPhone app in the App Store, with Apple's official badge (there is no Uzbek one: English instead).
-const ON_IPHONE = IN_TG ? tg.platform === "ios" : /iPhone|iPod/.test(navigator.userAgent);
+// Telegram names its own client; its web versions and the website are told by the browser.
+const DEVICE = (() => {
+  const p = IN_TG ? tg.platform || "" : "", ua = navigator.userAgent;
+  if (p === "ios" || p.startsWith("android")) return p === "ios" ? "ios" : "android";
+  if (p && !p.startsWith("web")) return "desktop";
+  return /iPhone|iPod|iPad/.test(ua) ? "ios" : /Android/.test(ua) ? "android" : "desktop";
+})();
 function storeBadge(url, lang, label) {
   return h("a", { class: "store", href: url, target: "_blank", rel: "noopener", onclick: (e) => {
     if (!IN_TG) return;
@@ -1044,11 +1057,11 @@ function storeBadge(url, lang, label) {
   } }, h("img", { src: "brand/appstore-" + (lang === "ru" ? "ru" : "en") + ".svg", alt: label, height: 40 }));
 }
 function storeTile() {
-  return B.app_store_url ? h("div", { class: "card store-tile" },
+  return B.app_store_url && DEVICE !== "android" ? h("div", { class: "card store-tile" },
     h("div", null, h("div", { class: "t" }, T("app.store.title")), h("div", { class: "s" }, T("app.store.sub"))),
     storeBadge(B.app_store_url, B.lang, T("app.store.btn"))) : null;
 }
-const storeTop = () => (ON_IPHONE ? storeTile() : null);  // the catalog: only where the app can be installed
+const storeTop = () => (DEVICE === "ios" ? storeTile() : null);  // the catalog: only where the app can be installed
 function operatorBtn(primary) {
   return h("button", { class: primary ? "btn" : "btn ghost", type: "button", onclick: openOperator }, T("app.operator"));
 }
@@ -4147,7 +4160,7 @@ async function login() {
   widget.setAttribute("data-request-access", "write");  // so the bot may write: offers, moderation, alerts
   widget.setAttribute("data-onauth", "onTelegramAuth(user)");
   box.replaceChildren(widget);
-  if (store) box.after(h("div", { class: "login-store" }, storeBadge(store, splashLang(), "App Store")));  // the iPhone app
+  if (store && DEVICE !== "android") box.after(h("div", { class: "login-store" }, storeBadge(store, splashLang(), "App Store")));  // the iPhone app
 }
 /* ---------------------------------------------------------------- New Year */
 // A garland over the page, snow and a greeting on the catalog until the end of 1 January 2027 in Tashkent;
@@ -4232,17 +4245,76 @@ if (NY) (function () {
   size(); addEventListener('resize', size); requestAnimationFrame(tick);
 })();
 
+// Before the first page: the person's number (once), and on an iPhone the app (once a day, until they sign in to it).
+function onboarding(...rows) {
+  document.body.classList.add("gate");
+  $view.replaceChildren(h("div", { class: "empty ask" }, logo(true), rows));
+  iconize($view);
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function askPhone() {
+  if (B.user.phone) return;
+  await new Promise((done) => {
+    const canShare = IN_TG && tg.isVersionAtLeast("6.9") && !!tg.requestContact;
+    const err = h("p", { class: "ask-err", role: "alert" });
+    const say = (text) => { err.textContent = text; };
+    async function save(body) {
+      const { phone } = await api("POST", "phone", body);
+      if (!phone) return false;
+      B.user.phone = phone; done();
+      return true;
+    }
+    const share = h("button", { class: "btn", type: "button", onclick: () => {
+      say(""); share.disabled = true;
+      const over = (text) => { share.disabled = false; say(text); };
+      try {
+        tg.requestContact(async (sent, event) => {
+          if (!sent) { over(T("app.ask.phone_no")); return; }
+          try {
+            // Signed by Telegram and handed to the page; if it is not, the bot gets the contact a moment later.
+            for (let i = 0; i < 6; i++) {
+              if (await save(event && event.response ? { response: event.response } : {})) return;
+              await wait(700);
+            }
+            typed.hidden = false; over(T("app.ask.phone_type"));
+          } catch (e) { over(e.message); }
+        });
+      } catch (e) { typed.hidden = false; over(T("app.ask.phone_type")); }
+    } }, T("app.ask.phone_btn"));
+    const input = h("input", { type: "tel", name: "phone", autocomplete: "tel", inputMode: "tel", placeholder: "+998 90 123 45 67", "aria-label": T("app.f.phone") });
+    const send = h("button", { class: "btn", type: "submit" }, T("app.ask.phone_save"));
+    const typed = h("form", { onsubmit: async (e) => {
+      e.preventDefault(); say(""); send.disabled = true;
+      try { await save({ phone: input.value }); } catch (x) { say(x.message); }
+      send.disabled = false;
+    } }, h("div", { class: "card" }, field(T("app.f.phone"), input)), send);
+    typed.hidden = canShare;
+    onboarding(h("h1", null, T("app.ask.phone_title")), h("p", null, T("app.ask.phone_text")),
+      canShare ? share : null, typed, err, h("p", { class: "note" }, T("app.ask.phone_note") + " ", docLink("privacy", "app.ask.privacy")));
+  });
+}
+async function askApp() {
+  if (DEVICE !== "ios" || !B.app_store_url || B.has_app) return;
+  const today = new Date().toDateString();
+  try { if (localStorage.getItem("app_asked") === today) return; localStorage.setItem("app_asked", today); } catch (e) { /* storage may be blocked */ }
+  await new Promise((done) => onboarding(h("h1", null, T("app.ask.app_title")), h("p", null, T("app.ask.app_text")),
+    h("div", { class: "login-store" }, storeBadge(B.app_store_url, B.lang, T("app.store.btn"))),
+    h("button", { class: "btn ghost", type: "button", onclick: done }, T("app.ask.app_skip"))));
+}
+
 async function start() {
   if (!IN_TG && !session()) { login(); return; }
   $view.replaceChildren(splash());
   try {
-    B = await api("GET", "bootstrap");
+    B = await api("GET", "bootstrap?device=" + DEVICE);
   } catch (err) {
     gate(err.code ? [err.message] : ["Нет связи с сервером. Попробуйте ещё раз.", "Сервер билан алоқа йўқ. Қайтадан уриниб кўринг."], true);
     return;
   }
   document.documentElement.lang = B.lang;
   try { localStorage.setItem("lang", B.lang); } catch (e) { /* storage may be blocked */ }
+  await askPhone();
+  await askApp();
   // Opened from the bot's «a new membership for you» message: straight to that listing.
   // ... or from the «Turn on notifications» button under «Open the app»: to the alerts screen.
   const query = new URLSearchParams(location.search), linked = Number(query.get("listing"));

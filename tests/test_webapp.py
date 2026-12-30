@@ -488,12 +488,19 @@ def _markups(calls):
     return [c.reply_markup for c in calls if getattr(c, "reply_markup", None) is not None]
 
 
+async def known(h, uid):
+    """Has opened the Mini App (on a computer) and left the number: the chat is open (tests/test_gate.py)."""
+    await h.repo.save_device(uid, "desktop")
+    await h.repo.save_phone(uid, "+998901112233")
+
+
 async def test_app_command_only_when_configured(h):
     await h.send(SELLER, "/start")
     await h.click(SELLER, "lang:ru")
     calls = await h.send(SELLER, "/app")
     assert not [m for m in _markups(calls) if hasattr(m, "inline_keyboard")]
     object.__setattr__(h.cfg, "webapp_url", "https://app.example.com/")
+    await known(h, SELLER)
     calls = await h.send(SELLER, "/app")
     button = calls[-1].reply_markup.inline_keyboard[0][0]
     assert button.web_app.url == "https://app.example.com/"
@@ -506,6 +513,7 @@ async def test_app_command_only_when_configured(h):
 async def test_chat_keeps_only_the_open_app_button(h):
     object.__setattr__(h.cfg, "webapp_url", "https://app.example.com/")
     await h.send(SELLER, "/start")
+    await known(h, SELLER)
     calls = await h.click(SELLER, "lang:ru")
     calls += await h.send(SELLER, "/start")
     calls += await h.send(SELLER, "что-то непонятное")

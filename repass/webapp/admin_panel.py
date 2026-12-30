@@ -226,7 +226,7 @@ class AdminPanel:
         _, debts = await self.repo.fee_debtors(0, 0)
         return ok({"listings": await self.repo.stats(), "visits": await self.repo.visit_stats(exclude=ex),
                    "offers": await self.repo.offer_stats(exclude=ex), "deals": await self.repo.deal_stats(exclude=ex),
-                   "debts": debts})
+                   "devices": await self.repo.device_stats(exclude=ex), "debts": debts})
 
     # ------------------------------------------------------------------ listings
     def _row(self, ctx: Ctx, x: dict[str, Any]) -> dict[str, Any]:

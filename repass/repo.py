@@ -115,7 +115,8 @@ CREATE TABLE IF NOT EXISTS users (
     created_at    TEXT NOT NULL,
     updated_at    TEXT NOT NULL,
     mailed_at     TEXT,                          -- the three-day mailing (bot/mailing.py) last went to them
-    mailing_off   INTEGER NOT NULL DEFAULT 0     -- 1: they pressed «Don't send»
+    mailing_off   INTEGER NOT NULL DEFAULT 0,    -- 1: they pressed «Don't send»
+    device        TEXT                           -- ios | android | desktop: where the Mini App or the site was last opened
 );
 
 -- The iPhone app. A sign-in through the bot: the app starts it (id in the link, secret kept in the phone), the bot
@@ -598,6 +599,9 @@ class Repo:
         for column, kind in (("mailed_at", "TEXT"), ("mailing_off", "INTEGER NOT NULL DEFAULT 0")):
             if column not in user_columns:
                 await self.db.execute(f"ALTER TABLE users ADD COLUMN {column} {kind}")
+        if "device" not in user_columns:
+            await self.db.execute("ALTER TABLE users ADD COLUMN device TEXT")
+            await self.db.execute("UPDATE users SET device='ios' WHERE id IN (SELECT user_id FROM app_sessions)")
         if "price_negotiable" not in columns:
             await self.db.execute("ALTER TABLE listings ADD COLUMN price_negotiable INTEGER NOT NULL DEFAULT 0")
         for column, kind in (("top_until", "TEXT"), ("vip_until", "TEXT"), ("bumps_left", "INTEGER NOT NULL DEFAULT 0"),
@@ -800,6 +804,27 @@ class Repo:
                 (name, phone, now_iso(), user_id),
             )
 
+    async def save_phone(self, user_id: int, phone: str) -> None:
+        async with self.tx():
+            await self.db.execute("UPDATE users SET contact_phone=?, updated_at=? WHERE id=?", (phone, now_iso(), user_id))
+
+    DEVICES = ("ios", "android", "desktop")
+
+    async def save_device(self, user_id: int, device: str) -> None:
+        """The last phone wins; a computer is kept only while no phone is known."""
+        only = " AND device IS NULL" if device == "desktop" else ""
+        async with self.tx():
+            await self.db.execute(f"UPDATE users SET device=? WHERE id=?{only}", (device, user_id))
+
+    async def device_stats(self, exclude: frozenset[int] = frozenset()) -> dict[str, int]:
+        """How many people have what, and how many left a number. ``exclude``: the admins."""
+        skip = f" WHERE id NOT IN ({','.join('?' * len(exclude))})" if exclude else ""
+        row = await self._one(
+            "SELECT " + ", ".join(f"COALESCE(SUM(device='{d}'), 0) AS {d}" for d in self.DEVICES)
+            + ", COALESCE(SUM(device IS NULL), 0) AS unknown, COALESCE(SUM(contact_phone IS NOT NULL), 0) AS phones"
+            + f" FROM users{skip}", tuple(exclude))
+        return dict(row)
+
     # --------------------------------------------------------- the iPhone app
     LOGIN_MINUTES, LOGIN_TRIES, LOGINS_MAX = 10, 5, 5000
 
@@ -921,7 +946,7 @@ class Repo:
                 seller_phone='', description='', promo_code=NULL, screenshot_file_id=NULL, screenshots=NULL, ocr=NULL
                 WHERE seller_id=?""", (ts, ts, user_id))
             await self.db.execute("""UPDATE users SET username=NULL, tg_name=NULL, contact_name=NULL, contact_phone=NULL,
-                mailing_off=1, updated_at=? WHERE id=?""", (ts, user_id))
+                device=NULL, mailing_off=1, updated_at=? WHERE id=?""", (ts, user_id))
             for table in ("alerts", "alert_hits", "app_sessions", "apple_accounts", "app_logins", "screenshot_reads"):
                 await self.db.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
             for lid in live:

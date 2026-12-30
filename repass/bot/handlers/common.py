@@ -6,13 +6,15 @@ from datetime import datetime
 from urllib.parse import urlsplit
 
 from aiogram import F, Router
-from aiogram.filters import KICKED, ChatMemberUpdatedFilter, Command, CommandObject, CommandStart
+from aiogram.filters import KICKED, ChatMemberUpdatedFilter, Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, ChatMemberUpdated, FSInputFile, Message
 
 from ... import nutrition as nutr
 from ...pricing import DISCOUNT_PERCENT, LONG_DISCOUNT_PERCENT
 from ...repo import TZ
+from ...validators import ValidationError, normalize_phone
+from .. import gate
 from ..blocked import take_down
 from ..callbacks import NOOP, CardCb, LangCb
 from ..context import Ctx
@@ -62,7 +64,8 @@ async def send_welcome(message: Message, ctx: Ctx) -> None:
 
 
 async def send_open_app(message: Message, ctx: Ctx) -> None:
-    await message.answer(ctx.t("app.open_text"), reply_markup=open_app_kb(ctx))
+    text, markup = (ctx.t("app.open_text"), open_app_kb(ctx)) if gate.passed(ctx) else gate.screen(ctx)
+    await message.answer(text, reply_markup=markup)
 
 
 async def send_menu(message: Message, ctx: Ctx, key: str = "menu.hint") -> None:
@@ -164,6 +167,21 @@ async def menu_how(message: Message, state: FSMContext, ctx: Ctx) -> None:
 async def on_blocked(event: ChatMemberUpdated, ctx: Ctx, notifier: Notifier) -> None:
     """The user blocked the bot: their listings go out of the catalog (see ``bot/blocked.py``)."""
     await take_down(notifier, ctx, event.from_user.id)
+
+
+@menu_router.message(F.contact, StateFilter(None))
+async def on_contact(message: Message, ctx: Ctx) -> None:
+    """The number shared in the Mini App (Telegram sends it here as the person's message) or right in the chat."""
+    if message.contact.user_id != ctx.user_id:
+        await message.answer(ctx.t("gate.own_phone"))
+        return
+    try:
+        phone = normalize_phone(message.contact.phone_number)
+    except ValidationError as e:
+        await message.answer(ctx.t(f"err.{e.code}"))
+        return
+    await ctx.repo.save_phone(ctx.user_id, phone)
+    await message.answer(ctx.t("sell.phone_ok"), reply_markup=main_menu(ctx))
 
 
 @menu_router.message(Command("menu", "cancel"))

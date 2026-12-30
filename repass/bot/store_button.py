@@ -1,7 +1,7 @@
 """«Download in the App Store» as the last button under every message of the bot.
 
 It is added where messages leave for Telegram, so a new message has it without asking. Left as they are:
-- a person already signed in to the iPhone app, or signing in to it right now;
+- a person with an Android, or already signed in to the iPhone app, or signing in to it right now;
 - the first message, while the language is not chosen; group chats;
 - a message with a keyboard in place of the phone's one (or removing it): Telegram takes one or the other;
 - an invoice: only the button to pay.
@@ -58,4 +58,5 @@ class StoreButton(BaseRequestMiddleware):
         user = await self.repo.get_user(chat)
         if not user or not user["lang"] or await self.repo.has_app(chat):
             return method
-        return method.model_copy(update={"reply_markup": kb(*rows, *store_rows(Ctx(self.repo, self.i18n, self.cfg, user)))})
+        store = store_rows(Ctx(self.repo, self.i18n, self.cfg, user))
+        return method.model_copy(update={"reply_markup": kb(*rows, *store)}) if store else method

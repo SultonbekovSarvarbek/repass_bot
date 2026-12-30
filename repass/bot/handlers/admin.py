@@ -382,6 +382,7 @@ async def render_stats(ctx: Ctx) -> tuple[str, InlineKeyboardMarkup]:
     days = "\n".join(ctx.t("admin.stats.day", day=fmt_date(d["day"])[:5], came=d["came"], new=d["new"]) for d in v["days"])
     visits = ctx.t("admin.stats.visits", **{k: x for k, x in v.items() if k not in ("days", "since")}, days=days,
                    since=fmt_date(v["since"]) if v["since"] else "—")
+    visits += "\n\n" + ctx.t("admin.stats.devices", **await ctx.repo.device_stats(exclude=ctx.cfg.admin_ids))
     offers = ctx.t("admin.stats.offers", **await ctx.repo.offer_stats(exclude=ctx.cfg.admin_ids))
     d = await ctx.repo.deal_stats(exclude=ctx.cfg.admin_ids)
     offers += "\n\n" + ctx.t("admin.stats.safe", **{**d, "d_turnover": fmt_money(d["d_turnover"]),

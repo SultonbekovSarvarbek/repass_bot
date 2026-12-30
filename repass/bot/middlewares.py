@@ -10,6 +10,7 @@ from aiogram.types import CallbackQuery, Message, TelegramObject
 from ..config import Config
 from ..i18n import I18n
 from ..repo import Repo
+from . import gate
 from .context import Ctx
 from .ui import lang_kb
 
@@ -47,6 +48,8 @@ class ContextMiddleware(BaseMiddleware):
                 bot = data["bot"]
                 await bot.send_message(tg_user.id, self.i18n.t("ru", "lang.choose"), reply_markup=lang_kb(self.i18n))
                 return None
+        if isinstance(event, (Message, CallbackQuery)) and await gate.stopped(data["ctx"], event, data):
+            return None
         return await handler(event, data)
 
 
