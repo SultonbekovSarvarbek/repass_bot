@@ -330,6 +330,8 @@ class WebApp:
         r.add_post(r"/api/listings/{id:\d+}/sold", self.sold)
         r.add_post(r"/api/listings/{id:\d+}/delete", self.delete)
         r.add_post(r"/api/listings/{id:\d+}/contact", self.contact)
+        r.add_post(r"/api/listings/{id:\d+}/favorite", self.set_favorite)
+        r.add_get("/api/favorites", self.favorites)
         r.add_post(r"/api/listings/{id:\d+}/offer", self.make_offer)
         r.add_get(r"/api/listings/{id:\d+}/offers", self.listing_offers)  # the seller's: who offered how much
         r.add_post(r"/api/listings/{id:\d+}/deal", self.request_deal)
@@ -599,6 +601,7 @@ class WebApp:
                      "listings_max": self.repo.listings_max,  # one listing at a time
                      "boost": boost.price_list(), "pay_mode": self.cfg.pay_mode},
             "offers_waiting": await self._waiting(ctx),  # the dot on the «My» tab
+            "favorites": [r["id"] for r in (await self.repo.favorites(ctx.user_id))[0]],  # whose hearts are on
             "support_url": self.cfg.support_url,
             "group_url": self.cfg.group_url,  # the official Telegram group; empty: not shown
             "has_app": await self.repo.has_app(ctx.user_id),  # signed in to the iPhone app: also given a button to open it
@@ -744,6 +747,23 @@ class WebApp:
                              "sales": [{k: s[k] for k in keep} for s in await self._partner_sales(nobody)]})
 
     # ------------------------------------------------------------------ alerts
+    async def favorites(self, request: web.Request) -> web.Response:
+        rows, gone = await self.repo.favorites(request[CTX].user_id)
+        return web.json_response({"items": [public_view(r, self.repo) for r in rows], "gone": gone})
+
+    async def set_favorite(self, request: web.Request) -> web.Response:
+        """The heart on a listing: ``on`` true or false. Taking it off works for a listing that is no longer on sale."""
+        ctx, listing_id = request[CTX], int(request.match_info["id"])
+        on = (await self._json(request)).get("on")
+        if not isinstance(on, bool):
+            raise ApiError(400, "bad_request", "Bad request")
+        if on:
+            listing = await self.repo.get_listing(listing_id)
+            if not (self.repo.is_available(listing) or self.repo.is_sold_shown(listing)):
+                raise ApiError(404, "not_available", ctx.t("common.not_available"))
+        await self.repo.set_favorite(ctx.user_id, listing_id, on)
+        return web.json_response({"ok": True})
+
     async def _alerts(self, ctx: Ctx) -> web.Response:
         rows = await self.repo.user_alerts(ctx.user_id)
         return web.json_response({"items": [{"id": r["id"], "club": r["club"], "city": r["city"], "max_price": r["max_price"]}

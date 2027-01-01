@@ -481,6 +481,14 @@ CREATE TABLE IF NOT EXISTS alert_hits (
     PRIMARY KEY (user_id, listing_id)
 );
 
+-- The heart on a membership in the Mini App: what a person keeps to come back to.
+CREATE TABLE IF NOT EXISTS favorites (
+    user_id    INTEGER NOT NULL,
+    listing_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, listing_id)
+);
+
 -- «Питание», stage 1 (a demand test, repass/nutrition.py): what people did in the section, step by step.
 CREATE TABLE IF NOT EXISTS nutrition_events (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -947,7 +955,7 @@ class Repo:
                 WHERE seller_id=?""", (ts, ts, user_id))
             await self.db.execute("""UPDATE users SET username=NULL, tg_name=NULL, contact_name=NULL, contact_phone=NULL,
                 device=NULL, mailing_off=1, updated_at=? WHERE id=?""", (ts, user_id))
-            for table in ("alerts", "alert_hits", "app_sessions", "apple_accounts", "app_logins", "screenshot_reads"):
+            for table in ("alerts", "alert_hits", "favorites", "app_sessions", "apple_accounts", "app_logins", "screenshot_reads"):
                 await self.db.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
             for lid in live:
                 await self._log(lid, user_id, "account_deleted")
@@ -2183,6 +2191,23 @@ class Repo:
             (LS.APPROVED, (today or today_local()).isoformat()),
         )
         return [(r["city"], r["n"]) for r in rows]
+
+    # ----------------------------------------------------------------- favorites
+    async def favorites(self, user_id: int) -> tuple[list[dict[str, Any]], int]:
+        """The listings a person put a heart on, the latest first, and how many more of them buyers no longer see
+        (taken off sale, expired): those come back by themselves if they are on sale again."""
+        rows = await self._all("SELECT l.* FROM favorites f JOIN listings l ON l.id=f.listing_id"
+                               " WHERE f.user_id=? ORDER BY f.rowid DESC", (user_id,))
+        shown = [r for r in rows if self.is_available(r) or self.is_sold_shown(r)]
+        return shown, len(rows) - len(shown)
+
+    async def set_favorite(self, user_id: int, listing_id: int, on: bool) -> None:
+        async with self.tx():
+            if on:
+                await self.db.execute("INSERT OR IGNORE INTO favorites(user_id, listing_id, created_at) VALUES (?,?,?)",
+                                      (user_id, listing_id, now_iso()))
+            else:
+                await self.db.execute("DELETE FROM favorites WHERE user_id=? AND listing_id=?", (user_id, listing_id))
 
     # ----------------------------------------------------------------- alerts
     ALERTS_MAX = 5  # per buyer

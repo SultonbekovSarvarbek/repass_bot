@@ -210,6 +210,17 @@ body.locked { position: fixed; left: 0; right: 0; overflow: hidden; }
 .badge.inst { background: var(--tint); color: var(--text); }
 /* on the lime price card: dark text in both themes (the dark theme's white text was lost on the lime) */
 .hero .badge.inst { background: rgba(0, 13, 31, 0.1); color: var(--ink); }
+/* the heart: over the card's corner, beside the card's own button, not inside it */
+.favrow { position: relative; }
+.favrow .item .price { padding-top: 20px; }
+.heart { display: grid; place-items: center; width: 44px; height: 44px; flex: none; padding: 0; border: 0; background: none; color: var(--hint); cursor: pointer; }
+.favrow .heart { position: absolute; top: 0; right: 4px; z-index: 1; }
+.heart svg { width: 21px; height: 21px; transition: transform 0.15s; }
+.heart:active svg { transform: scale(0.8); }
+.heart[aria-pressed="true"] { color: var(--danger); }
+.heart[aria-pressed="true"] svg { fill: currentColor; }
+.titlebar .heart { margin-right: -10px; }
+.titlebar .heart svg { width: 26px; height: 26px; }
 /* sold lately: still in the list for a few days, dimmed, with a dark «Sold» badge and no contacts */
 .item.sold { opacity: 0.6; }
 .badge.sold { background: var(--ink); color: var(--green); font-weight: 700; }
@@ -791,6 +802,7 @@ const S = {
 };
 
 const ICONS = {
+  "heart": '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
   catalog: '<path d="M4 6h16M4 12h16M4 18h10"/>',
   sell: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
   my: '<path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>',
@@ -1496,6 +1508,59 @@ function listingRow(l, onclick, extra) {
     h("div", { class: "price num" }, money(l.price), h("small", null, T("app.sum")),
       !l.fee_on_top && l.price_negotiable && !extra ? h("small", { class: "deal" }, T("app.negotiable")) : null));
 }
+// A buyer's row: the listing and its heart.
+function buyRow(l, vip) {
+  const row = listingRow(l, () => go({ name: "listing", id: l.id }));
+  if (vip) row.classList.add("vip");
+  return h("div", { class: "favrow" }, row, heart(l.id));
+}
+const isFav = (id) => B.favorites.includes(id);
+function heart(id) {
+  const b = h("button", { class: "heart", type: "button", onclick: () => toggleFav(id) }, icon("heart"));
+  b.dataset.fav = id;
+  paintHeart(b);
+  return b;
+}
+function paintHeart(b) {
+  const on = isFav(Number(b.dataset.fav));
+  b.setAttribute("aria-pressed", String(on));
+  b.setAttribute("aria-label", T(on ? "app.fav.remove" : "app.fav.add"));
+}
+// Every heart of the listing on the screen (it may be in the VIP block and in the list) and the number on «Favorites».
+function setFav(id, on) {
+  B.favorites = B.favorites.filter((x) => x !== id);
+  if (on) B.favorites.unshift(id);
+  document.querySelectorAll(".heart").forEach(paintHeart);
+  const btn = document.querySelector(".favbtn");
+  if (btn) btn.replaceWith(favBtn());
+}
+const favBusy = new Set();
+async function toggleFav(id) {
+  if (favBusy.has(id)) return;
+  const on = !isFav(id);
+  favBusy.add(id); setFav(id, on); haptic("success");  // at once; back again if the server did not take it
+  try {
+    await api("POST", "listings/" + id + "/favorite", { on });
+    if (on) toast(T("app.fav.added"));
+  } catch (e) { setFav(id, !on); haptic("error"); toast(e.message); } finally { favBusy.delete(id); }
+}
+const favBtn = () => h("button", { class: "fbtn favbtn", type: "button", onclick: () => go({ name: "favorites" }) },
+  icon("heart"), T("app.fav.title"), B.favorites.length ? h("span", { class: "cnt num" }, B.favorites.length) : null);
+// A heart taken off here leaves the row until the screen is opened again: a slip of the finger is easy to undo.
+function favoritesView(view, rev) {
+  const head = h("h1", null, T("app.fav.title"));
+  if (!view.data) {
+    load(rev, api("GET", "favorites"), (data) => { view.data = data; render(); });
+    return [head, skeletonRows(2)];
+  }
+  const { items, gone } = view.data;
+  const note = gone ? h("p", { class: "note" }, T("app.fav.gone", { n: gone })) : null;
+  if (!items.length) {
+    return [head, h("div", { class: "empty" }, h("p", null, T("app.fav.empty")),
+      h("button", { class: "btn", type: "button", onclick: () => switchTab("catalog") }, T("app.fav.browse"))), note];
+  }
+  return [head, h("div", { class: "stack" }, items.map((l) => buyRow(l, l.vip)), note)];
+}
 // Paid promotion: «VIP» and «TOP» on the listings whose sellers paid for it.
 const boostBadges = (l) => [l.vip ? [h("span", { class: "badge vip" }, "⭐ " + T("app.badge.vip")), " "] : null,
   l.top ? [h("span", { class: "badge top" }, "🔝 " + T("app.badge.top")), " "] : null];
@@ -1609,10 +1674,10 @@ function catalogView(view, rev) {
   const more = c.items.length < c.total
     ? h("button", { class: "btn ghost", type: "button", onclick: (e) => busy(e.currentTarget, async () => { await fetchCatalog(false); render(); }) }, T("app.catalog.more"))
     : null;
-  const rows = c.items.map((l) => listingRow(l, () => go({ name: "listing", id: l.id })));
+  const rows = c.items.map((l) => buyRow(l));
   // The VIP block: paid, above the list whatever the filter.
   const vip = (c.vip || []).length ? h("div", null, h("h2", null, "⭐ " + T("app.catalog.vip")), h("div", { class: "stack mb" },
-    c.vip.map((l) => { const row = listingRow(l, () => go({ name: "listing", id: l.id })); row.classList.add("vip"); return row; }))) : null;
+    c.vip.map((l) => buyRow(l, true)))) : null;
   return [head, filters, nutrTile(), safeTile(), storeTop(), vip, poSales(c.food, 3), (c.food || []).length ? h("h2", null, T("app.catalog.title")) : null, h("div", { class: "stack" }, rows, more, alertBtn(true))];
 }
 
@@ -1632,6 +1697,7 @@ function filterBar(c) {
   return h("div", { class: "fbar" },
     h("button", { class: "fbtn", type: "button", "aria-haspopup": "dialog", onclick: () => openFilters(c) },
       icon("sliders-horizontal"), T("app.filters.title"), on.length ? h("span", { class: "cnt num" }, on.length) : null),
+    favBtn(),
     B.group_url ? h("button", { class: "fbtn", type: "button", "aria-label": T("app.more.group"), onclick: openGroup },
       icon("users"), T("app.catalog.group_short")) : null,
     on.map(([label, next, logo]) => h("button", { class: "chip", type: "button", "aria-pressed": "true", "aria-label": label + " ✕",
@@ -3288,7 +3354,7 @@ function listingView(view, rev) {
   }
   const l = view.data.listing;
   return [
-    h("h1", null, T("app.listing", { id: l.id })),
+    h("div", { class: "titlebar" }, h("h1", null, T("app.listing", { id: l.id })), heart(l.id)),
     clubTag(l),
     h("div", { class: "stack" },
       priceHero(l), l.sold ? null : instNote(l), publicRows(l),
@@ -4063,7 +4129,7 @@ function moreView() {
 }
 function logout() { setSession(null); S.my = null; S.offers = null; S.deals = null; S.draft = null; S.stack = []; S.tab = "catalog"; login(); }
 
-const VIEWS = { safeinfo: safeinfoView, ncard: ncardView, deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, terms: termsView, my: myView, mine: mineView, boost: boostView, pay: payView, more: moreView, alerts: alertsView,
+const VIEWS = { safeinfo: safeinfoView, ncard: ncardView, deal: dealView, offer: offerView, catalog: catalogView, listing: listingView, sell: sellView, edit: editView, terms: termsView, my: myView, mine: mineView, boost: boostView, pay: payView, more: moreView, alerts: alertsView, favorites: favoritesView,
   nutrition: nutritionView, nprog: nprogView, nlead: nleadView, norders: nordersView, norder: norderView, nfreeze: nfreezeView,
   ntransfer: ntransferView, nstats: nstatsView, nmenu: nmenuView, nfit: nfitView, nfitres: nfitresView, nadmin: nadminView, ndish: ndishView,
   sppartner: sppartnerView, splead: spleadView, poform: poformView, pfreeze: pfreezeView, ptransfer: ptransferView, psell: psellView, psale: psaleView, psbuy: psbuyView, porders: pordersView, porder: porderView, spadmin: spadminView };
