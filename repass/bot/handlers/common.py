@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
 from urllib.parse import urlsplit
 
 from aiogram import F, Router
@@ -12,7 +11,6 @@ from aiogram.types import CallbackQuery, ChatMemberUpdated, FSInputFile, Message
 
 from ... import nutrition as nutr
 from ...pricing import DISCOUNT_PERCENT, LONG_DISCOUNT_PERCENT
-from ...repo import TZ
 from ...validators import ValidationError, normalize_phone
 from .. import gate
 from ..blocked import take_down
@@ -28,25 +26,11 @@ fallback_router = Router(name="fallback")
 _welcome_file_id: str | None = None  # cached after the first upload
 
 
-NY_DAY = datetime(2027, 1, 1, tzinfo=TZ)
-NY_END = datetime(2027, 1, 2, tzinfo=TZ)
-
-
-def new_year(ctx: Ctx) -> str | None:
-    """The New Year's greeting over the welcome until the end of 1 January 2027 in Tashkent, then nothing."""
-    now = datetime.now(TZ)
-    if now >= NY_END:
-        return None
-    return "🎄 " + ctx.t("app.ny.came" if now >= NY_DAY else "app.ny.soon")
-
-
 async def send_welcome(message: Message, ctx: Ctx) -> None:
     global _welcome_file_id
     image = ctx.cfg.welcome_image
     app = ctx.cfg.webapp_enabled
     text = ctx.t("app.welcome" if app else "welcome")
-    if (greeting := new_year(ctx)):
-        text = greeting + "\n\n" + text
     if app:  # «Питание» is ordered in the Mini App: offered only where it can be opened
         text += "\n\n" + ctx.t("welcome.nutr")
     if ctx.cfg.group:  # the official Telegram group, a line of its own under the welcome
